@@ -121,14 +121,30 @@ try {
       const again = await waitFor(tab, "!document.getElementById('open').hidden && document.querySelector('#items li button.link')?.textContent");
       check('item survives lock and unlock', again === 'Example', again || await evaluate(tab, "document.getElementById('status').textContent"));
 
+      // Sync with a rootpassd at ROOTPASS_TEST_SERVER: register with a rootcard proof, upload, then push a change.
+      const syncUrl = process.env.ROOTPASS_TEST_SERVER;
+      if (syncUrl) {
+        await evaluate(tab, `(() => { const f = document.getElementById('connect'); f.elements.url.value = ${JSON.stringify(syncUrl)};
+          f.elements.password.value = ${JSON.stringify(password)}; f.requestSubmit(); })()`);
+        const up = await waitFor(tab, "/uploaded|current|failed|could not/.test(document.getElementById('sync-state').textContent) && document.getElementById('sync-state').textContent", 60000);
+        check('sync uploads the store', /uploaded/.test(up ?? ''), up);
+        await evaluate(tab, `(() => { document.getElementById('new').click(); const f = document.getElementById('editor');
+          f.elements.title.value = 'Synced'; f.requestSubmit(); })()`);
+        const pushed = await waitFor(tab, "/pushed|failed/.test(document.getElementById('sync-state').textContent) && document.getElementById('sync-state').textContent", 30000);
+        check('sync pushes a change', /pushed/.test(pushed ?? ''), pushed);
+      } else {
+        console.log('skip - sync: set ROOTPASS_TEST_SERVER to a rootpassd origin');
+      }
+
       // Edit, then delete with two clicks.
-      await evaluate(tab, `(() => { document.querySelector('#items li button.link').click(); const f = document.getElementById('editor');
-        f.elements.title.value = 'Example 2'; f.requestSubmit(); })()`);
-      const edited = await waitFor(tab, "document.querySelector('#items li button.link')?.textContent === 'Example 2' && 'yes'");
+      await evaluate(tab, `(() => { [...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === 'Example').click();
+        const f = document.getElementById('editor'); f.elements.title.value = 'Example 2'; f.requestSubmit(); })()`);
+      const edited = await waitFor(tab, "[...document.querySelectorAll('#items li button.link')].some((b) => b.textContent === 'Example 2') && 'yes'");
       check('vault edits an item', edited === 'yes', await evaluate(tab, "document.getElementById('status').textContent"));
-      await evaluate(tab, "document.querySelector('#items li button.link').click(); document.getElementById('delete').click(); document.getElementById('delete').click()");
+      const before = await evaluate(tab, "document.querySelectorAll('#items li button.link').length");
+      await evaluate(tab, "[...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === 'Example 2').click(); document.getElementById('delete').click(); document.getElementById('delete').click()");
       const left = await waitFor(tab, "document.getElementById('status').textContent === 'Deleted.' && String(document.querySelectorAll('#items li button.link').length)");
-      check('vault deletes an item', left === '0', String(left));
+      check('vault deletes an item', left === String(before - 1), String(left));
 
       // The fill function on a login form ([CLI-5]): checks the origin, fills the visible fields.
       const { fillPage } = await import('../src/autofill.js');

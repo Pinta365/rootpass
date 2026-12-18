@@ -58,7 +58,9 @@ The spec comes before the code, and no real passwords go in before an external r
      checks ([SRV-6], [SRV-7], [SRV-14]), store delete and forget ([SRV-9]), mailbox ([SRV-8]), rate limits and
      quotas ([SRV-10]); flow tests in `tests/flows.rs`, fuzz target `server`
    - [x] `rootpassd` on the standard library with a state file (atomic replace)
-   - [ ] Sync in the extension (push, pull, adopt on `stale`, repair on `incomplete`)
+   - [x] Sync in the extension ([CLI-8]): register with a rootcard proof, device-key sign-in, upload, push,
+     fast-forward and rebase on both-sided changes; upload and push tested end to end against rootpassd
+   - [ ] End-to-end test of pull and rebase with two enrolled devices (needs enrollment in the extension)
    - [ ] Enrollment of a second device through the mailbox, in the extension
    - [ ] A durable store for many identities (the state file is rewritten whole on every change)
 5. **Android app.** The same core through UniFFI, autofill, enrollment by QR.

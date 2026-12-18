@@ -273,34 +273,12 @@ impl Store {
 }
 
 fn parse_epochs(s: &str) -> Result<Vec<rootpass::head::EpochRecord>, JsError> {
-    // Epoch records travel inside heads and export files; a bare list is parsed through an export-shaped wrapper.
-    let v = json(s)?;
-    let list = v.as_array().ok_or_else(bad_field)?;
-    let mut out = Vec::new();
-    for e in list {
-        let head_like = e.as_object().ok_or_else(bad_field)?;
-        let get = |k: &str| head_like.get(k).and_then(|v| v.as_str()).ok_or_else(bad_field);
-        let key = |k: &str| -> Result<[u8; 32], JsError> {
-            rootcard::keys::parse_key(get(k)?, rootcard::keys::KeyType::Ed25519).map_err(|e| err(e.into()))
-        };
-        let b = |k: &str| -> Result<Vec<u8>, JsError> {
-            rootcard::encoding::base64url_decode(get(k)?).map_err(|_| bad_field())
-        };
-        out.push(rootpass::head::EpochRecord {
-            epoch: head_like
-                .get("epoch")
-                .and_then(|v| v.as_int())
-                .filter(|e| *e > 1)
-                .ok_or_else(bad_field)? as u64,
-            key: key("key")?,
-            rotation: rootpass::head::Rotation {
-                prev_key: key("prev_key")?,
-                from: arr(&b("from")?)?,
-                sig: arr(&b("sig")?)?,
-            },
-        });
-    }
-    Ok(out)
+    json(s)?
+        .as_array()
+        .ok_or_else(bad_field)?
+        .iter()
+        .map(|e| rootpass::head::EpochRecord::from_value(e).map_err(err))
+        .collect()
 }
 
 /// Verify a head against the newest one held (`previous` empty for first contact) ([HED-2], [HED-3]).

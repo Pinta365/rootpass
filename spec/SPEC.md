@@ -582,6 +582,12 @@ THREAT_MODEL.md AR-P2.
   policy without remote code.
 - **[CLI-7]** Every comparison of secrets is constant-time (rootcard [IMP-4]). Nothing that failed verification is used,
   stored or shown as valid (rootcard [IMP-5]).
+- **[CLI-8]** **Sync.** A device keeps, per store, the last head it and the server agreed on and the items it changed
+  since. It fast-forwards to a server head that extends its own ([HED-3]), uploads heads the server lacks, and when both
+  sides changed it verifies the server's head against the agreed head and re-applies its changed items on top: an item
+  changed on one side only takes that change; an item changed on both sides keeps the version with the later
+  `modified`, and the server's on a tie; an edit on one side wins over a delete on the other. The result is a new head
+  that extends the server's (§17 question 4).
 
 - **[IMP-1]** Secrets (`R`, `D`, `K`, `VK`, derived keys, decrypted items, the rootcard password and account seed) are
   erased from memory as soon as they are no longer needed (rootcard [IMP-2]).
@@ -645,8 +651,8 @@ uses, are added before a second implementation exists.
 2. **Re-entry interval** for the rootcard password in everyday mode: a default and a range.
 3. **Enrollment without a server** in local-only mode: a request in a QR code shown by the applicant and scanned by the
    approver works only when the approver has a camera.
-4. **Concurrent edits.** The server serializes heads; a device that gets `stale` rebases its changes on the newest head.
-   Per-item `rev` lets it merge; the rule for two edits of the same item (keep both, newest wins) is to be decided.
+4. **Concurrent edits.** [CLI-8] picks the later `modified` for two edits of one item, which can lose an edit made on
+   a device with a wrong clock. Keeping both versions (as a conflict copy) is the alternative.
 5. **Quotas and retention** at the server, and whether it keeps old heads for recovery from a mistaken delete.
 6. **Password-protected export** (`rootpass/export/v1`): useful as a backup that needs neither `R` nor a device, but it
    reintroduces an offline-guessable secret. Undecided.

@@ -72,6 +72,10 @@ export async function signIn({ base, handle, password, realm = 'global', lockLab
       unlocked.contents = contents;
       unlocked.info = { ...unlocked.info, rev: unlocked.info.rev + 1 };
     },
+    /** The verified rootcard log, for the sync server ([SRV-3]). */
+    log() {
+      return events;
+    },
     /** An account proof for the sync server ([SRV-3]): `challenge` raw bytes, `recipient` the server's origin. */
     async prove(challenge, recipient) {
       return rc.prove(state, 'account', unlocked.contents.accountSeed, challenge, recipient);

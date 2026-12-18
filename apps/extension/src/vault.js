@@ -7,6 +7,7 @@ import { signIn } from './rootcard-client.js';
 import { generatePassword } from './generator.js';
 import { TYPES, buildItem, compare, firstUrl, matches, noteIsSecret } from './items.js';
 import { itemMatches, originOf } from './autofill.js';
+import { SyncError, markDirty, server, syncStore } from './sync.js';
 import * as db from './db.js';
 
 const $ = (id) => document.getElementById(id);
@@ -24,6 +25,8 @@ let items = new Map(); // item id → decrypted item
 let editing; // { id?, type }
 let idle;
 let clipboardTimer;
+let syncing;
+let syncTimer;
 
 function lock() {
   store?.free();
@@ -38,6 +41,7 @@ function lock() {
   $('open').hidden = true;
   $('locked').hidden = false;
   clearTimeout(idle);
+  clearTimeout(syncTimer);
 }
 
 function touch() {
@@ -182,6 +186,8 @@ $('unlock').addEventListener('submit', async (ev) => {
     status('');
     render();
     touch();
+    await showSync();
+    scheduleSync(0);
   } catch (e) {
     lock();
     status(`Unlock failed: ${e.message}`);
@@ -206,9 +212,11 @@ $('editor').addEventListener('submit', async (ev) => {
     await commit();
     records.set(id, rec);
     items.set(id, JSON.parse(store.read(rec)));
+    await markDirty(storeId, id);
     closeEditor();
     render();
     status('Saved.');
+    scheduleSync();
   } catch (e) {
     status(`Save failed: ${e.message}`);
   }
@@ -227,9 +235,11 @@ $('delete').addEventListener('click', async (ev) => {
     await db.del('records', `${storeId}/${id}`);
     records.delete(id);
     items.delete(id);
+    await markDirty(storeId, id);
     closeEditor();
     render();
     status('Deleted.');
+    scheduleSync();
   } catch (e) {
     status(`Delete failed: ${e.message}`);
   }
@@ -244,6 +254,77 @@ for (const [type, def] of Object.entries(TYPES)) {
 $('new').addEventListener('click', () => edit(undefined, $('new-type').value));
 $('cancel').addEventListener('click', closeEditor);
 $('search').addEventListener('input', render);
+// Sync ([CLI-8]). The device signs in with its own key; the rootcard password is needed only to register it.
+async function showSync() {
+  const cfg = await db.get('meta', 'sync');
+  $('connect').hidden = !!cfg?.registered;
+  $('sync-now').hidden = !cfg?.registered;
+  if (cfg?.url) $('connect').elements.url.value = cfg.url;
+  $('sync-state').textContent = cfg?.registered ? `with ${cfg.url}` : '(off)';
+}
+
+function scheduleSync(ms = 1500) {
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => { runSync().catch(() => {}); }, ms);
+}
+
+async function runSync() {
+  const cfg = await db.get('meta', 'sync');
+  if (!cfg?.registered || !store || syncing) return;
+  syncing = true;
+  const api = server(cfg.url);
+  try {
+    $('sync-state').textContent = 'syncing…';
+    await api.login(JSON.parse(store.head()).account, device);
+    const meta = await db.get('meta', 'device');
+    const r = await syncStore(api, { core, device, account: meta.account, store, storeId, records });
+    store = r.store;
+    records = r.records;
+    decryptAll();
+    render();
+    $('sync-state').textContent = `with ${cfg.url}: ${r.outcome} at ${new Date().toLocaleTimeString()}`;
+  } catch (e) {
+    if (e.code === 'unauthorized') {
+      await db.put('meta', 'sync', { url: cfg.url, registered: false });
+      await showSync();
+      $('sync-state').textContent = 'sign in again with your rootcard password';
+    } else if (!(e instanceof SyncError)) {
+      // A core error in the middle of a sync can leave the open store unusable: lock, and unlock to retry.
+      lock();
+      status(`Sync failed (${e.message}); locked. Unlock to try again.`);
+    } else {
+      $('sync-state').textContent = `failed: ${e.code ?? e.message}`;
+    }
+  } finally {
+    syncing = false;
+    await api.logout();
+  }
+}
+
+$('connect').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const f = ev.target.elements;
+  const identity = await db.get('meta', 'identity');
+  let session;
+  try {
+    const api = server(f.url.value.trim());
+    $('sync-state').textContent = 'registering…';
+    session = await signIn({ base: identity.home, handle: identity.handle, password: f.password.value });
+    f.password.value = '';
+    await api.register(session, device); // [SRV-3]
+    await api.logout();
+    await db.put('meta', 'sync', { url: api.origin, registered: true });
+    await showSync();
+    await runSync();
+  } catch (e) {
+    $('sync-state').textContent = `could not connect: ${e.code ?? e.message}`;
+  } finally {
+    f.password.value = '';
+    await session?.close().catch(() => {});
+  }
+});
+$('sync-now').addEventListener('click', () => runSync());
+
 $('lock').addEventListener('click', () => { lock(); status('Locked.'); });
 window.addEventListener('pagehide', lock);
 

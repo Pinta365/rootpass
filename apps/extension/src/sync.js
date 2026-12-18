@@ -1,0 +1,221 @@
+// Sync with a rootpassd server (SPEC §11, [CLI-8]). The server sees ciphertext only; every head it returns is verified
+// against the newest head this device holds before it is used ([HED-2], [HED-3]).
+//
+// Per store the device keeps, in IndexedDB meta: `base:<store>`, the last head both sides agreed on, and
+// `dirty:<store>`, the ids of items changed since. A sync is one of: first upload, nothing to do, fast-forward to the
+// server's head, upload of local heads the server lacks, or a rebase of the local changes onto the server's head when
+// both sides changed ([CLI-8]).
+import { canonicalString } from './vendor/rootcard/src/index.js';
+import { b64, unb64 } from './device.js';
+import { random } from './core.js';
+import * as db from './db.js';
+
+export class SyncError extends Error {
+  constructor(code, status) {
+    super(code);
+    this.code = code;
+    this.status = status;
+  }
+}
+
+/** A client for one server origin ([SRV-11]). */
+export function server(url) {
+  const origin = new URL(url).origin;
+  if (origin !== url.replace(/\/+$/, '')) throw new SyncError('bad_url');
+  let token;
+  const call = async (method, path, body) => {
+    const headers = {};
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await fetch(`${origin}/v0${path}`, {
+      method, headers, credentials: 'omit', cache: 'no-store',
+      body: body === undefined ? undefined : canonicalString(body),
+    });
+    const text = await res.text();
+    const value = text ? JSON.parse(text) : {};
+    if (!res.ok) {
+      const e = new SyncError(value.code ?? 'fetch_failed', res.status);
+      e.body = value;
+      throw e;
+    }
+    return value;
+  };
+  return {
+    origin,
+    call,
+    /** First sign-in of this device with a rootcard account proof ([SRV-3], [SRV-4]). `rootcard` is a signIn session. */
+    async register(rootcard, device) {
+      const { challenge } = await call('POST', '/challenge', { account: rootcard.account });
+      const proof = await rootcard.prove(unb64(challenge), origin);
+      const log = await rootcard.log();
+      ({ token } = await call('POST', '/register', {
+        log, proof, device: b64(device.id), auth: `ed25519:${b64(device.authPublic)}`,
+      }));
+    },
+    /** Later sign-ins with the device's auth key ([SRV-5]). */
+    async login(account, device) {
+      const { challenge } = await call('POST', '/challenge', { account });
+      const sig = device.signLogin(account, unb64(challenge), origin);
+      ({ token } = await call('POST', '/login', { account, device: b64(device.id), nonce: challenge, sig: b64(sig) }));
+    },
+    async logout() {
+      if (token) await call('POST', '/logout', {}).catch(() => {});
+      token = undefined;
+    },
+  };
+}
+
+/** Record an item change for the next sync. */
+export async function markDirty(storeId, id) {
+  const key = `dirty:${storeId}`;
+  const dirty = (await db.get('meta', key)) ?? {};
+  dirty[id] = true;
+  await db.put('meta', key, dirty);
+}
+
+const listed = (store) => JSON.parse(store.body()).items;
+
+async function saveRecords(storeId, records) {
+  for (const r of await db.all('records')) {
+    const rec = JSON.parse(r);
+    if (rec.store === storeId && !records.has(rec.id)) await db.del('records', `${storeId}/${rec.id}`);
+  }
+  for (const [id, r] of records) await db.put('records', `${storeId}/${id}`, r);
+}
+
+async function agreed(storeId, head) {
+  await db.put('meta', `base:${storeId}`, head);
+  await db.put('meta', `dirty:${storeId}`, {});
+  await db.put('heads', storeId, head);
+}
+
+function readOr(store, rec) {
+  try {
+    return JSON.parse(store.read(rec));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Sync one open store. `ctx` is `{ core, device, account, store, storeId, records }` with `records` a Map of item id
+ * to record JSON. Returns `{ store, records, outcome }`; the passed store must not be used afterwards if it changed.
+ */
+export async function syncStore(api, ctx) {
+  const { core, device, account, storeId } = ctx;
+  let { store, records } = ctx;
+  const sid = unb64(storeId);
+  const path = `/stores/${storeId}`;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const local = store.head();
+    let remote;
+    try {
+      remote = await api.call('GET', path);
+    } catch (e) {
+      if (e.code !== 'not_found') throw e;
+    }
+    const push = async (head, recs, have) => {
+      const body = JSON.parse(store.body()).items;
+      const present = Object.keys(body);
+      const send = present.filter((id) => have?.get(id) !== body[id].rev).map((id) => JSON.parse(recs.get(id)));
+      try {
+        await api.call('PUT', path, { head: JSON.parse(head), present, records: send });
+        return true;
+      } catch (e) {
+        if (e.code === 'stale') return false;
+        if (e.code === 'fork') return 'fork';
+        throw e;
+      }
+    };
+    if (!remote) {
+      if ((await push(local, records)) !== true) continue;
+      await agreed(storeId, local);
+      return { store, records, outcome: 'uploaded' };
+    }
+    const remoteHead = canonicalString(remote.head);
+    const epochs = canonicalString(remote.epochs);
+    const remoteRecords = new Map(remote.records.map((r) => [r.id, canonicalString(r)]));
+    const remoteRevs = new Map(remote.records.map((r) => [r.id, r.rev]));
+    if (remoteHead === local) {
+      await agreed(storeId, local);
+      return { store, records, outcome: 'current' };
+    }
+    let order;
+    try {
+      core.verifyHead(remoteHead, local, epochs, account, sid);
+      order = 'newer';
+    } catch (e) {
+      order = e.message;
+    }
+    if (order === 'newer') {
+      // Fast-forward: the server's head extends ours, so it holds every local change ([HED-3]).
+      const next = store.adopt(remoteHead, device, epochs);
+      const recs = new Map();
+      for (const id of Object.keys(listed(next))) {
+        const r = remoteRecords.get(id) ?? records.get(id);
+        if (!r || readOr(next, r) === undefined) throw new SyncError('incomplete'); // [SRV-7]
+        recs.set(id, r);
+      }
+      await saveRecords(storeId, recs);
+      await agreed(storeId, remoteHead);
+      return { store: next, records: recs, outcome: 'pulled' };
+    }
+    if (order === 'stale') {
+      // Ours is ahead of the server's: upload what it lacks. The server checks that ours extends its head; if it does
+      // not, both sides changed.
+      const pushed = await push(local, records, remoteRevs);
+      if (pushed === false) continue;
+      if (pushed === true) {
+        await agreed(storeId, local);
+        return { store, records, outcome: 'pushed' };
+      }
+      order = 'fork';
+    }
+    if (order !== 'fork') throw new SyncError(order);
+
+    // Both changed since the last agreed head: rebase the local changes onto the server's head ([CLI-8]).
+    const base = await db.get('meta', `base:${storeId}`);
+    if (!base) throw new SyncError('fork');
+    core.verifyHead(remoteHead, base, epochs, account, sid);
+    const baseStore = core.Store.open(base, device);
+    const baseItems = listed(baseStore);
+    baseStore.free();
+    const dirty = (await db.get('meta', `dirty:${storeId}`)) ?? {};
+    const fresh = core.Store.open(remoteHead, device);
+    const remoteItems = listed(fresh);
+    const localItems = listed(store);
+    const recs = new Map(remoteRecords);
+    for (const id of Object.keys(dirty)) {
+      const remoteChanged = remoteItems[id]?.rev !== baseItems[id]?.rev;
+      if (localItems[id]) {
+        const mine = readOr(store, records.get(id));
+        const theirs = remoteRecords.has(id) ? readOr(fresh, remoteRecords.get(id)) : undefined;
+        // Two edits of one item: the later `modified` wins; a tie keeps the server's ([CLI-8]).
+        if (mine && (!remoteChanged || !theirs || mine.modified > theirs.modified)) {
+          const rec = fresh.putItem(unb64(id), JSON.stringify(mine), random);
+          recs.set(id, rec);
+        }
+      } else if (remoteItems[id] && !remoteChanged) {
+        // Deleted here, unchanged there: delete. An edit there wins over a delete here.
+        fresh.removeItem(unb64(id));
+        recs.delete(id);
+      }
+    }
+    const head = fresh.commit(random) ?? remoteHead;
+    for (const id of [...recs.keys()]) if (!listed(fresh)[id]) recs.delete(id);
+    store.free();
+    store = fresh;
+    records = recs;
+    if (head !== remoteHead && (await push(head, recs, remoteRevs)) !== true) {
+      // Someone wrote in between: keep the rebased state locally and go again.
+      await saveRecords(storeId, recs);
+      await db.put('heads', storeId, head);
+      await db.put('meta', `base:${storeId}`, remoteHead);
+      continue;
+    }
+    await saveRecords(storeId, recs);
+    await agreed(storeId, head);
+    return { store, records, outcome: 'merged' };
+  }
+  throw new SyncError('busy');
+}
