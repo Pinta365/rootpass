@@ -1,0 +1,42 @@
+# rootpass: guide for agents
+
+rootpass is an end-to-end encrypted password manager unlocked with a rootcard identity: a Rust core, a sync server, a
+Chrome/Edge extension and an Android app, in one monorepo. Security is the product. Read before changing anything:
+
+1. [docs/PLAN.md](docs/PLAN.md): phases, the current phase and what is decided
+2. [spec/SPEC.md](spec/SPEC.md): the normative format. Code follows the spec, never the other way round
+3. [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md): goals, attackers, threats and accepted risks
+4. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): components and the dependency budget
+5. The rootcard [spec](https://github.com/rootcard/rootcard/blob/main/spec/SPEC.md) and
+   [threat model](https://github.com/rootcard/rootcard/blob/main/docs/THREAT_MODEL.md), which rootpass builds on
+
+## Commands
+
+```bash
+cargo fmt --all
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo deny check
+```
+
+Run them before every commit. CI runs them too.
+
+## Rules
+
+1. **The spec is the source of truth.** Every format, label and rule is in `spec/SPEC.md` with a stable id (`[HED-3]`).
+   Labels start with `rootpass/` and end with a version; a new label goes into SPEC §2 and `LABELS` in
+   `crates/rootpass` in the same commit (a test checks it). Never use a `rootcard/` label.
+2. **No new cryptography.** Only rootcard's primitives (rootcard [CRY-1]) through the crates rootcard uses, or through
+   the `rootcard` crate itself. WebCrypto in the extension, never a JS reimplementation.
+3. **The core is pure.** `crates/rootpass` does no I/O, reads no clock and draws no randomness; they are passed in.
+4. **Secrets are erased** (`zeroize`), `#![forbid(unsafe_code)]`, no `unwrap()`/`expect()` outside tests.
+5. **Clients load no remote code.** The rootcard password and the kit code are typed only into the client's own pages.
+6. **Every rule has a test** (accept and reject), every parser a fuzz target, every security fix a regression vector.
+7. **Documentation is part of the change.** A spec rule that changes updates THREAT_MODEL.md if a threat or mitigation
+   changes; a plan item that is done is ticked in PLAN.md with the rule ids; a review finding not fixed now goes into
+   PLAN.md and THREAT_MODEL.md.
+8. **Dependencies:** new crates need a reason in the PR and must pass `cargo deny`. CI actions are pinned to full
+   commit SHAs with the tag in a comment.
+9. **Language:** code, comments, docs and commits in English. `rustfmt` with `max_width = 120`.
+10. **Releases** are prepared by agents and published by the owner from CI with trusted publishing. Releases are
+    coordinated through the owner's remote crossbox; do not publish anything yourself.

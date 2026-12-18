@@ -1,0 +1,157 @@
+# rootpass: threat model
+
+First draft, written together with [spec/SPEC.md](../spec/SPEC.md). Rule identifiers (`[HED-3]`) refer to that spec;
+`rootcard [RULE-n]`, `rootcard T1` and `rootcard AR1` refer to the rootcard
+[specification](https://github.com/rootcard/rootcard/blob/main/spec/SPEC.md) and
+[threat model](https://github.com/rootcard/rootcard/blob/main/docs/THREAT_MODEL.md). Threats are numbered `T-P1`,
+accepted risks `AR-P1`; both identifiers are stable once the spec leaves draft.
+
+---
+
+## 1. Security goals
+
+| # | Goal |
+|---|---|
+| G-P1 | **Two halves.** No single party can read a store: not the rootcard home, not another rootcard application, not someone who knows the rootcard password, not the sync server, not a thief of one device without its user verification |
+| G-P2 | **Ciphertext only outside devices.** The server, export files and backups hold only ciphertext, padded to size classes, and public keys |
+| G-P3 | **Integrity and freshness.** No one without the store key can add, change, drop or reorder items or roll a store back without every device that has seen a newer head noticing |
+| G-P4 | **No new cryptography.** rootpass uses rootcard's primitives, encodings and framing, with its own labels |
+| G-P5 | **Recoverable without a back door.** Losing every device is survivable with the kit, rootcard and a ciphertext copy; there is no path that bypasses the user's secrets |
+| G-P6 | **Phishing-resistant autofill.** Credentials are filled only into the origin they were saved for, after a user action |
+| G-P7 | **Bounded loss on revocation.** A revoked device cannot read anything written after its revocation |
+| G-P8 | **Offline by default.** Every store works without a network; the server is optional per store |
+
+Non-goals: protecting secrets on a device the attacker controls while the user unlocks (a keylogger, a malicious
+browser or OS), hiding that a user uses rootpass or how many items a store has from whoever stores it, availability
+against a server or home that refuses service, and protecting a password after it has been filled into the site it
+belongs to.
+
+---
+
+## 2. Assets
+
+| # | Asset | Where it lives | Protected by |
+|---|---|---|---|
+| P1 | Item plaintext (passwords, notes, cards, passkeys, TOTP secrets) | Client memory while unlocked | Item keys ([ITM-2]), autolock ([CLI-3]) |
+| P2 | Store key `VK` and keys derived from it | Client memory while unlocked; wrapped in heads | Wraps to device and kit boxes ([HED-8]) |
+| P3 | rootcard half `R` | rootcard vault private data; device cache under `D` (everyday mode) | rootcard vault encryption; `D` |
+| P4 | Device half `D` | Authenticator (PRF), Android Keystore | User verification ([DEV-1]–[DEV-4]) |
+| P5 | Kit code `K` | Paper or file kept by the user | User custody ([KIT-2]) |
+| P6 | rootcard password | User's head; client memory during unlock | rootcard (Argon2id, never sent) |
+| P7 | Heads and item records | Devices, server, export files | Encryption, head signature, chain ([HED-2]) |
+| P8 | Device box keys | Inside bodies and enrollment requests | Confidentiality of bodies ([HED-12]) |
+| P9 | Server sessions, device auth keys | Device memory; server stores public keys and token hashes | `R ‖ D` derivation ([DEV-5]) |
+
+---
+
+## 3. Actors
+
+| # | Actor | Capabilities assumed |
+|---|---|---|
+| Y1 | **Network attacker** | Reads and modifies traffic, cannot break TLS to a server the client checks |
+| Y2 | **rootcard home** (malicious operator or compromise) | Everything rootcard X5 can: sees the rootcard password typed into its own pages, reads and rewrites private data, so it learns and can replace `R` (rootcard AR1, AR2) |
+| Y3 | **Another rootcard application** | Reads all private data of the identity, including `R` (rootcard [DAT-7]); writes any key if malicious |
+| Y4 | **rootcard password thief** | Signs in to rootcard and to the server with a rootcard proof; learns `R` |
+| Y5 | **Sync server** (malicious operator or compromise) | Stores, withholds, deletes, reorders and replays ciphertext; sees metadata; issues sessions |
+| Y6 | **Server database thief** | A copy of the server's storage at one time |
+| Y7 | **Device thief** | Holds a device, locked; may get past user verification later (a shoulder-surfed PIN, coercion) |
+| Y8 | **Revoked device** | Kept the store key and box keys it had before revocation |
+| Y9 | **Malicious web page** | Runs script in pages the user visits, builds forms and frames to trick autofill |
+| Y10 | **Supply-chain attacker** | Tries to ship a modified extension, app or dependency |
+| Y11 | **Kit thief** | Holds `K` |
+
+Combinations matter: Y2 + Y5 (home and server collude) is the strongest remote attacker the design defends against;
+it still lacks `D` (G-P1).
+
+---
+
+## 4. Trust boundaries
+
+```
+ ┌──────────────────────────── user's device ────────────────────────────┐
+ │  rootpass client (extension pages / Android app)   authenticator / Keystore │
+ │  sees: R, VK, items, rootcard password             holds: D (behind UV)      │
+ └──────┬─────────────────────────────┬───────────────────────────┬──────┘
+        │ B1: rootcard protocol        │ B2: rootpass sync          │ B3: web pages
+ ┌──────▼──────────┐          ┌───────▼────────┐          ┌───────▼────────┐
+ │ rootcard home   │          │ rootpassd      │          │ sites, scripts │
+ │ knows R         │          │ ciphertext     │          │ autofill target│
+ └─────────────────┘          └────────────────┘          └────────────────┘
+```
+
+- **B1:** rootcard secrets never cross it (rootcard [LGN-3]), but the home stores `R` in the rootcard vault and can read
+  it whenever it learns the rootcard password. rootpass therefore treats `R` as known to the home.
+- **B2:** only heads, item records, `present` sets, enrollment ciphertext, device auth public keys and signatures cross
+  it. The server can verify head signatures but cannot produce them.
+- **B3:** pages see only what autofill puts into their fields, and only after a user action on the matching origin.
+- **B4:** the client's own code. It is not served by any server at run time ([CLI-2]); it reaches the user through the
+  Chrome Web Store, Edge Add-ons, GitHub Releases and F-Droid with reproducible builds.
+
+---
+
+## 5. Assumptions
+
+1. rootcard's assumptions (rootcard THREAT_MODEL §5) hold.
+2. User verification on the device (biometrics, PIN, security key) is enforced by the platform: a thief cannot obtain
+   `D` without passing it.
+3. The user keeps the kit away from the device and from the rootcard recovery card.
+4. The browser isolates extension pages from web pages, and Android isolates app storage.
+
+---
+
+## 6. Threats and mitigations
+
+| # | Threat | Actor | Mitigation | Rules | Remaining |
+|---|---|---|---|---|---|
+| T-P1 | Read stores with `R` (from the home, another app, or the rootcard password) | Y2, Y3, Y4 | Every wrap needs `R ‖ D` or `K ‖ R`; `R` alone derives nothing that opens a store | DEV-5, KIT-3, HED-8 | Together with a device past its user verification, or with the kit (AR-P1) |
+| T-P2 | Read stores from the server's storage | Y5, Y6 | Ciphertext only; box keys confidential; no key at the server that decrypts | SRV-1, HED-12 | Metadata (AR-P3) |
+| T-P3 | Read stores from a stolen, locked device | Y7 | `D` behind user verification; in strict mode no cached `R` | DEV-1–DEV-4, UNL-2 | In everyday mode, a thief who passes user verification has both halves (AR-P4) |
+| T-P4 | Forge or change items, or add a device, without `VK` | Y2, Y4, Y5 | Head signed by a key derived from `VK`; body and items authenticated with AAD binding store, epoch, id and rev; the server refuses heads that do not verify | HED-2, HED-7, HED-10, ITM-2, SRV-6 | – |
+| T-P5 | Roll a store back, drop or reorder changes | Y5 | Head chain (`rev`, `prev`); devices keep the newest head and reject older or forked ones; item hashes in the body | HED-2, HED-3, HED-11 | A device that has never seen the newer head (first install after loss) takes what it is given (AR-P6) |
+| T-P6 | Swap items between stores, epochs or revisions | Y5 | AAD and item key context include store, epoch, id and rev | ITM-2 | – |
+| T-P7 | Replace `R` in the rootcard vault to lock the user out or split devices | Y2, Y3, Y4 | Devices pin `R` and refuse a changed value; they never replace their `R` | RC-3, RC-4 | New devices without a pin read the replaced value; enrollment then fails to open anything, which is a denial of service, not a disclosure |
+| T-P8 | Substitute the server's own key during enrollment | Y5 | The request is encrypted under a 128-bit code that travels over a channel the server does not see | ENR-2, ENR-3 | – |
+| T-P9 | Phishing page or hidden form harvests credentials through autofill | Y9 | Exact origin match by default, user action required, visible fields only, no cross-origin frames, no http unless saved | ITM-4, CLI-5 | A site compromised at its own origin receives what the user fills there |
+| T-P10 | Revoked device keeps reading new data | Y8 | Revocation rotates `VK`, re-encrypts items and removes the device at the server; the new epoch is signed by the old head key | ROT-1, ROT-2 | It keeps what it already read; it can race the rotation (AR-P2) |
+| T-P11 | Inject a store of the attacker's choosing that a device opens (phishing entries, a store the user then fills with secrets) | Y2+Y5, Y8 | Box keys never appear in the clear, so an outsider cannot wrap to a device; new stores need the user's confirmation | HED-12 | A revoked device that learned box keys, together with a server session, can offer a store; the user confirmation is the last line (AR-P7) |
+| T-P12 | Server sign-in by a rootcard password thief | Y4 | First sign-in needs a rootcard proof, later ones the device auth key (`R ‖ D`); a new instance drops all registrations | SRV-3–SRV-5 | A password thief can register a new device at the server and then delete or withhold data, but cannot write a head (T-P4) |
+| T-P13 | rootcard password typed into a phishing page that imitates rootpass | Y2, Y9 | The password is typed only into the extension's own pages or the app | RC-2, CLI-2 | A user who types it elsewhere gives away `R` and their rootcard identity, not their stores (T-P1) |
+| T-P14 | Modified extension or app | Y10 | Store distribution, reproducible builds, no remote code, strict CSP, minimal permissions, `cargo deny` | CLI-2, CLI-6 | A compromised store account or signing key (AR-P8) |
+| T-P15 | Clipboard and screen leaks | Y9, Y7 | Clipboard cleared after 30 s; `FLAG_SECURE` on Android | CLI-4 | Clipboard managers that copy before clearing |
+| T-P16 | Cross-protocol reuse of rootcard and rootpass signatures | all | Separate `rootpass/` labels, never a `rootcard/` label; server login binds origin and device | DS-1, DS-2, SRV-5 | – |
+| T-P17 | Padding or parser differentials in imports and heads | Y5, Y9 | rootcard's strict canonical JSON, fixed padding with zero check, fuzzed parsers, size limits | PAD-1, EXP-4, LIM-1 | – |
+
+---
+
+## 7. Accepted risks
+
+- **AR-P1: The kit plus the rootcard password opens everything.** That is its purpose. A thief needs both, and the kit
+  is kept on paper apart from devices. *Advice:* store the kit with the same care as the recovery card, but in another
+  place; replace it after any doubt ([KIT-4]).
+- **AR-P2: A stolen device that is not yet revoked can race the revocation.** It holds `VK` and can sign a new epoch of
+  its own. The server keeps whichever head arrives first; the owner then sees `fork` and moves the items to a new store
+  from a trusted device.
+- **AR-P3: Metadata.** The server and anyone with an export see store count, item count, padded size classes, change
+  times, device count and the identity's account id. Item names, sites and device labels are encrypted.
+- **AR-P4: Everyday mode trusts user verification.** In everyday mode `R` is cached under `D`, so passing the device's
+  user verification is enough. Strict mode removes this at the cost of typing the rootcard password at every unlock.
+- **AR-P5: No back door.** If every device is lost and the kit is lost, or if `R` is lost (a rootcard `fresh` instance
+  with no enrolled device left), the stores cannot be opened by anyone.
+- **AR-P6: First contact trusts the copy.** A device that installs fresh has no earlier head, so it accepts the newest
+  head the server or file offers, which may be old. Devices that remain enrolled detect the rollback when they sync.
+- **AR-P7: Store injection by a revoked device.** See T-P11. A revoked device that learned box keys can still wrap a
+  store to them; the user must confirm every new store.
+- **AR-P8: Distribution channels.** A compromised developer or store account can ship a malicious update. Reproducible
+  builds let others detect it, not prevent it.
+- **AR-P9: Online availability of strict mode.** Strict mode needs the home (or a local copy of the rootcard vault) at
+  every unlock.
+
+---
+
+## 8. Review checklist
+
+- Every new label is in SPEC §2 and the crate's label list.
+- Every new secret is listed in [IMP-1] and erased.
+- Every new field in a head is covered by the signature, and every new field in an item by the AAD.
+- Nothing that crosses B2 contains a box key, `R`, `D`, `K` or plaintext.
+- Every threat that is not fully mitigated has an accepted risk.
