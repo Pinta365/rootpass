@@ -109,16 +109,26 @@ try {
       await evaluate(tab, "document.getElementById('unlock').requestSubmit()");
       const open = await waitFor(tab, "!document.getElementById('open').hidden && document.getElementById('store-name').textContent");
       check('vault unlocks', open === 'Personal', open || await evaluate(tab, "document.getElementById('status').textContent"));
-      await evaluate(tab, `(() => { const f = document.getElementById('add'); f.title.value = 'Example';
-        f.username.value = 'astra'; document.getElementById('generate').click(); f.requestSubmit(); })()`);
-      const items = await waitFor(tab, "document.querySelectorAll('#items li').length");
-      check('vault adds an item', items === 1, String(items));
+      await evaluate(tab, `(() => { document.getElementById('new').click(); const f = document.getElementById('editor');
+        f.elements.title.value = 'Example'; f.elements.username.value = 'astra'; f.elements.url.value = 'https://example.com';
+        [...f.querySelectorAll('button')].find((b) => b.textContent === 'Generate').click(); f.requestSubmit(); })()`);
+      const items = await waitFor(tab, "document.querySelectorAll('#items li button.link').length");
+      check('vault adds an item', items === 1, String(items) + ' ' + await evaluate(tab, "document.getElementById('status').textContent"));
 
       // Lock and unlock again: the item comes back from IndexedDB.
       await evaluate(tab, "document.getElementById('lock').click()");
       await evaluate(tab, "document.getElementById('unlock').requestSubmit()");
-      const again = await waitFor(tab, "!document.getElementById('open').hidden && document.querySelector('#items li strong')?.textContent");
+      const again = await waitFor(tab, "!document.getElementById('open').hidden && document.querySelector('#items li button.link')?.textContent");
       check('item survives lock and unlock', again === 'Example', again || await evaluate(tab, "document.getElementById('status').textContent"));
+
+      // Edit, then delete with two clicks.
+      await evaluate(tab, `(() => { document.querySelector('#items li button.link').click(); const f = document.getElementById('editor');
+        f.elements.title.value = 'Example 2'; f.requestSubmit(); })()`);
+      const edited = await waitFor(tab, "document.querySelector('#items li button.link')?.textContent === 'Example 2' && 'yes'");
+      check('vault edits an item', edited === 'yes', await evaluate(tab, "document.getElementById('status').textContent"));
+      await evaluate(tab, "document.querySelector('#items li button.link').click(); document.getElementById('delete').click(); document.getElementById('delete').click()");
+      const left = await waitFor(tab, "document.getElementById('status').textContent === 'Deleted.' && String(document.querySelectorAll('#items li button.link').length)");
+      check('vault deletes an item', left === '0', String(left));
     }
   }
 } catch (e) {

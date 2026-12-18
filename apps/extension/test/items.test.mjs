@@ -1,0 +1,57 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { buildItem, checkUrl, compare, matches } from '../src/items.js';
+
+test('[FLD-2] a login is built from form values, empty fields omitted', () => {
+  const it = buildItem('login', { title: ' Example ', username: 'astra', password: 'p w', url: 'https://example.com', note: '' }, 10);
+  assert.deepEqual(it, {
+    v: 1, type: 'login', created: 10, modified: 10,
+    fields: { title: 'Example', username: 'astra', password: 'p w', urls: [{ url: 'https://example.com/', match: 'origin' }] },
+  });
+});
+
+test('[FLD-2] a title is required and bounded', () => {
+  assert.throws(() => buildItem('note', { title: ' ' }, 1), /title is required/);
+  assert.throws(() => buildItem('note', { title: 'x'.repeat(257) }, 1), /longer/);
+  assert.throws(() => buildItem('nope', { title: 'x' }, 1), /Unknown/);
+});
+
+test('[FLD-2] card fields are checked', () => {
+  const ok = buildItem('card', { title: 'Visa', number: '4111 1111-1111 1111', expiry: '09/29', cvc: '123' }, 1);
+  assert.equal(ok.fields.number, '4111111111111111');
+  assert.throws(() => buildItem('card', { title: 'Visa', expiry: '13/29' }, 1), /MM\/YY/);
+  assert.throws(() => buildItem('card', { title: 'Visa', cvc: '12a' }, 1), /CVC/);
+});
+
+test('[FLD-1] [FLD-5] editing keeps unknown fields, created, favorite and further addresses', () => {
+  const prev = {
+    v: 1, type: 'login', created: 5, modified: 6, favorite: true, folder: 'f1',
+    fields: { title: 'A', future: 'x', urls: [{ url: 'https://a.example/', match: 'site' }, { url: 'https://b.example/', match: 'origin' }] },
+  };
+  const it = buildItem('login', { title: 'A2', url: 'https://a.example/' }, 9, prev);
+  assert.equal(it.created, 5);
+  assert.equal(it.modified, 9);
+  assert.equal(it.favorite, true);
+  assert.equal(it.folder, 'f1');
+  assert.equal(it.fields.future, 'x');
+  assert.deepEqual(it.fields.urls, prev.fields.urls);
+  const changed = buildItem('login', { title: 'A2', url: 'https://c.example/' }, 9, prev);
+  assert.deepEqual(changed.fields.urls[0], { url: 'https://c.example/', match: 'origin' });
+});
+
+test('[ITM-4] addresses must be http(s) without credentials', () => {
+  assert.equal(checkUrl('https://example.com/a'), 'https://example.com/a');
+  assert.throws(() => checkUrl('javascript:alert(1)'), /https/);
+  assert.throws(() => checkUrl('https://u:p@example.com'), /user name/);
+  assert.throws(() => checkUrl('example.com'), /not a valid/);
+});
+
+test('search matches title, username and host; favorites sort first', () => {
+  const a = { fields: { title: 'Bank', username: 'me', urls: [{ url: 'https://bank.example/' }] } };
+  const b = { favorite: true, fields: { title: 'Zed' } };
+  assert.ok(matches(a, 'bank.ex'));
+  assert.ok(matches(a, 'ME'));
+  assert.ok(!matches(a, 'zed'));
+  assert.ok(matches(a, ''));
+  assert.deepEqual([a, b].sort(compare), [b, a]);
+});

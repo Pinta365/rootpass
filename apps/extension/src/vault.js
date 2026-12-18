@@ -1,28 +1,39 @@
-// The unlocked store view. Stores live only in this page's memory and lock on idle, on closing and on demand
-// ([CLI-3]). Item values are shown as text only ([ITM-5]).
+// The unlocked store view. Stores and decrypted items live only in this page's memory and are dropped on idle, on
+// closing and on demand ([CLI-3]). Values are shown as text only ([ITM-5]); secrets are hidden until revealed
+// ([FLD-4]).
 import { loadCore, random } from './core.js';
-import { unlockDevice } from './device.js';
+import { unlockDevice, unb64 } from './device.js';
 import { signIn } from './rootcard-client.js';
 import { generatePassword } from './generator.js';
+import { TYPES, buildItem, compare, firstUrl, matches, noteIsSecret } from './items.js';
 import * as db from './db.js';
 
 const $ = (id) => document.getElementById(id);
 const status = (t) => { $('status').textContent = t; };
 const now = () => Math.floor(Date.now() / 1000);
 const IDLE_MS = 5 * 60 * 1000;
+const CLIPBOARD_MS = 30_000;
 
 let core;
 let device;
 let store;
-let records = new Map();
+let storeId;
+let records = new Map(); // item id → record JSON
+let items = new Map(); // item id → decrypted item
+let editing; // { id?, type }
 let idle;
+let clipboardTimer;
 
 function lock() {
   store?.free();
   device?.free();
-  store = device = undefined;
+  store = device = storeId = editing = undefined;
   records = new Map();
+  items = new Map();
   $('items').replaceChildren();
+  $('fields').replaceChildren();
+  $('editor').reset();
+  $('editor').hidden = true;
   $('open').hidden = true;
   $('locked').hidden = false;
   clearTimeout(idle);
@@ -33,33 +44,112 @@ function touch() {
   idle = setTimeout(() => { lock(); status('Locked after inactivity.'); }, IDLE_MS);
 }
 
-function render() {
+async function copy(value) {
+  await navigator.clipboard.writeText(value ?? '');
+  status('Copied. The clipboard is cleared in 30 seconds.');
+  clearTimeout(clipboardTimer);
+  clipboardTimer = setTimeout(() => navigator.clipboard.writeText('').catch(() => {}), CLIPBOARD_MS); // [CLI-4]
+}
+
+const button = (text, onClick, cls) => {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = text;
+  if (cls) b.className = cls;
+  b.addEventListener('click', onClick);
+  return b;
+};
+
+function decryptAll() {
   const body = JSON.parse(store.body());
-  $('store-name').textContent = body.name;
-  const list = $('items');
-  list.replaceChildren();
+  items = new Map();
   for (const id of Object.keys(body.items)) {
     const rec = records.get(id);
-    if (!rec) continue;
-    const item = JSON.parse(store.read(rec));
+    if (rec) items.set(id, JSON.parse(store.read(rec)));
+  }
+  $('store-name').textContent = body.name;
+}
+
+function render() {
+  const q = $('search').value;
+  const list = $('items');
+  list.replaceChildren();
+  const shown = [...items].filter(([, it]) => TYPES[it.type] && matches(it, q)).sort(([, a], [, b]) => compare(a, b));
+  for (const [id, item] of shown) {
     const li = document.createElement('li');
-    const title = document.createElement('strong');
-    title.textContent = item.fields.title ?? '(untitled)';
-    const user = document.createElement('span');
-    user.textContent = item.fields.username ? ` ${item.fields.username}` : '';
-    const copy = document.createElement('button');
-    copy.textContent = 'Copy password';
-    copy.addEventListener('click', async () => {
-      await navigator.clipboard.writeText(item.fields.password ?? '');
-      status('Copied. The clipboard is cleared in 30 seconds.');
-      setTimeout(() => navigator.clipboard.writeText('').catch(() => {}), 30_000); // [CLI-4]
-    });
-    li.append(title, user, ' ', copy);
+    const open = button(item.fields.title ?? '(untitled)', () => edit(id), 'link');
+    const sub = document.createElement('span');
+    sub.className = 'sub';
+    sub.textContent = ` ${TYPES[item.type].label}${item.fields.username ? ` · ${item.fields.username}` : ''}`;
+    li.append(open, sub);
+    if (item.type === 'login' && item.fields.password) li.append(' ', button('Copy password', () => copy(item.fields.password)));
+    list.append(li);
+  }
+  if (shown.length === 0) {
+    const li = document.createElement('li');
+    li.className = 'sub';
+    li.textContent = items.size === 0 ? 'No items yet.' : 'Nothing matches.';
     list.append(li);
   }
 }
 
-async function readR(meta) {
+function fieldRow(f, value) {
+  const label = document.createElement('label');
+  label.textContent = `${f.label} `;
+  const input = document.createElement(f.multiline ? 'textarea' : 'input');
+  input.name = f.name;
+  input.autocomplete = 'off';
+  input.value = value ?? '';
+  if (f.multiline) input.rows = 3;
+  if (f.secret) {
+    input.type = 'password';
+    input.className = 'secret';
+  } else if (!f.multiline) {
+    input.type = f.kind === 'url' ? 'url' : 'text';
+  }
+  label.append(input);
+  const tools = document.createElement('span');
+  tools.className = 'tools';
+  if (f.secret) tools.append(button('Show', (e) => {
+    input.type = input.type === 'password' ? 'text' : 'password';
+    e.target.textContent = input.type === 'password' ? 'Show' : 'Hide';
+  }));
+  if (f.generate) tools.append(button('Generate', () => { input.value = generatePassword(); }));
+  tools.append(button('Copy', () => copy(input.value)));
+  label.append(tools);
+  return label;
+}
+
+function edit(id, type) {
+  const item = id ? items.get(id) : undefined;
+  editing = { id, type: item?.type ?? type };
+  const def = TYPES[editing.type];
+  const form = $('editor');
+  form.reset();
+  $('editor-title').textContent = item ? `Edit ${def.label.toLowerCase()}` : `New ${def.label.toLowerCase()}`;
+  form.elements.title.value = item?.fields.title ?? '';
+  form.elements.note.value = item?.fields.note ?? '';
+  form.elements.note.className = noteIsSecret(editing.type) ? 'secret' : '';
+  $('fields').replaceChildren(...def.fields.map((f) => fieldRow(f, f.kind === 'url' ? firstUrl(item?.fields ?? {}) : item?.fields[f.name])));
+  $('delete').hidden = !item;
+  $('delete').textContent = 'Delete';
+  form.hidden = false;
+  form.elements.title.focus();
+}
+
+function closeEditor() {
+  editing = undefined;
+  $('editor').reset();
+  $('fields').replaceChildren();
+  $('editor').hidden = true;
+}
+
+async function commit() {
+  const head = store.commit(random);
+  if (head) await db.put('heads', storeId, head);
+}
+
+async function readR() {
   // Strict mode ([UNL-2]): R from the rootcard vault with the rootcard password.
   const identity = await db.get('meta', 'identity');
   const s = await signIn({ base: identity.home, handle: identity.handle, password: $('unlock').password.value });
@@ -80,11 +170,12 @@ $('unlock').addEventListener('submit', async (ev) => {
     const heads = await db.all('heads');
     if (heads.length === 0) throw new Error('no store');
     store = core.Store.open(heads[0], device); // [UNL-1] step 4
-    const storeId = JSON.parse(heads[0]).store;
+    storeId = JSON.parse(heads[0]).store;
     for (const r of await db.all('records')) {
       const rec = JSON.parse(r);
       if (rec.store === storeId) records.set(rec.id, r);
     }
+    decryptAll();
     $('locked').hidden = true;
     $('open').hidden = false;
     status('');
@@ -96,25 +187,62 @@ $('unlock').addEventListener('submit', async (ev) => {
   }
 });
 
-$('generate').addEventListener('click', () => { $('add').password.value = generatePassword(); touch(); });
-
-$('add').addEventListener('submit', async (ev) => {
+$('editor').addEventListener('submit', async (ev) => {
   ev.preventDefault();
-  const f = new FormData(ev.target);
-  const fields = { title: f.get('title'), username: f.get('username'), password: f.get('password') };
-  if (f.get('url')) fields.urls = [{ url: f.get('url'), match: 'origin' }];
-  const item = { v: 1, type: 'login', created: now(), modified: now(), fields };
-  const rec = store.putItem(new Uint8Array(), JSON.stringify(item), random);
-  const head = store.commit(random);
-  const id = JSON.parse(rec).id;
-  await db.put('records', `${JSON.parse(rec).store}/${id}`, rec);
-  await db.put('heads', JSON.parse(head).store, head);
-  records.set(id, rec);
-  ev.target.reset();
-  render();
-  touch();
+  const values = Object.fromEntries(new FormData(ev.target));
+  const previous = editing.id ? items.get(editing.id) : undefined;
+  let item;
+  try {
+    item = buildItem(editing.type, values, now(), previous);
+  } catch (e) {
+    status(e.message);
+    return;
+  }
+  try {
+    const rec = store.putItem(editing.id ? unb64(editing.id) : new Uint8Array(), JSON.stringify(item), random);
+    const id = JSON.parse(rec).id;
+    await db.put('records', `${storeId}/${id}`, rec);
+    await commit();
+    records.set(id, rec);
+    items.set(id, JSON.parse(store.read(rec)));
+    closeEditor();
+    render();
+    status('Saved.');
+  } catch (e) {
+    status(`Save failed: ${e.message}`);
+  }
 });
 
+$('delete').addEventListener('click', async (ev) => {
+  // Two clicks instead of a modal dialog.
+  if (ev.target.textContent === 'Delete') {
+    ev.target.textContent = 'Click again to delete';
+    return;
+  }
+  const { id } = editing;
+  try {
+    store.removeItem(unb64(id));
+    await commit();
+    await db.del('records', `${storeId}/${id}`);
+    records.delete(id);
+    items.delete(id);
+    closeEditor();
+    render();
+    status('Deleted.');
+  } catch (e) {
+    status(`Delete failed: ${e.message}`);
+  }
+});
+
+for (const [type, def] of Object.entries(TYPES)) {
+  const o = document.createElement('option');
+  o.value = type;
+  o.textContent = def.label;
+  $('new-type').append(o);
+}
+$('new').addEventListener('click', () => edit(undefined, $('new-type').value));
+$('cancel').addEventListener('click', closeEditor);
+$('search').addEventListener('input', render);
 $('lock').addEventListener('click', () => { lock(); status('Locked.'); });
 window.addEventListener('pagehide', lock);
 for (const e of ['click', 'keydown']) document.addEventListener(e, () => store && touch());

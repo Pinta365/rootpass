@@ -1,0 +1,116 @@
+// Item types and fields (docs/ITEMS.md). Pure functions, tested in test/items.test.mjs.
+
+/** Field definitions per type ([FLD-2]); `secret` fields are hidden until revealed ([FLD-4]). */
+export const TYPES = {
+  login: {
+    label: 'Login',
+    fields: [
+      { name: 'username', label: 'Username' },
+      { name: 'password', label: 'Password', secret: true, generate: true },
+      { name: 'url', label: 'Address', kind: 'url' },
+    ],
+  },
+  note: { label: 'Note', fields: [] },
+  card: {
+    label: 'Card',
+    fields: [
+      { name: 'holder', label: 'Cardholder' },
+      { name: 'number', label: 'Number', secret: true, pattern: /^\d{8,19}$/, hint: '8 to 19 digits' },
+      { name: 'expiry', label: 'Expiry (MM/YY)', pattern: /^(0[1-9]|1[0-2])\/\d{2}$/, hint: 'MM/YY' },
+      { name: 'cvc', label: 'CVC', secret: true, pattern: /^\d{3,4}$/, hint: '3 or 4 digits' },
+      { name: 'pin', label: 'PIN', secret: true, pattern: /^\d{4,12}$/, hint: '4 to 12 digits' },
+    ],
+  },
+  identity: {
+    label: 'Identity',
+    fields: [
+      { name: 'name', label: 'Name' },
+      { name: 'email', label: 'Email' },
+      { name: 'phone', label: 'Phone' },
+      { name: 'address', label: 'Address', multiline: true },
+      { name: 'birthdate', label: 'Birth date (YYYY-MM-DD)', pattern: /^\d{4}-\d{2}-\d{2}$/, hint: 'YYYY-MM-DD' },
+    ],
+  },
+};
+
+export const TITLE_MAX = 256;
+
+/** The note field counts as secret only for notes ([FLD-2]). */
+export const noteIsSecret = (type) => type === 'note';
+
+/** The address of a login, as written in the form, from its `urls` list ([ITM-4]). */
+export const firstUrl = (fields) => (Array.isArray(fields.urls) && typeof fields.urls[0]?.url === 'string' ? fields.urls[0].url : '');
+
+/** Check an address for a login ([ITM-4]): absolute https, or http. Returns the normalized URL or throws. */
+export function checkUrl(s) {
+  let u;
+  try {
+    u = new URL(s);
+  } catch {
+    throw new Error('The address is not a valid URL.');
+  }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error('The address must start with https://.');
+  if (u.username || u.password) throw new Error('The address must not contain a user name or password.');
+  return u.href;
+}
+
+/**
+ * Build the item to save from form values. `previous` is the decrypted item when editing: its unknown fields and
+ * `created` are kept ([FLD-1], [FLD-5]). Throws an Error with a user-facing message on invalid input.
+ */
+export function buildItem(type, values, now, previous) {
+  const def = TYPES[type];
+  if (!def) throw new Error('Unknown item type.');
+  const title = (values.title ?? '').trim();
+  if (!title) throw new Error('A title is required.');
+  if (title.length > TITLE_MAX) throw new Error(`The title is longer than ${TITLE_MAX} characters.`);
+  const known = new Set(['title', 'note', 'urls', ...def.fields.map((f) => f.name)]);
+  const fields = {};
+  // Keep what this client does not know ([FLD-1]).
+  for (const [k, v] of Object.entries(previous?.fields ?? {})) if (!known.has(k)) fields[k] = v;
+  fields.title = title;
+  for (const f of def.fields) {
+    let v = values[f.name] ?? '';
+    if (f.kind !== 'url' && !f.secret && !f.multiline) v = v.trim();
+    if (f.name === 'number') v = v.replace(/[\s-]/g, '');
+    if (v === '') continue;
+    if (f.pattern && !f.pattern.test(v)) throw new Error(`${f.label}: ${f.hint}.`);
+    if (f.kind === 'url') {
+      const url = checkUrl(v.trim());
+      // Keep the match rule and any further addresses of the previous item ([ITM-4]).
+      const old = Array.isArray(previous?.fields?.urls) ? previous.fields.urls : [];
+      const match = old[0]?.url === url ? old[0].match ?? 'origin' : 'origin';
+      fields.urls = [{ url, match }, ...old.slice(1)];
+    } else {
+      fields[f.name] = v;
+    }
+  }
+  if (!fields.urls && type === 'login' && Array.isArray(previous?.fields?.urls) && previous.fields.urls.length > 1) {
+    fields.urls = previous.fields.urls.slice(1);
+  }
+  if (values.note) fields.note = values.note;
+  const item = { ...(previous ?? {}), v: 1, type, created: previous?.created ?? now, modified: now, fields };
+  return item;
+}
+
+/** Whether an item matches a search string: title, username, email, and address hosts. */
+export function matches(item, q) {
+  const needle = q.trim().toLowerCase();
+  if (!needle) return true;
+  const f = item.fields ?? {};
+  const hay = [f.title, f.username, f.email, f.name, f.holder];
+  if (Array.isArray(f.urls)) {
+    for (const u of f.urls) {
+      try {
+        hay.push(new URL(u.url).host);
+      } catch {
+        // an unparsable address is not searched
+      }
+    }
+  }
+  return hay.some((s) => typeof s === 'string' && s.toLowerCase().includes(needle));
+}
+
+/** Sort key: favorites first, then title. */
+export const compare = (a, b) =>
+  (b.favorite === true) - (a.favorite === true) || (a.fields?.title ?? '').localeCompare(b.fields?.title ?? '');

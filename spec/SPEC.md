@@ -369,8 +369,8 @@ A failed tag → `bad_item`. Each encryption uses a fresh nonce.
 
 - **[ITM-3]** The decrypted item has the schema `{ "v": 1, "type": <type>, "created": t, "modified": t, "folder"?:
   "<folder id>", "favorite"?: true, "fields": { … } }`, with `type` one of `login`, `note`, `card`, `identity`,
-  `passkey`. The fields of each type are defined in [docs/ITEMS.md](../docs/ITEMS.md) (to be written in phase 2), which
-  becomes normative when it exists. Unknown types and fields are kept and synced unchanged but not shown. → `bad_item`
+  `passkey`. The fields of each type are defined in [docs/ITEMS.md](../docs/ITEMS.md) (rules [FLD-1]–[FLD-5]), which is
+  normative. Unknown types and fields are kept and synced unchanged but not shown. → `bad_item`
   for a schema error.
 - **[ITM-4]** A `login` item's addresses are a list of `{ "url": "<absolute https URL, or http for a saved http site>",
   "match": "origin" | "site" }`. `origin` (the default) matches scheme, host and port exactly; `site` matches the same

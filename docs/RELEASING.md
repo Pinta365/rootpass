@@ -8,7 +8,7 @@ code); the first real release of each must be a higher version.
    in AGENTS.md, and commit.
 2. **Tag (owner):** push the tag `vX.Y.Z` from the remote crossbox. The tag must equal the workspace version.
 3. **Publish (CI):** `.github/workflows/release.yml` verifies (fmt, clippy, tests, tag = version, `cargo publish
-   --dry-run`) and then publishes in the `release` environment with crates.io trusted publishing.
+   --dry-run`) and then publishes in the `release` environment with crates.io and npm trusted publishing.
 
 Published crates: `rootpass`, and `rootpass-server` when it exists (add it to `CRATES` in the workflow). `rootpassd`
 only reserves the binary name. `rootpass-wasm`
@@ -18,6 +18,9 @@ and `rootpass-ffi` are not published (`publish = false`).
 
 - crates.io: `rootpass`, `rootpass-server` and `rootpassd` have a trusted publisher (repository `rootcard/rootpass`,
   workflow `release.yml`, environment `release`).
-- npm: the unscoped name `rootpass` is meant for the extension's core package; the placeholder is not published yet.
+- npm: the unscoped name `rootpass` (placeholder `0.0.0-stage`, published by the owner) is for the JavaScript core
+  package in `packages/rootpass`. The `npm` job in `release.yml` publishes it with trusted publishing and provenance,
+  and skips while the directory does not exist. Its trusted publisher on npmjs.com: repository `rootcard/rootpass`,
+  workflow `release.yml`, environment `release`.
 - GitHub: the `release` environment has no required reviewers for now, by the owner's choice, so a pushed tag
   publishes on its own. Add reviewers or a tag rule before the first real release.

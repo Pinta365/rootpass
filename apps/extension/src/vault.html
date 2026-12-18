@@ -11,17 +11,26 @@
     </form>
   </section>
   <section id="open" hidden>
-    <button id="lock">Lock</button>
-    <h2 id="store-name"></h2>
+    <div class="bar">
+      <h2 id="store-name"></h2>
+      <button id="lock">Lock</button>
+    </div>
+    <div class="bar">
+      <input id="search" type="search" placeholder="Search" autocomplete="off">
+      <select id="new-type" aria-label="New item type"></select>
+      <button id="new">New</button>
+    </div>
     <ul id="items"></ul>
-    <h3>Add a login</h3>
-    <form id="add">
-      <label>Title <input name="title" required></label>
-      <label>Address <input name="url" type="url" placeholder="https://example.com"></label>
-      <label>Username <input name="username" autocomplete="off"></label>
-      <label>Password <input name="password" class="secret" autocomplete="off"></label>
-      <button type="button" id="generate">Generate</button>
-      <button>Save</button>
+    <form id="editor" hidden>
+      <h3 id="editor-title"></h3>
+      <label>Title <input name="title" required maxlength="256" autocomplete="off"></label>
+      <div id="fields"></div>
+      <label>Note <textarea name="note" rows="4"></textarea></label>
+      <div class="bar">
+        <button>Save</button>
+        <button type="button" id="cancel">Cancel</button>
+        <button type="button" id="delete" class="danger" hidden>Delete</button>
+      </div>
     </form>
   </section>
   <p id="status" role="status"></p>

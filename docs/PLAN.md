@@ -43,8 +43,9 @@ The spec comes before the code, and no real passwords go in before an external r
      written ([RC-1]–[RC-3]), pin check ([RC-4]), passkey and device keys ([DEV-2], [DEV-5]), kit shown and confirmed
      ([KIT-2]), first store ([HED-2]), everyday and strict unlock ([UNL-1], [UNL-2]), idle and page-close lock
      ([CLI-3]); tested end to end in `test/browser.mjs` against a rootcard host
-   - [x] Login list, add, copy with clipboard clear ([CLI-4]), generator
-   - [ ] Edit, delete, search, other item types, folders
+   - [x] Item fields defined (docs/ITEMS.md, [FLD-1]–[FLD-5]); list, search, add, edit and delete of logins, notes,
+     cards and identities; hidden secrets, copy with clipboard clear ([CLI-4]), generator
+   - [ ] Folders, favorites toggle
    - [ ] Autofill (content script, [CLI-5])
    - [ ] Run the end-to-end browser test in CI against a rootcard dev host
 4. **Sync server.** `rootpassd` with rootcard-proof sign-in, device keys, head chain checks, mailbox.
@@ -63,5 +64,5 @@ The spec comes before the code, and no real passwords go in before an external r
 
 ## Before first release
 
-- Reserve `rootpass` on npm (owner; crates.io names are reserved).
+- Names reserved on crates.io and npm. Check the npm trusted publisher (owner).
 - Trusted publishing for crates.io; Chrome Web Store, Edge Add-ons and F-Droid listings (owner).

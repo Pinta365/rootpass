@@ -1,0 +1,22 @@
+# rootpass: item fields
+
+Normative for the `fields` object of a decrypted item ([ITM-3]). The core checks the item's outer schema; clients check
+the fields below when they write an item and show only fields they know. Rule ids use the prefix `FLD`.
+
+- **[FLD-1]** Every field value is a string unless stated otherwise. Absent and empty mean the same; a client omits empty
+  fields when it writes. A client keeps fields and types it does not know unchanged when it rewrites an item ([ITM-3]).
+- **[FLD-2]** Every type has `title` (required, at most 256 characters) and `note` (free text). The other fields are:
+
+| Type | Fields | Secret fields |
+|---|---|---|
+| `login` | `username`, `password`, `urls` ([ITM-4]: a list of `{url, match}`), `totp` (an `otpauth://` URI, phase 6) | `password`, `totp` |
+| `note` | none besides `title` and `note` | `note` |
+| `card` | `holder`, `number` (digits only), `expiry` (`MM/YY`), `cvc`, `pin` | `number`, `cvc`, `pin` |
+| `identity` | `name`, `email`, `phone`, `address`, `birthdate` (`YYYY-MM-DD`) | none |
+| `passkey` | reserved for phase 6 | all |
+
+- **[FLD-3]** `custom` is an optional list of `{ "name": <string>, "value": <string>, "secret"?: true }` on every type.
+- **[FLD-4]** Secret fields are hidden until the user reveals them, copied with the clipboard clear ([CLI-4]) and never
+  written to logs or page titles. Every value is shown as text only ([ITM-5]).
+- **[FLD-5]** A client that writes an item sets `modified` to the time of the change and keeps `created`; the core bumps
+  `rev` ([ITM-1]).
