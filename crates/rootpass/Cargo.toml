@@ -13,6 +13,9 @@ homepage.workspace = true
 license.workspace = true
 
 [dependencies]
+# Canonical JSON, encodings and the audited primitives (rootcard [CRY-1]), with its vault feature for X25519 and AES-GCM.
+rootcard = { version = "0.3.6", default-features = false, features = ["vault"] }
+zeroize = { version = "1.9.1", default-features = false, features = ["alloc"] }
 
 [lints]
 workspace = true

@@ -44,7 +44,7 @@ rootpass builds on the rootcard specification (`rootcard/spec/SPEC.md`, format v
   specification is written `rootcard [AREA-n]`.
 - **[CNV-3]** Each rule that a verifier checks names the error code (§15) reported when it is violated, written `→ code`.
   Algorithms are numbered steps, checked in order, and an implementation reports the code of the first step that fails.
-- **[CNV-4]** `spec/vectors/*.json` are part of this specification once they exist (§16).
+- **[CNV-4]** `spec/vectors/*.json` are part of this specification (§16).
 - Sections marked *(informative)* and notes starting with *Note:* or *Rationale:* are not normative.
 
 Notation follows rootcard §0.1: `‖` is concatenation, `canonical(x)` is canonical JSON, `b64u` is unpadded base64url,
@@ -108,8 +108,8 @@ format, and an export file is a third (§12). The head chain (`rev`, `prev`) and
 - **[DS-1]** Every hash, signature, key derivation and authenticated-data input is framed as in rootcard [DS-1] with a
   label of the form `rootpass/<purpose>/v<n>`. rootpass never uses a `rootcard/` label, and rootcard never uses a
   `rootpass/` label, so no signature or ciphertext of one can be taken for the other.
-- **[DS-2]** The labels of format version 1 are exactly these. `crates/rootpass` and `spec/vectors/meta.json` list the
-  same set, and the test suite checks that it matches this table.
+- **[DS-2]** The labels of format version 1 are exactly these. `LABELS` in `crates/rootpass` lists the same set, and the
+  test suite checks that it matches this table.
 
   | Label | Used for | Section |
   |---|---|---|
@@ -130,6 +130,7 @@ format, and an export file is a third (§12). The head chain (`rev`, `prev`) and
   | `rootpass/item/v1` | Authenticated data of an item | §7.2 |
   | `rootpass/enroll/key/v1` | Key from an enrollment code | §9 |
   | `rootpass/enroll/v1` | Authenticated data of an enrollment request | §9 |
+  | `rootpass/enroll/mailbox/v1` | Mailbox name from an enrollment code | §11.3 |
   | `rootpass/server/login/v1` | A device's answer to a server login challenge | §11.2 |
   | `rootpass/server/delete/v1` | A signed request to delete a store at the server | §11.3 |
   | `rootpass/export/v1` | Authenticated data of an encrypted export file | §12 |
@@ -235,9 +236,9 @@ Head {
   "store":   "<b64u 16 random bytes>",
   "epoch":   e,                                   1 … 2^32, increases by one at each store key rotation (§10)
   "rev":     n,                                   1 … 2^32, increases by one at every change, across epochs
-  "prev":    "<b64u SHA-256 of the previous head>" | null,      null only at epoch 1, rev 1
+  "prev"?:   "<b64u SHA-256 of the previous head>",          absent only at epoch 1, rev 1
   "key":     "ed25519:<head key of this epoch>",
-  "rotated"?: "<signature by the previous epoch's head key, [ROT-2]>",           present if and only if epoch > 1
+  "rotated"?: { "prev_key": "ed25519:…", "from": "<b64u>", "sig": "<b64u>" },   [ROT-2]; present iff epoch > 1
   "keys": [ { "id": "<device id>", "kind": "device", "wrap": Wrap },     one per enrolled device
             { "id": "kit", "kind": "kit", "wrap": Wrap } ],               zero or one
   "body":    { "nonce": "<b64u 12 bytes>", "ct": "<b64u AES-256-GCM(body key, padded body) ‖ tag>" },
@@ -249,16 +250,25 @@ Wrap { "epk": "x25519:<ephemeral key>", "nonce": "<b64u 12 bytes>", "ct": "<b64u
 ### 6.2 Hash, signature and chain
 
 - **[HED-1]** The hash of a head is `SHA-256(frame("rootpass/head/v1", head))`, over the whole head including `sig`.
-- **[HED-2]** `verify_head(head, previous)` performs, in order: schema (rootcard [CJ-11]) → `bad_field`,
-  `unsupported_version`; size ([LIM-1]) → `too_large`; `account` equals the expected identity → `account_mismatch`;
-  `store` equals the expected store → `store_mismatch`; the key list is valid ([HED-5]) → `bad_keys`; if `previous` is
-  given: `rev = previous.rev + 1` and `prev` is the hash of `previous` → `bad_chain`, and either `epoch =
-  previous.epoch` and `key = previous.key`, or `epoch = previous.epoch + 1` and `rotated` verifies ([ROT-2]) →
-  `bad_rotation`; `sig` verifies strictly with `key` → `bad_signature`.
+- **[HED-2]** `verify_head(head, previous, epochs)` performs, in order: size ([LIM-1]) → `too_large`; schema (rootcard
+  [CJ-11]) → `bad_field`, `unsupported_version`, where `prev` is absent exactly when `epoch = 1` and `rev = 1`,
+  `rotated` is present exactly when `epoch > 1`, and `rev ≥ epoch`; the key list is valid ([HED-5]) → `bad_keys`;
+  `account` equals the expected identity → `account_mismatch`; `store` equals the expected store → `store_mismatch`.
+  Then, if the verifier holds a `previous` head of the store and the head differs from it:
+  1. `rev ≥ previous.rev` → `stale`; `rev ≠ previous.rev`, and if `rev = previous.rev + 1` then `prev` is the hash of
+     `previous` → `fork`.
+  2. `epoch ≥ previous.epoch`, and the verifier follows the epochs from `previous.epoch` to `epoch` with the epoch
+     records ([ROT-4]; the head's own `rotated` for its epoch), each of which verifies against the key before it
+     ([ROT-2]); the key reached equals `key` → `bad_rotation`. If the head is the first of a new epoch directly after
+     `previous`, `rotated.from` is the hash of `previous` → `bad_rotation`.
+
+  Finally `sig` verifies strictly with `key` → `bad_signature`.
+
+  *Note:* a head more than one `rev` ahead is accepted without its intermediate heads: within an epoch only holders of
+  `VK` can sign, and across epochs the epoch records carry the authority. The server keeps only the newest head.
 - **[HED-3]** **Monotonicity.** Every party that stores a head (each device, the server) keeps the newest one it has
-  verified and replaces it only with one that verifies against it ([HED-2] with `previous` = the stored head) → `stale`.
-  A device that is offered a head with a smaller `rev` than its own, or a different head with the same `rev`, rejects it:
-  `stale` for an older head, `fork` for a different one. A device never moves backwards and never switches to a fork.
+  verified and replaces it only with one that verifies against it ([HED-2] with `previous` = the stored head): it
+  never moves backwards (`stale`) and never switches to a fork (`fork`).
 - **[HED-4]** A head with `rev` 2³² cannot be extended; the client rotates the store key first (§10), which does not
   reset `rev`. *Note:* `rev` 2³² is unreachable in practice; the rule bounds the body key's use ([CRY-3]).
 
@@ -326,7 +336,9 @@ it too ([SRV-6]), so that it refuses writes from parties without `VK`.
 
 - **[PAD-1]** A plaintext `p` (the canonical bytes of a body or an item) is padded to `be32(len(p)) ‖ p ‖ 0x00…`, of the
   smallest size in the sequence 512, 1 024, 2 048, … (powers of two) that holds it, up to the limit of what is padded
-  ([LIM-1]). Unpadding reads the length, checks that it fits and that every padding byte is zero → `bad_padding`.
+  ([LIM-1]) → `too_large`. Unpadding checks that the size is in the sequence and within the limit, that the length
+  fits, that the size is the smallest that holds it (so one plaintext has one padded form), and that every padding
+  byte is zero → `bad_padding`.
   *Note:* padding hides lengths within a size class; the number of items and when they change are visible to whoever
   stores the store (THREAT_MODEL.md AR-P3).
 
@@ -410,8 +422,9 @@ device (the **applicant**), and a channel the user controls between them.
   base32 characters; the user scans it or types it on the other device. `t` is valid for one enrollment and at most
   10 minutes.
 - **[ENR-3]** The applicant sends the **enrollment request** `{ "v": 1, "account": …, "device": …, "box": …, "auth": …,
-  "label": … }`, encrypted with `AES-256-GCM(HKDF(t, "", frame("rootpass/enroll/key/v1", canonical({ "account": … }))),
-  nonce, canonical(request), aad = frame("rootpass/enroll/v1", canonical({ "account": … })))`, through the server's
+  "label": …, "weak"?: true }`, encrypted with `AES-256-GCM(HKDF(t, "", frame("rootpass/enroll/key/v1", canonical({ "account": … }))),
+  nonce, canonical(request), aad = frame("rootpass/enroll/v1", canonical({ "account": … })))` and sent as `{ "v": 1,
+  "nonce": "<b64u>", "ct": "<b64u>" }`, at most 4 KiB, through the server's
   mailbox ([SRV-8]) or any other channel. The approver decrypts it → `bad_enrollment`, checks `account` → `account_mismatch`,
   and shows the label for the user to confirm.
 - **[ENR-4]** The approver (or the applicant itself, after a kit unlock [UNL-4]) adds a device entry with a fresh wrap
@@ -431,10 +444,14 @@ and cannot be ground offline.
   the new epoch's item keys with fresh nonces (their item `rev` does not change). The device is also removed at the
   server ([SRV-4]). A revoked device that kept the old `VK` can still read the items as they were before the rotation;
   the client SHOULD suggest changing the passwords it considers most sensitive.
-- **[ROT-2]** A head that starts a new epoch carries `rotated = Ed25519.sign(previous head key,
-  frame("rootpass/rotate/v1", canonical({ "account": …, "epoch": e, "key": "<new head key>", "prev": "<hash of the
-  previous head>", "store": … })))`. It verifies with the previous head's `key` → `bad_rotation`. A device or server
-  therefore accepts a new head key only from a holder of the old one.
+- **[ROT-2]** Every head of an epoch `e > 1` carries `rotated = { "prev_key": <head key of epoch e − 1>, "from": <hash
+  of the last head of epoch e − 1>, "sig" }` with `sig = Ed25519.sign(head key of epoch e − 1,
+  frame("rootpass/rotate/v1", canonical({ "account": …, "epoch": e, "from": …, "key": "<head key of epoch e>",
+  "prev_key": …, "store": … })))`. It verifies with `prev_key`, which must be the key of epoch `e − 1` the verifier
+  holds → `bad_rotation`. A device or server therefore accepts a new head key only from a holder of the old one.
+- **[ROT-4]** An **epoch record** `{ "epoch": e, "key": …, "prev_key": …, "from": …, "sig": … }` is the `rotated` of
+  epoch `e` with its key. The server ([SRV-6]) and export files ([EXP-1]) keep one for every epoch after the first,
+  so that a device that missed whole epochs can follow them ([HED-2] step 2).
 - **[ROT-3]** A rotation is also made after a kit is replaced because it may be exposed ([KIT-4]) and whenever the user
   asks.
 
@@ -472,18 +489,19 @@ THREAT_MODEL.md AR-P2.
 ### 11.3 Storage
 
 - **[SRV-6]** **Writing a head.** With a session, a device sends a head, the set `present` ([SRV-7]) and the item
-  records that are new or changed. The server accepts it only if, for a new store, `epoch = 1`, `rev = 1`, `prev =
-  null` and the store id is unused for the identity, and otherwise the head verifies against the stored head ([HED-2],
-  including `sig` and `rotated`) → `stale`, `bad_chain`, `bad_rotation`, `bad_signature`. Every included record names
-  the store and the head's epoch → `bad_item`. The server stores the head and the records atomically. When the device
-  is behind, it answers `stale` together with its newest head.
+  records that are new or changed. The server accepts it only if, for a new store, `epoch = 1`, `rev = 1`, no
+  `prev` and the store id is unused for the identity, and otherwise the head verifies against the stored head
+  ([HED-2], including `sig` and `rotated`) → `stale`, `fork`, `bad_rotation`, `bad_signature`. Every included record names
+  the store and the head's epoch → `bad_item`. The server stores the head, the records and, for a new epoch, its epoch
+  record ([ROT-4]) atomically. When the device is behind, it answers `stale` together with its newest head and the
+  epoch records the device lacks.
 - **[SRV-7]** Since the body is encrypted, the server cannot tell which item records a head lists. A head write
   therefore also carries, in the clear, the set of item ids the head lists (`present`). The server keeps exactly those
   records and deletes the rest. A device checks every head it receives against the records it receives ([HED-11]); a
   server that lies about `present` can only withhold or delete, which devices detect (`incomplete`) and repair from
   their own copy.
 - **[SRV-8]** **Mailbox.** A session may post an enrollment request (opaque bytes, at most 4 KiB) to a mailbox named by
-  `SHA-256(frame("rootpass/enroll/key/v1", t))`; the other device fetches it by the same name. A mailbox holds one
+  `SHA-256(frame("rootpass/enroll/mailbox/v1", t))`; the other device fetches it by the same name. A mailbox holds one
   message and expires after 10 minutes.
 - **[SRV-9]** **Deleting a store** needs a session and `Ed25519.sign(head key, frame("rootpass/server/delete/v1",
   canonical({ "account": …, "rev": <current rev>, "store": … })))`. Deleting the identity's data at the server needs a
@@ -496,7 +514,8 @@ THREAT_MODEL.md AR-P2.
 ## 12. Export and import
 
 - **[EXP-1]** An **export file** holds, for each store, its newest head and every item record it lists, as canonical JSON
-  `{ "v": 1, "kind": "rootpass-export", "account": …, "created": t, "stores": [ { "head": …, "items": [ … ] } ] }`. It
+  `{ "v": 1, "kind": "rootpass-export", "account": …, "created": t, "stores": [ { "head": …, "epochs": [ … ],
+  "items": [ … ] } ] }`, where `epochs` holds the epoch records ([ROT-4]) from epoch 2 up to the head's. It
   is already encrypted, holds no `R`, `D` or `K`, and is opened like a server copy ([UNL-4]). A device imports a store
   from it only by [HED-3]: an export never rolls a device back.
 - **[EXP-2]** In local-only mode (no server), a client reminds the user to export regularly and shows when the last
@@ -539,7 +558,7 @@ THREAT_MODEL.md AR-P2.
 
   | What | Limit |
   |---|---|
-  | Head, canonical | 64 KiB |
+  | Head, canonical | 1.5 MiB |
   | Padded body | 1 MiB |
   | Items per store | 10 000 |
   | Padded item | 64 KiB (attachments are v2) |
@@ -553,7 +572,8 @@ THREAT_MODEL.md AR-P2.
 
 ## 15. Error codes
 
-Codes that rootcard defines (rootcard §20) keep their meaning when rootpass reports them. rootpass adds:
+Codes that rootcard defines (rootcard §20) keep their meaning when rootpass reports them (`unlock_failed` when a wrap
+does not open, `bad_field`, `bad_key`, `bad_signature`, `account_mismatch`, `too_large` and others). rootpass adds:
 
 | Code | Meaning |
 |---|---|
@@ -562,7 +582,6 @@ Codes that rootcard defines (rootcard §20) keep their meaning when rootpass rep
 | `bad_kit` | The kit code has a bad checksum or format |
 | `store_mismatch` | A head names another store |
 | `bad_keys` | The key list of a head is invalid |
-| `bad_chain` | A head does not extend the previous one |
 | `bad_rotation` | A new epoch is not signed by the previous head key |
 | `stale` | A head is older than one already held |
 | `fork` | Two different heads with the same `rev` or neither extending the other |
@@ -572,14 +591,15 @@ Codes that rootcard defines (rootcard §20) keep their meaning when rootpass rep
 | `incomplete` | A listed item is missing |
 | `not_enrolled` | The device has no entry in the head |
 | `bad_enrollment` | An enrollment request fails to decrypt or is malformed |
-| `unlock_failed` | A wrap does not open |
 
 ---
 
 ## 16. Test vectors
 
-`spec/vectors/` will hold vectors generated by `crates/rootpass` for every derivation, wrap, head, item and reject case
-in this document, in the shape rootcard uses. They are added in phase 2 together with the core.
+`spec/vectors/core.json` holds vectors generated by `crates/rootpass` from rootcard's deterministic `TestRandom`: the
+derivations of §3–§5, padding, a store's first two heads with an item and its record, and an enrollment request. The
+test suite checks that they are current and that they verify and open. Per-rule reject vectors, in the shape rootcard
+uses, are added before a second implementation exists.
 
 ---
 

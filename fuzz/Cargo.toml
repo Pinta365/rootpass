@@ -1,0 +1,36 @@
+[package]
+name = "rootpass-fuzz"
+description = "Fuzz targets for the rootpass parsers (cargo fuzz; not published)"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# Its own workspace: the fuzz crate needs a nightly toolchain and libFuzzer, which the main workspace must not.
+[workspace]
+members = ["."]
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+rootpass = { path = "../crates/rootpass" }
+rootcard = { version = "0.3.6", default-features = false, features = ["vault"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "parsers"
+path = "fuzz_targets/parsers.rs"
+test = false
+doc = false
+bench = false
