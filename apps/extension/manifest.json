@@ -4,10 +4,18 @@
   "version": "0.0.0",
   "description": "End-to-end encrypted password manager unlocked with your rootcard identity. Not usable yet.",
   "minimum_chrome_version": "120",
-  "action": { "default_popup": "src/popup.html" },
-  "background": { "service_worker": "src/background.js", "type": "module" },
-  "permissions": ["storage"],
+  "action": {
+    "default_popup": "src/popup.html"
+  },
+  "background": {
+    "service_worker": "src/background.js",
+    "type": "module"
+  },
+  "permissions": [
+    "storage",
+    "clipboardWrite"
+  ],
   "content_security_policy": {
-    "extension_pages": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    "extension_pages": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https: http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
   }
 }

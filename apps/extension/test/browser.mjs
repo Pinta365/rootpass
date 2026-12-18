@@ -69,6 +69,58 @@ try {
     out = await evaluate(prf, "document.getElementById('out').textContent");
   }
   check('WebAuthn PRF from an extension page', out.includes('RESULT: PRF works'), out.trim().split('\n').pop());
+
+  // Setup and unlock end to end ([RC-1]..[RC-3], [KIT-2], [UNL-1]), against a rootcard host given in the environment.
+  const { ROOTPASS_TEST_HOST: host, ROOTPASS_TEST_HANDLE: handle, ROOTPASS_TEST_PASSWORD: password } = process.env;
+  if (!host || !handle || !password) {
+    console.log('skip - setup and unlock: set ROOTPASS_TEST_HOST, ROOTPASS_TEST_HANDLE and ROOTPASS_TEST_PASSWORD');
+  } else {
+    const waitFor = async (s, expr, ms = 30000) => {
+      for (let t = 0; t < ms; t += 250) {
+        const v = await evaluate(s, expr);
+        if (v) return v;
+        await sleep(250);
+      }
+      return evaluate(s, expr);
+    };
+    // Virtual authenticators are per tab: setup and the vault share one tab, as a user's passkey is per profile.
+    const tab = await page(`chrome-extension://${id}/src/setup.html`);
+    await send('WebAuthn.enable', {}, tab);
+    await send('WebAuthn.addVirtualAuthenticator', {
+      options: {
+        protocol: 'ctap2', ctap2Version: 'ctap2_1', transport: 'internal', hasResidentKey: true,
+        hasUserVerification: true, isUserVerified: true, hasPrf: true, automaticPresenceSimulation: true,
+      },
+    }, tab);
+    await evaluate(tab, `(() => { const f = document.getElementById('signin');
+      f.base.value = ${JSON.stringify(host)}; f.handle.value = ${JSON.stringify(handle)};
+      f.password.value = ${JSON.stringify(password)}; f.requestSubmit(); })()`);
+    const kit = await waitFor(tab, "document.getElementById('kit').hidden ? '' : document.getElementById('kit-code').textContent", 60000);
+    check('setup shows the kit', /^RP1-/.test(kit ?? ''), kit ? 'RP1-…' : await evaluate(tab, "document.getElementById('status').textContent"));
+    if (kit) {
+      await evaluate(tab, `(() => { const g = ${JSON.stringify(kit)}.split('-').slice(1); const f = document.getElementById('kit-confirm');
+        f.a.value = g[+document.getElementById('g1').textContent - 1]; f.b.value = g[+document.getElementById('g2').textContent - 1];
+        f.requestSubmit(); })()`);
+      const done = await waitFor(tab, "document.getElementById('status').textContent.startsWith('rootpass is set up') && 'yes'");
+      check('setup creates the store', done === 'yes', await evaluate(tab, "document.getElementById('status').textContent"));
+
+      await send('Page.navigate', { url: `chrome-extension://${id}/src/vault.html` }, tab);
+      await sleep(1500);
+      await evaluate(tab, "document.getElementById('unlock').requestSubmit()");
+      const open = await waitFor(tab, "!document.getElementById('open').hidden && document.getElementById('store-name').textContent");
+      check('vault unlocks', open === 'Personal', open || await evaluate(tab, "document.getElementById('status').textContent"));
+      await evaluate(tab, `(() => { const f = document.getElementById('add'); f.title.value = 'Example';
+        f.username.value = 'astra'; document.getElementById('generate').click(); f.requestSubmit(); })()`);
+      const items = await waitFor(tab, "document.querySelectorAll('#items li').length");
+      check('vault adds an item', items === 1, String(items));
+
+      // Lock and unlock again: the item comes back from IndexedDB.
+      await evaluate(tab, "document.getElementById('lock').click()");
+      await evaluate(tab, "document.getElementById('unlock').requestSubmit()");
+      const again = await waitFor(tab, "!document.getElementById('open').hidden && document.querySelector('#items li strong')?.textContent");
+      check('item survives lock and unlock', again === 'Example', again || await evaluate(tab, "document.getElementById('status').textContent"));
+    }
+  }
 } catch (e) {
   check('browser run', false, e.message);
 } finally {

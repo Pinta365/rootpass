@@ -1,0 +1,30 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>rootpass: set up</title>
+<link rel="stylesheet" href="style.css">
+<main>
+  <h1>Set up rootpass</h1>
+  <form id="signin">
+    <p>Sign in with your rootcard identity. The password is used here only, to read rootpass's half of the key
+      from your rootcard vault.</p>
+    <label>rootcard host <input name="base" type="url" required placeholder="https://id.example.com"></label>
+    <label>Handle <input name="handle" required placeholder="Astra#3F9C"></label>
+    <label>rootcard password <input name="password" type="password" required autocomplete="current-password"></label>
+    <label>Name of this device <input name="label" required value="Browser"></label>
+    <label><input name="strict" type="checkbox"> Strict mode: ask for the rootcard password at every unlock</label>
+    <button>Continue</button>
+  </form>
+  <section id="kit" hidden>
+    <h2>Your emergency kit</h2>
+    <p>Write this down or print it, and keep it apart from your rootcard recovery card. With it and your rootcard
+      password you can recover everything if you lose every device. Nobody else can.</p>
+    <pre id="kit-code"></pre>
+    <form id="kit-confirm">
+      <label>Type group <span id="g1"></span> <input name="a" required autocomplete="off"></label>
+      <label>Type group <span id="g2"></span> <input name="b" required autocomplete="off"></label>
+      <button>I have saved it</button>
+    </form>
+  </section>
+  <p id="status" role="status"></p>
+</main>
+<script type="module" src="setup.js"></script>

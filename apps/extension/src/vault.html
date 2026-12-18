@@ -1,0 +1,29 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>rootpass</title>
+<link rel="stylesheet" href="style.css">
+<main>
+  <h1>rootpass</h1>
+  <section id="locked">
+    <form id="unlock">
+      <label id="strict-pw" hidden>rootcard password <input name="password" type="password" autocomplete="current-password"></label>
+      <button>Unlock</button>
+    </form>
+  </section>
+  <section id="open" hidden>
+    <button id="lock">Lock</button>
+    <h2 id="store-name"></h2>
+    <ul id="items"></ul>
+    <h3>Add a login</h3>
+    <form id="add">
+      <label>Title <input name="title" required></label>
+      <label>Address <input name="url" type="url" placeholder="https://example.com"></label>
+      <label>Username <input name="username" autocomplete="off"></label>
+      <label>Password <input name="password" class="secret" autocomplete="off"></label>
+      <button type="button" id="generate">Generate</button>
+      <button>Save</button>
+    </form>
+  </section>
+  <p id="status" role="status"></p>
+</main>
+<script type="module" src="vault.js"></script>

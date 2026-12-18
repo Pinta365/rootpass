@@ -39,8 +39,14 @@ The spec comes before the code, and no real passwords go in before an external r
 3. **Extension, local mode.**
    - [x] `crates/rootpass-wasm`: the core for the extension; `apps/extension` loads it under a strict CSP
    - [x] MV3 skeleton: popup, service worker without secrets, IndexedDB storage, passkey PRF module
-   - [ ] Setup and unlock against rootcard (the `rootcard` npm package for the vault fetch and unlock)
-   - [ ] Items UI, generator, autofill
+   - [x] Setup and unlock against rootcard (the `rootcard` npm package for the vault fetch and unlock): R read or
+     written ([RC-1]–[RC-3]), pin check ([RC-4]), passkey and device keys ([DEV-2], [DEV-5]), kit shown and confirmed
+     ([KIT-2]), first store ([HED-2]), everyday and strict unlock ([UNL-1], [UNL-2]), idle and page-close lock
+     ([CLI-3]); tested end to end in `test/browser.mjs` against a rootcard host
+   - [x] Login list, add, copy with clipboard clear ([CLI-4]), generator
+   - [ ] Edit, delete, search, other item types, folders
+   - [ ] Autofill (content script, [CLI-5])
+   - [ ] Run the end-to-end browser test in CI against a rootcard dev host
 4. **Sync server.** `rootpassd` with rootcard-proof sign-in, device keys, head chain checks, mailbox.
 5. **Android app.** The same core through UniFFI, autofill, enrollment by QR.
 6. **Rest of v1.** Kit flows, TOTP, passkeys, import, password health.
@@ -52,7 +58,10 @@ The spec comes before the code, and no real passwords go in before an external r
 - Decrypted items are rootcard JSON `Value`s, which cannot be zeroized; they stay in memory until freed. Bindings
   should keep their lifetime short until the core has a zeroizing representation (THREAT_MODEL.md AR-P10).
 
+- The extension CSP allows `connect-src http://127.0.0.1:* http://localhost:*` for local rootcard dev hosts. Remove it
+  (or gate it on a dev build) before a store release.
+
 ## Before first release
 
-- Reserve `rootpass` on crates.io and npm (owner).
+- Reserve `rootpass` on npm (owner; crates.io names are reserved).
 - Trusted publishing for crates.io; Chrome Web Store, Edge Add-ons and F-Droid listings (owner).
