@@ -558,9 +558,28 @@ THREAT_MODEL.md AR-P2.
   export was made, since the devices and the export files are the only copies.
 - **[EXP-3]** **Plaintext export** (CSV or JSON for another password manager) is allowed only after the rootcard password
   is entered again, and the client warns that the file is unprotected.
-- **[EXP-4]** **Import** from Proton Pass, Bitwarden, KeePass (KDBX) and Chrome CSV creates new items; the parsers are
-  fuzzed and refuse files over [LIM-1]'s import limit. `rootpass/export/v1` is reserved for a password-protected export
-  format (open question §17).
+- **[EXP-4]** **Import** reads the unencrypted export of another password manager and creates new items: Bitwarden
+  (JSON and CSV), Proton Pass (the JSON `data.json` of its export, and CSV), KeePassXC and KeePass 2 (CSV), Chrome and
+  Edge (CSV) and Firefox (CSV). The format is recognised from the file: JSON by its top-level members (`vaults` for
+  Proton Pass, `items` for Bitwarden), CSV by the names in its header row. A file over [LIM-1]'s import limit, or that
+  would give more items than a store holds, → `too_large`; an encrypted or password-protected export, another format or
+  a malformed file → `bad_import`. The parser is pure, in the core, and fuzzed. KeePass's own KDBX files are not read:
+  opening them needs AES-KDF or Argon2 and ChaCha20 or AES-CBC, which are not rootcard primitives (rootcard [CRY-1]); the
+  user exports CSV from KeePass instead. `rootpass/export/v1` is reserved for a password-protected export format (open
+  question §17).
+- **[EXP-5]** **Mapping.** Each entry becomes one item (docs/ITEMS.md) with the type that matches it (login, note, card,
+  identity; a Bitwarden SSH key becomes a note). The title is trimmed and cut at 256 UTF-16 code units; an empty title
+  becomes the host of the first address, or `Untitled`. Addresses that are `http` or `https` URLs without user info
+  become `urls` with `match: "origin"` (scheme and host lowercased; a bare host name such as `example.com` gets
+  `https://`); any other address is kept as a custom field. A TOTP value that is an `otpauth://` URI becomes `totp`;
+  any other is kept as a secret custom field. A value that does not fit its field's form ([FLD-2]: card number, expiry,
+  CVC, PIN, birth date) is kept as a custom field, secret if the field is. Fields the type has no place for, the
+  source's folder or vault name (`Folder`) and the source's custom fields become custom fields ([FLD-3]), secret where
+  the source marks them hidden. Favorites stay favorites. `created` and `modified` come from the source when it has
+  them and they are not in the future, else the import time, with `created ≤ modified`. Trashed entries, Proton Pass
+  aliases, other types and entries with nothing to keep are left out and counted. Import never changes existing items
+  and never deduplicates; the client shows the counts before it adds anything and reminds the user to delete the
+  plaintext file.
 
 ---
 
@@ -634,6 +653,7 @@ does not open, `bad_field`, `bad_key`, `bad_signature`, `account_mismatch`, `too
 | `incomplete` | A listed item is missing |
 | `not_enrolled` | The device has no entry in the head |
 | `bad_enrollment` | An enrollment request fails to decrypt or is malformed |
+| `bad_import` | An import file is not a supported format, is encrypted or is malformed |
 
 ---
 

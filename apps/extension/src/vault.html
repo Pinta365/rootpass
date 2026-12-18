@@ -25,6 +25,7 @@
       <h3 id="editor-title"></h3>
       <label>Title <input name="title" required maxlength="256" autocomplete="off"></label>
       <div id="fields"></div>
+      <div id="extra"></div>
       <label>Note <textarea name="note" rows="4"></textarea></label>
       <div class="bar">
         <button>Save</button>
@@ -43,6 +44,12 @@
       <p class="sub">An export file holds your stores encrypted, as the server does. With it, your rootcard password and
         your emergency kit you can recover everything, even without a server.</p>
       <button type="button" id="export">Download export file</button>
+      <h3>Import from another password manager</h3>
+      <p class="sub">Bitwarden (JSON or CSV), Proton Pass (data.json or CSV), KeePassXC or KeePass (CSV), Chrome, Edge or
+        Firefox (CSV). Use an unencrypted export; KeePass .kdbx files cannot be read, export CSV instead. Imported items
+        are added as new items.</p>
+      <label>Export file <input id="import-file" type="file" accept=".json,.csv,application/json,text/csv"></label>
+      <p id="import-ask" hidden><span id="import-summary"></span> <button type="button" id="import-go">Add them</button></p>
     </details>
     <details id="sync">
       <summary>Sync <span id="sync-state" class="sub"></span></summary>

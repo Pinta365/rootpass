@@ -58,3 +58,20 @@ test('store lifecycle through the binding', () => {
   // Randomness that is not random is refused.
   assert.equal(code(() => rp.seedGenerate(() => {})), 'bad_random');
 });
+
+test('[EXP-4] import through the binding: parse, then add as new items', () => {
+  const csv = new TextEncoder().encode('name,url,username,password,note\nShop,https://shop.example,me,pw,\n');
+  const parsed = JSON.parse(rp.importParse(csv, now));
+  assert.equal(parsed.format, 'chrome-csv');
+  assert.equal(parsed.skipped, 0);
+  assert.equal(parsed.items.length, 1);
+  const r = rp.seedGenerate(random);
+  const a = rp.Device.create(r, rand(32), account, random);
+  const store = rp.Store.create(account, 'Personal', a, 'Laptop', false, new Uint8Array(), now, random);
+  const rec = store.putItem(new Uint8Array(), JSON.stringify(parsed.items[0]), random);
+  assert.equal(JSON.parse(store.read(rec)).fields.urls[0].url, 'https://shop.example/');
+  assert.equal(code(() => rp.importParse(new TextEncoder().encode('{"encrypted":true,"items":[]}'), now)), 'bad_import');
+  assert.equal(code(() => rp.importParse(new TextEncoder().encode('a,b\n1,2\n'), now)), 'bad_import');
+  store.free();
+  a.free();
+});

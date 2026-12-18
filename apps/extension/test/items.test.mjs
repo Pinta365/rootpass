@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildItem, checkUrl, compare, conflictCopy, isConflict, matches } from '../src/items.js';
+import { buildItem, checkUrl, compare, conflictCopy, extraFields, isConflict, matches } from '../src/items.js';
 
 test('[FLD-2] a login is built from form values, empty fields omitted', () => {
   const it = buildItem('login', { title: ' Example ', username: 'astra', password: 'p w', url: 'https://example.com', note: '' }, 10);
@@ -64,4 +64,28 @@ test('[FLD-6] a conflict copy is marked, and a saved edit clears the mark', () =
   assert.ok(!isConflict(lost));
   const edited = buildItem('note', { title: 'N', note: 'kept' }, 9, copy);
   assert.ok(!isConflict(edited));
+});
+
+test('extra fields: further addresses, totp and custom fields, read-only', () => {
+  const item = {
+    type: 'login',
+    fields: {
+      title: 'x',
+      urls: [{ url: 'https://a.example/', match: 'origin' }, { url: 'https://b.example/', match: 'origin' }, { bad: 1 }],
+      totp: 'otpauth://totp/x?secret=A',
+      custom: [{ name: 'Folder', value: 'Work' }, { name: 'PIN', value: '1', secret: true }, { name: 2, value: 'x' }],
+    },
+  };
+  assert.deepEqual(extraFields(item), [
+    { label: 'Address', value: 'https://b.example/', secret: false },
+    { label: 'TOTP', value: 'otpauth://totp/x?secret=A', secret: true },
+    { label: 'Folder', value: 'Work', secret: false },
+    { label: 'PIN', value: '1', secret: true },
+  ]);
+  assert.deepEqual(extraFields(undefined), []);
+  // An edit keeps them.
+  const saved = buildItem('login', { title: 'y', url: 'https://a.example/' }, 5, { ...item, created: 1, modified: 1, v: 1 });
+  assert.deepEqual(saved.fields.custom, item.fields.custom);
+  assert.equal(saved.fields.totp, item.fields.totp);
+  assert.equal(saved.fields.urls.length, 3);
 });

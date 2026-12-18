@@ -10,6 +10,7 @@ pub mod enroll;
 pub mod error;
 pub mod export;
 pub mod head;
+pub mod import;
 pub mod item;
 pub mod keys;
 pub mod kit;

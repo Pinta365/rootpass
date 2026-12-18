@@ -76,11 +76,12 @@ async function join(core, api, device, account, label) {
 
 /**
  * Recover with the kit ([UNL-4]): open every store of `copies` (from the server or an export file, [EXP-1]) with
- * `K ‖ R` ([KIT-3]), enroll this device in it ([ENR-4]) and, with a server, upload the new head. Returns the number of
- * stores recovered.
+ * `K ‖ R` ([KIT-3]), enroll this device in it ([ENR-4]) and, with a server, upload the new head. A store this kit does
+ * not open (it has no kit, or another kit) is left out and counted. Returns `{ n, other }`: stores recovered, left out.
  */
 async function recover(core, api, copies, device, account, label, kit, r) {
   let n = 0;
+  let other = 0;
   for (const copy of copies) {
     const head = canonicalString(copy.head);
     const sid = copy.head.store;
@@ -89,7 +90,11 @@ async function recover(core, api, copies, device, account, label, kit, r) {
     try {
       store = core.Store.openWithKit(head, kit, r, account);
     } catch (e) {
-      if (e.message === 'not_enrolled') continue; // a store without a kit
+      // A store without a kit, or with another kit ([KIT-4]).
+      if (e.message === 'not_enrolled' || e.message === 'unlock_failed') {
+        other++;
+        continue;
+      }
       throw e;
     }
     const listed = JSON.parse(store.body()).items;
@@ -117,7 +122,7 @@ async function recover(core, api, copies, device, account, label, kit, r) {
     await db.put('meta', `dirty:${sid}`, {});
     n++;
   }
-  return n;
+  return { n, other };
 }
 
 $('signin').addEventListener('submit', async (ev) => {
@@ -170,12 +175,13 @@ $('signin').addEventListener('submit', async (ev) => {
       await session.close(); // [RC-7]
       session = undefined;
       status('Recovering your stores…');
-      const n = await recover(core, api, copies, device, meta.account, meta.label, kit, r);
+      const { n, other } = await recover(core, api, copies, device, meta.account, meta.label, kit, r);
       ev.target.kit.value = '';
       await api?.logout();
       device.free();
       if (n === 0) throw new Error('No store in that copy opens with this kit.');
-      status(`Recovered ${n} store${n === 1 ? '' : 's'}. Open rootpass and remove the lost devices under Devices.`);
+      const rest = other ? ` ${other} other store${other === 1 ? ' does' : 's do'} not open with this kit.` : '';
+      status(`Recovered ${n} store${n === 1 ? '' : 's'}.${rest} Open rootpass and remove the lost devices under Devices.`);
       $('signin').hidden = true;
       return;
     }

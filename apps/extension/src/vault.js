@@ -5,7 +5,7 @@ import { loadCore, random } from './core.js';
 import { b64, unlockDevice, unb64 } from './device.js';
 import { signIn } from './rootcard-client.js';
 import { generatePassword } from './generator.js';
-import { TYPES, buildItem, compare, firstUrl, isConflict, matches, noteIsSecret } from './items.js';
+import { TYPES, buildItem, compare, extraFields, firstUrl, isConflict, matches, noteIsSecret } from './items.js';
 import { itemMatches, originOf } from './autofill.js';
 import { SyncError, finishRevocations, markDirty, rotateStore, server, syncStore } from './sync.js';
 import * as db from './db.js';
@@ -38,9 +38,11 @@ function lock() {
   items = new Map();
   $('items').replaceChildren();
   $('fields').replaceChildren();
+  $('extra').replaceChildren();
   $('editor').reset();
   $('editor').hidden = true;
   $('open').hidden = true;
+  clearImport();
   $('locked').hidden = false;
   clearTimeout(idle);
   clearTimeout(syncTimer);
@@ -182,6 +184,26 @@ function fieldRow(f, value) {
   return label;
 }
 
+// Read-only rows for what the editor does not edit ([EXP-5]); saving keeps them ([FLD-1]).
+function extraRow({ label, value, secret }) {
+  const row = document.createElement('div');
+  row.className = 'extra';
+  const name = document.createElement('span');
+  name.className = 'sub';
+  name.textContent = `${label} `;
+  const text = document.createElement('code');
+  const hidden = '••••••••';
+  text.textContent = secret ? hidden : value;
+  row.append(name, text, ' ');
+  if (secret) row.append(button('Show', (e) => {
+    const show = text.textContent === hidden;
+    text.textContent = show ? value : hidden;
+    e.target.textContent = show ? 'Hide' : 'Show';
+  }));
+  row.append(button('Copy', () => copy(value)));
+  return row;
+}
+
 function edit(id, type) {
   const item = id ? items.get(id) : undefined;
   editing = { id, type: item?.type ?? type };
@@ -193,6 +215,7 @@ function edit(id, type) {
   form.elements.note.value = item?.fields.note ?? '';
   form.elements.note.className = noteIsSecret(editing.type) ? 'secret' : '';
   $('fields').replaceChildren(...def.fields.map((f) => fieldRow(f, f.kind === 'url' ? firstUrl(item?.fields ?? {}) : item?.fields[f.name])));
+  $('extra').replaceChildren(...extraFields(item).map(extraRow));
   $('delete').hidden = !item;
   $('delete').textContent = 'Delete';
   form.hidden = false;
@@ -203,6 +226,7 @@ function closeEditor() {
   editing = undefined;
   $('editor').reset();
   $('fields').replaceChildren();
+  $('extra').replaceChildren();
   $('editor').hidden = true;
 }
 
@@ -482,6 +506,79 @@ $('export').addEventListener('click', async () => {
   await db.put('meta', 'lastExport', now());
   await showBackup();
   status('Export file downloaded. Keep it with your other backups; it is encrypted.');
+});
+
+// Import from another password manager ([EXP-4], [EXP-5]): parsed in the core, shown as counts, then added as new
+// items in one commit. The parsed plaintext is dropped on lock and after the import.
+let pendingImport;
+
+function clearImport() {
+  pendingImport = undefined;
+  $('import-ask').hidden = true;
+  $('import-summary').textContent = '';
+  $('import-file').value = '';
+}
+
+const FORMATS = {
+  'bitwarden-json': 'Bitwarden', 'bitwarden-csv': 'Bitwarden', 'proton-json': 'Proton Pass', 'proton-csv': 'Proton Pass',
+  'keepassxc-csv': 'KeePassXC', 'keepass2-csv': 'KeePass', 'chrome-csv': 'Chrome or Edge', 'firefox-csv': 'Firefox',
+};
+const IMPORT_ERRORS = {
+  bad_import: 'This is not an export rootpass can read, or it is encrypted. Export again without a password.',
+  too_large: 'The file is too large, or has more items than a store holds.',
+};
+
+$('import-file').addEventListener('change', async (ev) => {
+  pendingImport = undefined;
+  $('import-ask').hidden = true;
+  const file = ev.target.files?.[0];
+  if (!file || !store) return;
+  try {
+    if (file.size > 64 * 1024 * 1024) throw new Error('too_large');
+    const parsed = JSON.parse(core.importParse(new Uint8Array(await file.arrayBuffer()), now()));
+    if (items.size + parsed.items.length > 10_000) throw new Error('too_large');
+    pendingImport = parsed;
+    const left = parsed.skipped ? `, ${parsed.skipped} left out (trash, aliases or empty entries)` : '';
+    $('import-summary').textContent = `${FORMATS[parsed.format] ?? parsed.format}: ${parsed.items.length} items${left}.`;
+    $('import-go').hidden = parsed.items.length === 0;
+    $('import-ask').hidden = false;
+  } catch (e) {
+    clearImport();
+    status(`Import failed: ${IMPORT_ERRORS[e.message] ?? e.message}`);
+  }
+});
+
+$('import-go').addEventListener('click', async () => {
+  const parsed = pendingImport;
+  if (!parsed || !store) return;
+  pendingImport = undefined;
+  $('import-ask').hidden = true;
+  let added = 0;
+  try {
+    for (const item of parsed.items) {
+      const rec = store.putItem(new Uint8Array(), canonicalString(item), random);
+      const id = JSON.parse(rec).id;
+      await db.put('records', `${storeId}/${id}`, rec);
+      records.set(id, rec);
+      items.set(id, JSON.parse(store.read(rec)));
+      await markDirty(storeId, id);
+      added++;
+    }
+  } catch (e) {
+    status(`Import stopped after ${added} items: ${e.message}`);
+  }
+  try {
+    await commit();
+  } catch (e) {
+    status(`Import could not be saved: ${e.message}`);
+    return;
+  }
+  render();
+  clearImport();
+  if (added === parsed.items.length) {
+    status(`Imported ${added} items. Delete the export file now: it holds your passwords unencrypted.`);
+  }
+  scheduleSync();
 });
 
 $('lock').addEventListener('click', () => { lock(); status('Locked.'); });

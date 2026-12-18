@@ -123,3 +123,24 @@ export function conflictCopy(item, of) {
 
 /** Whether an item is a conflict copy ([FLD-6]). */
 export const isConflict = (item) => typeof item?.fields?.conflict === 'object' && item.fields.conflict !== null;
+
+/**
+ * Fields the editor does not edit but shows read-only, so that imported data is visible ([EXP-5]): further addresses,
+ * the TOTP setup value and custom fields ([FLD-3]). Saving an edit keeps them ([FLD-1]).
+ */
+export function extraFields(item) {
+  const f = item?.fields ?? {};
+  const out = [];
+  if (Array.isArray(f.urls)) {
+    for (const u of f.urls.slice(1)) if (typeof u?.url === 'string') out.push({ label: 'Address', value: u.url, secret: false });
+  }
+  if (typeof f.totp === 'string' && f.totp) out.push({ label: 'TOTP', value: f.totp, secret: true });
+  if (Array.isArray(f.custom)) {
+    for (const c of f.custom) {
+      if (typeof c?.name === 'string' && typeof c?.value === 'string') {
+        out.push({ label: c.name, value: c.value, secret: c.secret === true });
+      }
+    }
+  }
+  return out;
+}

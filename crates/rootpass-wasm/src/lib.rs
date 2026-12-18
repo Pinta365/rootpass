@@ -440,3 +440,17 @@ pub fn export_parse(bytes: &[u8], account: &str) -> Result<String, JsError> {
             .into(),
     ))
 }
+
+/// Parse an export of another password manager ([EXP-4], [EXP-5]). Returns `{format, items, skipped}` as canonical
+/// JSON; add each item with [`Store::put_item`]. → `too_large`, `bad_import`
+#[wasm_bindgen(js_name = importParse)]
+pub fn import_parse(bytes: &[u8], now: f64) -> Result<String, JsError> {
+    let i = rootpass::import::parse(bytes, now as i64).map_err(err)?;
+    Ok(to_string(
+        &rootcard::json::Map::new()
+            .with("format", i.format.name())
+            .with("items", i.items)
+            .with("skipped", i.skipped as i64)
+            .into(),
+    ))
+}

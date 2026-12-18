@@ -2,7 +2,7 @@
 // (1) the popup loads the core under the extension's CSP and (2) WebAuthn PRF works from an extension page with a
 // virtual authenticator ([DEV-2]). Usage: node test/browser.mjs [path to chrome]. Needs scripts/build-wasm.sh first.
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -299,6 +299,32 @@ try {
       await evaluate(tab, "[...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === 'Example 2').click(); document.getElementById('delete').click(); document.getElementById('delete').click()");
       const left = await waitFor(tab, "document.getElementById('status').textContent === 'Deleted.' && String(document.querySelectorAll('#items li button.link').length)");
       check('vault deletes an item', left === String(before - 1), String(left));
+
+      // Import from another password manager ([EXP-4], [EXP-5]): counts first, then new items, extra fields shown.
+      const importDir = mkdtempSync(join(tmpdir(), 'rootpass-import-'));
+      const importFile = join(importDir, 'bitwarden.csv');
+      writeFileSync(importFile, 'folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n'
+        + 'Work,1,login,Imported Git,,pin: 1234,0,"https://git.example,https://git2.example",me,pw,otpauth://totp/g?secret=A\n'
+        + ',,note,Imported note,body,,0,,,,\n,,card,Card without data,,,0,,,,\n');
+      const countBefore = await evaluate(tab, "document.querySelectorAll('#items li button.link').length");
+      {
+        const { root } = await send('DOM.getDocument', {}, tab);
+        const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector: '#import-file' }, tab);
+        await send('DOM.setFileInputFiles', { nodeId, files: [importFile] }, tab);
+      }
+      const summary = await waitFor(tab, "!document.getElementById('import-ask').hidden && document.getElementById('import-summary').textContent");
+      check('import shows what it found', summary === 'Bitwarden: 2 items, 1 left out (trash, aliases or empty entries).', summary);
+      await evaluate(tab, "document.getElementById('import-go').click()");
+      const imported = await waitFor(tab, "/Imported|stopped|could not/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent");
+      check('import adds the items', /^Imported 2 items/.test(imported ?? ''), imported);
+      const countAfter = await evaluate(tab, "document.querySelectorAll('#items li button.link').length");
+      check('the list holds the imported items', countAfter === countBefore + 2, `${countBefore} → ${countAfter}`);
+      await evaluate(tab, "[...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === 'Imported Git').click()");
+      const extra = await evaluate(tab, "[...document.querySelectorAll('#extra .extra')].map((r) => r.textContent).join(' | ')");
+      check('the editor shows imported extra fields, secrets hidden',
+        extra === 'Address https://git2.example/ Copy | TOTP •••••••• ShowCopy | Folder Work Copy | pin 1234 Copy', extra);
+      await evaluate(tab, "document.getElementById('cancel').click()");
+      rmSync(importDir, { recursive: true, force: true });
 
       // The fill function on a login form ([CLI-5]): checks the origin, fills the visible fields.
       const { fillPage } = await import('../src/autofill.js');

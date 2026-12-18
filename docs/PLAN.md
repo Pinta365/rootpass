@@ -75,11 +75,16 @@ The spec comes before the code, and no real passwords go in before an external r
      mistyped kit
    - [x] Export file from the vault ([EXP-1]) with a reminder when there is no server copy ([EXP-2]); recovery from
      the file alone ([UNL-4]); wasm `exportBuild`/`exportParse`; tested end to end
+   - [x] Import from other password managers ([EXP-4], [EXP-5]): Bitwarden JSON and CSV, Proton Pass JSON and CSV,
+     KeePassXC and KeePass 2 CSV, Chrome/Edge and Firefox CSV; a pure parser in the core with tests and a fuzz
+     target, wasm `importParse`, counts shown before adding, the editor shows custom fields, TOTP and further
+     addresses read-only; tested end to end. KDBX is not read (needs primitives outside rootcard [CRY-1])
+   - [x] Kit recovery recovers the stores the kit opens and counts the others instead of failing
    - [ ] Import of an export file into an existing device ([HED-3]); replacing the kit ([KIT-4])
    - [ ] QR codes for the enrollment code; enrollment without a server (SPEC §17 question 3)
    - [ ] A durable store for many identities (the state file is rewritten whole on every change)
 5. **Android app.** The same core through UniFFI, autofill, enrollment by QR.
-6. **Rest of v1.** Kit flows, TOTP, passkeys, import, password health.
+6. **Rest of v1.** Kit flows, TOTP, passkeys, editing custom fields, password health.
 7. **External review** of spec and core. Then first real use.
 8. **v2.** Sharing, secure links, attachments, breach check, SSH and CLI.
 
