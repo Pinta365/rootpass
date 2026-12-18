@@ -379,7 +379,7 @@ dependencies = [
 
 [[package]]
 name = "rootpass"
-version = "0.0.0"
+version = "0.0.2"
 dependencies = [
  "rootcard",
  "zeroize",
@@ -387,7 +387,7 @@ dependencies = [
 
 [[package]]
 name = "rootpass-wasm"
-version = "0.0.0"
+version = "0.0.2"
 dependencies = [
  "js-sys",
  "rootcard",

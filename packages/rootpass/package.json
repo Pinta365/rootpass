@@ -1,0 +1,9 @@
+{
+  "name": "rootpass",
+  "version": "0.0.2",
+  "description": "The rootpass core for JavaScript (placeholder until the WebAssembly build is packaged). Pre-release, not reviewed.",
+  "license": "MIT OR Apache-2.0",
+  "repository": { "type": "git", "url": "git+https://github.com/rootcard/rootpass.git", "directory": "packages/rootpass" },
+  "homepage": "https://github.com/rootcard/rootpass",
+  "files": ["README.md", "LICENSE-MIT", "LICENSE-APACHE"]
+}
