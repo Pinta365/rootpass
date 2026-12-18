@@ -24,7 +24,7 @@ pub fn build(account: &str, created: i64, stores: &[ExportedStore]) -> Vec<u8> {
     let stores: Vec<Value> = stores
         .iter()
         .map(|s| {
-            let epochs: Vec<Value> = s.epochs.iter().map(epoch_to_value).collect();
+            let epochs: Vec<Value> = s.epochs.iter().map(EpochRecord::to_value).collect();
             let items: Vec<Value> = s.items.iter().map(|i| i.to_map().into()).collect();
             Map::new()
                 .with("head", s.head.to_map())
@@ -41,31 +41,6 @@ pub fn build(account: &str, created: i64, stores: &[ExportedStore]) -> Vec<u8> {
             .with("created", created)
             .with("stores", stores),
     )
-}
-
-fn epoch_to_value(r: &EpochRecord) -> Value {
-    Map::new()
-        .with("epoch", schema::int(r.epoch))
-        .with("key", schema::ed(&r.key))
-        .with("prev_key", schema::ed(&r.rotation.prev_key))
-        .with("from", schema::b64(&r.rotation.from))
-        .with("sig", schema::b64(&r.rotation.sig))
-        .into()
-}
-
-fn epoch_from_value(v: &Value) -> Result<EpochRecord> {
-    use rootcard::keys::KeyType::Ed25519;
-    let m = schema::obj(v)?;
-    schema::members(m, &["epoch", "key", "prev_key", "from", "sig"], &[])?;
-    Ok(EpochRecord {
-        epoch: schema::counter(m, "epoch")?,
-        key: schema::key(m, "key", Ed25519)?,
-        rotation: crate::head::Rotation {
-            prev_key: schema::key(m, "prev_key", Ed25519)?,
-            from: schema::bytes(m, "from")?,
-            sig: schema::bytes(m, "sig")?,
-        },
-    })
 }
 
 /// Parse an export file for `account` ([EXP-1]). Heads are parsed, not verified: the caller verifies each against
@@ -93,7 +68,7 @@ pub fn parse(bytes: &[u8], account: &str) -> Result<(i64, Vec<ExportedStore>)> {
         }
         let epochs = schema::array(s, "epochs")?
             .iter()
-            .map(epoch_from_value)
+            .map(EpochRecord::from_value)
             .collect::<Result<_>>()?;
         let items = schema::array(s, "items")?
             .iter()

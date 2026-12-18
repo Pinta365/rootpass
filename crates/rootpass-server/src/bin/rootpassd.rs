@@ -1,0 +1,149 @@
+//! `rootpassd`: the rootpass sync server on the standard library. HTTP/1.1, one connection at a time, no TLS: run it
+//! behind a TLS proxy. Settings come from the environment:
+//!
+//! - `ROOTPASSD_URL`: the server's origin as clients connect to it (default `http://127.0.0.1:<port>`) ([SRV-11])
+//! - `ROOTPASSD_PORT`: the port on 127.0.0.1 (default 8788); `ROOTPASSD_LISTEN` overrides the whole address
+//! - `ROOTPASSD_DATA`: the state file; without it the state lives in memory only
+//! - `ROOTPASSD_REALMS`: accepted rootcard realms, comma separated (default `global`)
+//! - `ROOTPASSD_TRUST_PROXY=1`: take the client address from `X-Forwarded-For` (only behind your own proxy)
+//!
+//! Request bodies are never logged ([SRV-10]).
+
+use rootpass_server::http::{Request, Response, route};
+use rootpass_server::{Config, MAX_BODY, Server, State};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+fn fail(msg: &str) -> ! {
+    eprintln!("rootpassd: {msg}");
+    std::process::exit(1)
+}
+
+fn load(path: &Path) -> State {
+    match std::fs::read(path) {
+        Ok(bytes) => rootcard::json::parse_json(&bytes)
+            .map_err(rootpass::Error::Rootcard)
+            .and_then(|v| State::from_value(&v))
+            .unwrap_or_else(|e| fail(&format!("cannot load {}: {}", path.display(), e.code()))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => State::default(),
+        Err(e) => fail(&format!("cannot read {}: {e}", path.display())),
+    }
+}
+
+fn save(path: &Path, state: &State) -> std::io::Result<()> {
+    let tmp = path.with_extension("tmp");
+    let mut f = std::fs::File::create(&tmp)?;
+    f.write_all(&rootcard::json::canonical(&state.to_value()))?;
+    f.sync_all()?;
+    std::fs::rename(&tmp, path)
+}
+
+fn random(b: &mut [u8]) {
+    if getrandom::fill(b).is_err() {
+        fail("the system random source failed");
+    }
+}
+
+fn read_request(stream: &TcpStream, trust_proxy: bool) -> Option<Result<Request, u16>> {
+    let mut reader = BufReader::new(stream.try_clone().ok()?);
+    let mut line = String::new();
+    reader.read_line(&mut line).ok()?;
+    let mut parts = line.split_whitespace();
+    let mut req = Request {
+        method: parts.next()?.to_string(),
+        path: parts.next()?.to_string(),
+        client: stream.peer_addr().map(|a| a.ip().to_string()).unwrap_or_default(),
+        ..Request::default()
+    };
+    let mut length = 0usize;
+    loop {
+        let mut h = String::new();
+        if reader.read_line(&mut h).ok()? == 0 || h.trim().is_empty() {
+            break;
+        }
+        let Some((k, v)) = h.split_once(':') else { continue };
+        let (k, v) = (k.trim().to_ascii_lowercase(), v.trim());
+        match k.as_str() {
+            "content-length" => length = v.parse().ok()?,
+            "authorization" => req.bearer = v.strip_prefix("Bearer ").map(str::to_string),
+            "x-forwarded-for" if trust_proxy => {
+                req.client = v.split(',').next().unwrap_or("").trim().to_string();
+            }
+            _ => {}
+        }
+    }
+    if length > MAX_BODY {
+        return Some(Err(413));
+    }
+    let mut body = vec![0u8; length];
+    reader.read_exact(&mut body).ok()?;
+    req.body = body;
+    Some(Ok(req))
+}
+
+fn write_response(mut stream: &TcpStream, res: &Response) {
+    let body = res.body.as_deref().unwrap_or_default();
+    let mut head = format!(
+        "HTTP/1.1 {} {}\r\nContent-Length: {}\r\nConnection: close\r\n",
+        res.status,
+        if res.status < 400 { "OK" } else { "Error" },
+        body.len()
+    );
+    if !body.is_empty() {
+        head.push_str("Content-Type: application/json\r\n");
+    }
+    for (k, v) in &res.headers {
+        head.push_str(&format!("{k}: {v}\r\n"));
+    }
+    head.push_str("\r\n");
+    let _ = stream.write_all(head.as_bytes());
+    let _ = stream.write_all(body);
+}
+
+fn main() {
+    let port = std::env::var("ROOTPASSD_PORT").unwrap_or_else(|_| "8788".into());
+    let listen = std::env::var("ROOTPASSD_LISTEN").unwrap_or_else(|_| format!("127.0.0.1:{port}"));
+    let origin = std::env::var("ROOTPASSD_URL").unwrap_or_else(|_| format!("http://127.0.0.1:{port}"));
+    if origin.ends_with('/') || origin.matches('/').count() != 2 {
+        fail("ROOTPASSD_URL must be an origin such as https://sync.example.com, without a path");
+    }
+    let mut config = Config::new(origin.clone());
+    if let Ok(realms) = std::env::var("ROOTPASSD_REALMS") {
+        config.realms = realms.split(',').map(|r| r.trim().to_string()).collect();
+    }
+    let trust_proxy = std::env::var("ROOTPASSD_TRUST_PROXY").is_ok_and(|v| v == "1");
+    let data = std::env::var_os("ROOTPASSD_DATA").map(std::path::PathBuf::from);
+    let state = data.as_deref().map(load).unwrap_or_default();
+    let mut server = Server::new(config, state);
+    let listener = TcpListener::bind(&listen).unwrap_or_else(|e| fail(&format!("cannot listen on {listen}: {e}")));
+    eprintln!("rootpassd at {origin} (listening on {listen})");
+    for stream in listener.incoming() {
+        let Ok(stream) = stream else { continue };
+        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(30)));
+        let req = match read_request(&stream, trust_proxy) {
+            Some(Ok(r)) => r,
+            Some(Err(status)) => {
+                let _ = (&stream).write_all(
+                    format!("HTTP/1.1 {status} Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes(),
+                );
+                continue;
+            }
+            None => continue,
+        };
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let res = route(&mut server, &req, now, &mut random);
+        if res.changed
+            && let Some(path) = &data
+            && let Err(e) = save(path, &server.state)
+        {
+            // The change is not durable: refuse to go on rather than lose writes silently.
+            fail(&format!("cannot write {}: {e}", path.display()));
+        }
+        write_response(&stream, &res);
+    }
+}

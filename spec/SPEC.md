@@ -489,8 +489,9 @@ THREAT_MODEL.md AR-P2.
 ### 11.3 Storage
 
 - **[SRV-6]** **Writing a head.** With a session, a device sends a head, the set `present` ([SRV-7]) and the item
-  records that are new or changed. The server accepts it only if, for a new store, `epoch = 1`, `rev = 1`, no
-  `prev` and the store id is unused for the identity, and otherwise the head verifies against the stored head
+  records that are new or changed. The server accepts it only if, for a store id unused for the identity, `epoch = 1` and the
+  signature verifies (`rev` may be above 1 for a store changed before its first upload) → `bad_rotation`,
+  `bad_signature`, and otherwise the head verifies against the stored head
   ([HED-2], including `sig` and `rotated`) → `stale`, `fork`, `bad_rotation`, `bad_signature`. Every included record names
   the store and the head's epoch → `bad_item`. The server stores the head, the records and, for a new epoch, its epoch
   record ([ROT-4]) atomically. When the device is behind, it answers `stale` together with its newest head and the
@@ -508,6 +509,41 @@ THREAT_MODEL.md AR-P2.
   session and a fresh rootcard proof.
 - **[SRV-10]** The server rate limits challenges and sign-ins per identity and per address, enforces quotas per identity
   (open question §17) and never logs request bodies.
+
+### 11.4 HTTP binding
+
+- **[SRV-11]** The server has a base URL; every endpoint is under `<base>/v0` and its origin is the `recipient` of
+  rootcard proofs ([SRV-3]) and the `url` of sign-ins ([SRV-5]). Bodies are canonical JSON (rootcard [CJ-1]) of at most
+  8 MiB, checked before parsing → `too_large`. Binary values are base64url. Responses carry `Cache-Control: no-store`
+  and allow any origin (no cookies: a session is a bearer token).
+- **[SRV-12]** **Sessions.** A session token is 32 random bytes, sent as `Authorization: Bearer <base64url>`. The server
+  keeps only its SHA-256, binds it to the identity, the device and the rootcard instance, and ends it after 12 hours,
+  when the device is removed, or at a newer instance ([SRV-4]) → `unauthorized`.
+- **[SRV-13]** Endpoints (`S` needs a session):
+
+| Method and path | Request | Response |
+|---|---|---|
+| `POST /v0/challenge` | `{account}` | `{challenge, expires}`: 32 bytes, single use, 60 s ([SRV-3], [SRV-5]) |
+| `POST /v0/register` | `{log, proof, device, auth}` | `{token, expires}`: first sign-in of a device ([SRV-3], [SRV-4]) |
+| `POST /v0/login` | `{account, device, nonce, sig}` | `{token, expires}` ([SRV-5]) |
+| `POST /v0/logout` S | `{}` | `{}` |
+| `GET /v0/devices` S | | `{devices: [{id, auth}]}` |
+| `POST /v0/devices/<id>/remove` S | `{}` | `{}`; ends that device's sessions |
+| `GET /v0/stores` S | | `{stores: [{store, epoch, rev}]}` |
+| `GET /v0/stores/<store>` S | | `{head, epochs, records}` |
+| `PUT /v0/stores/<store>` S | `{head, present, records, epochs?}` | `{rev}` ([SRV-6], [SRV-7]) |
+| `POST /v0/stores/<store>/delete` S | `{rev, sig}` | `{}` ([SRV-9]) |
+| `PUT /v0/mailbox/<name>` S | `{msg}` | `{}` ([SRV-8]) |
+| `GET /v0/mailbox/<name>` S | | `{msg}`, and the mailbox is emptied |
+| `POST /v0/forget` S | `{log, proof}` | `{}`: every registration, session, store and mailbox of the identity is deleted ([SRV-9]) |
+
+- **[SRV-14]** `epochs` is the list of the store's epoch records ([ROT-4]) in epoch order, and `records` the item
+  records the head lists. A head write may carry `epochs` the server lacks, when the device rotated more than once
+  since its last upload. A head write that loses to a newer stored head is answered with status 409, `code: "stale"`,
+  and the stored `head` and `epochs`, so the device can adopt and retry ([HED-3]).
+- **[SRV-15]** Errors are `{code}` with a status: 400 for a malformed request and rootcard or rootpass verification codes,
+  401 `unauthorized`, 404 `not_found`, 409 `stale` and `fork`, 413
+  `too_large`, 429 `rate_limited`, 507 `quota` (more than the server's per-identity limit of stores or bytes).
 
 ---
 

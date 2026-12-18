@@ -120,6 +120,7 @@ it still lacks `D` (G-P1).
 | T-P15 | Clipboard and screen leaks | Y9, Y7 | Clipboard cleared after 30 s; `FLAG_SECURE` on Android | CLI-4 | Clipboard managers that copy before clearing |
 | T-P16 | Cross-protocol reuse of rootcard and rootpass signatures | all | Separate `rootpass/` labels, never a `rootcard/` label; server login binds origin and device | DS-1, DS-2, SRV-5 | – |
 | T-P17 | Padding or parser differentials in imports and heads | Y5, Y9 | rootcard's strict canonical JSON, fixed padding with zero check, fuzzed parsers, size limits | PAD-1, EXP-4, LIM-1 | – |
+| T-P18 | A stolen session token, or a flood of sign-in attempts | Y5, Y9 | Tokens are random, stored only as SHA-256, end after 12 h, at device removal and at a new rootcard instance; challenges are single use for 60 s; sign-in endpoints are rate limited per identity and address | SRV-10, SRV-12 | A token thief can delete or withhold data until the token ends, but cannot write a head (T-P4); an attacker with many addresses can still slow sign-ins down |
 
 ---
 
@@ -147,6 +148,9 @@ it still lacks `D` (G-P1).
   every unlock.
 - **AR-P10: Decrypted items are not zeroized** in the core yet ([IMP-1]): they are JSON values that are freed but not
   overwritten. Bounded by autolock ([CLI-3]); tracked in PLAN.md "Known gaps".
+- **AR-P11: rootpassd's own HTTP server.** The binary speaks plain HTTP/1.1 one connection at a time and relies on
+  a TLS proxy in front of it; a slow client delays others. Its state file holds ciphertext, public keys and rootcard
+  logs (no secrets), and a restart signs every device out.
 
 ---
 

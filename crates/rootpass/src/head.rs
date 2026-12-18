@@ -80,6 +80,32 @@ impl Rotation {
 }
 
 impl EpochRecord {
+    /// The record as JSON ([ROT-4]): `{epoch, key, prev_key, from, sig}`.
+    pub fn to_value(&self) -> Value {
+        Map::new()
+            .with("epoch", schema::int(self.epoch))
+            .with("key", schema::ed(&self.key))
+            .with("prev_key", schema::ed(&self.rotation.prev_key))
+            .with("from", schema::b64(&self.rotation.from))
+            .with("sig", schema::b64(&self.rotation.sig))
+            .into()
+    }
+
+    /// Parse a record. → `bad_field`
+    pub fn from_value(v: &Value) -> Result<EpochRecord> {
+        let m = schema::obj(v)?;
+        schema::members(m, &["epoch", "key", "prev_key", "from", "sig"], &[])?;
+        Ok(EpochRecord {
+            epoch: schema::counter(m, "epoch")?,
+            key: schema::key(m, "key", KeyType::Ed25519)?,
+            rotation: Rotation {
+                prev_key: schema::key(m, "prev_key", KeyType::Ed25519)?,
+                from: schema::bytes(m, "from")?,
+                sig: schema::bytes(m, "sig")?,
+            },
+        })
+    }
+
     /// Verify that this record follows the epoch `epoch` with head key `key` ([ROT-2]). → `bad_rotation`
     pub fn verify_after(&self, account: &str, store: &StoreId, epoch: u64, key: &[u8; 32]) -> Result<()> {
         if epoch.checked_add(1) != Some(self.epoch) || &self.rotation.prev_key != key {

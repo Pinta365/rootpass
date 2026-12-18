@@ -1,0 +1,130 @@
+//! The HTTP binding ([SRV-11]–[SRV-15]) as a framework-independent router: a request in, a response out.
+
+use crate::{ApiError, ApiResult, MAX_BODY, Random, Server};
+use rootcard::json::{Value, canonical, parse_limited};
+
+/// An HTTP request.
+#[derive(Debug, Clone, Default)]
+pub struct Request {
+    /// `GET`, `POST`, `PUT` or `OPTIONS`.
+    pub method: String,
+    /// The path relative to the base URL, starting with `/v0`.
+    pub path: String,
+    /// The token of `Authorization: Bearer <token>`.
+    pub bearer: Option<String>,
+    /// The client's address, for rate limits ([SRV-10]).
+    pub client: String,
+    /// The body.
+    pub body: Vec<u8>,
+}
+
+/// An HTTP response.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Response {
+    /// The status.
+    pub status: u16,
+    /// The canonical JSON body, if any.
+    pub body: Option<Vec<u8>>,
+    /// Headers: `Cache-Control` and CORS ([SRV-11]).
+    pub headers: Vec<(String, String)>,
+    /// Whether the request changed durable state, so the application stores it.
+    pub changed: bool,
+}
+
+fn headers() -> Vec<(String, String)> {
+    vec![
+        ("Cache-Control".into(), "no-store".into()),
+        ("Access-Control-Allow-Origin".into(), "*".into()),
+        (
+            "Access-Control-Allow-Headers".into(),
+            "Authorization, Content-Type".into(),
+        ),
+        ("Access-Control-Allow-Methods".into(), "GET, POST, PUT, OPTIONS".into()),
+    ]
+}
+
+fn answer(r: ApiResult<Value>, changes: bool) -> Response {
+    match r {
+        Ok(v) => Response {
+            status: 200,
+            body: Some(canonical(&v)),
+            headers: headers(),
+            changed: changes,
+        },
+        Err(e) => Response {
+            status: e.status,
+            body: Some(canonical(&e.to_value())),
+            headers: headers(),
+            changed: false,
+        },
+    }
+}
+
+/// Route a request. `now` is the time in seconds; `random` fills buffers from a secure generator.
+pub fn route(server: &mut Server, req: &Request, now: i64, random: Random) -> Response {
+    if req.method == "OPTIONS" {
+        return Response {
+            status: 204,
+            body: None,
+            headers: headers(),
+            changed: false,
+        };
+    }
+    server.sweep(now);
+    let path = req.path.split('?').next().unwrap_or("");
+    let Some(rest) = path.strip_prefix("/v0/") else {
+        return answer(Err(ApiError::new(404, "not_found")), false);
+    };
+    let parts: Vec<&str> = rest.split('/').collect();
+    let body = || -> ApiResult<Value> {
+        if req.body.len() > MAX_BODY {
+            return Err(ApiError::new(413, "too_large"));
+        }
+        Ok(parse_limited(&req.body, MAX_BODY)?)
+    };
+    let method = req.method.as_str();
+    // Sign-in endpoints are rate limited per address too ([SRV-10]).
+    if matches!(parts.as_slice(), ["challenge"] | ["register"] | ["login"] | ["forget"]) {
+        let key = format!("client:{}", req.client);
+        if let Err(e) = server.rate(&key, now) {
+            return answer(Err(e), false);
+        }
+    }
+    let open = match (method, parts.as_slice()) {
+        ("POST", ["challenge"]) => Some((body().and_then(|b| server.challenge(&b, now, random)), false)),
+        ("POST", ["register"]) => Some((body().and_then(|b| server.register(&b, now, random)), true)),
+        ("POST", ["login"]) => Some((body().and_then(|b| server.login(&b, now, random)), false)),
+        _ => None,
+    };
+    if let Some((r, changes)) = open {
+        return answer(r, changes);
+    }
+    let auth = match server.session(req.bearer.as_deref(), now) {
+        Ok(a) => a,
+        Err(e) => {
+            let known = matches!(
+                (method, parts.as_slice()),
+                ("POST", ["logout" | "forget"])
+                    | ("GET", ["devices" | "stores"])
+                    | ("POST", ["devices", _, "remove"])
+                    | ("GET" | "PUT", ["stores", _] | ["mailbox", _])
+                    | ("POST", ["stores", _, "delete"])
+            );
+            return answer(Err(if known { e } else { ApiError::new(404, "not_found") }), false);
+        }
+    };
+    let (r, changes) = match (method, parts.as_slice()) {
+        ("POST", ["logout"]) => (Ok(server.logout(&auth)), false),
+        ("GET", ["devices"]) => (server.devices(&auth), false),
+        ("POST", ["devices", id, "remove"]) => (server.remove_device(&auth, id), true),
+        ("GET", ["stores"]) => (server.stores(&auth), false),
+        ("GET", ["stores", s]) => (server.get_store(&auth, s), false),
+        ("PUT", ["stores", s]) => (body().and_then(|b| server.put_store(&auth, s, &b)), true),
+        ("POST", ["stores", s, "delete"]) => (body().and_then(|b| server.delete_store(&auth, s, &b)), true),
+        ("PUT", ["mailbox", n]) => (body().and_then(|b| server.put_mailbox(&auth, n, &b, now)), false),
+        ("GET", ["mailbox", n]) => (server.take_mailbox(&auth, n, now), false),
+        ("POST", ["forget"]) => (body().and_then(|b| server.forget(&auth, &b, now)), true),
+        _ => (Err(ApiError::new(404, "not_found")), false),
+    };
+    answer(r, changes)
+}

@@ -1,0 +1,30 @@
+[package]
+name = "rootpass-server"
+description = "The rootpass sync server (rootpassd): stores ciphertext only, signs in with rootcard proofs"
+keywords = ["password-manager", "e2ee", "rootcard", "sync"]
+categories = ["cryptography", "authentication"]
+readme = "README.md"
+include = ["src/**/*.rs", "README.md", "LICENSE-MIT", "LICENSE-APACHE"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "rootpassd"
+path = "src/bin/rootpassd.rs"
+
+[dependencies]
+rootpass = { version = "0.0.2", path = "../rootpass" }
+# The verification core only (no vault feature): logs, proofs, canonical JSON and encodings.
+rootcard = { version = "0.3.6", default-features = false }
+# The binary's random source; the library takes random bytes as a parameter.
+getrandom = { version = "0.4.3", default-features = false }
+
+[dev-dependencies]
+rootcard = { version = "0.3.6", default-features = false, features = ["vault"] }
+
+[lints]
+workspace = true

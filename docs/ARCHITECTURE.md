@@ -7,7 +7,7 @@ Draft. Components follow SPEC §13 ([CLI-1]): format and cryptography exist once
 | `crates/rootpass` | Rust | Pure core: derivations, wraps, heads, items, padding, export, merge. No I/O |
 | `crates/rootpass-wasm` | Rust → WASM | Binding for the extension. Randomness and time from WebCrypto and the page |
 | `crates/rootpass-ffi` | Rust, UniFFI | Binding for Android |
-| `crates/rootpass-server` | Rust | `rootpassd`: rootcard-proof sign-in, device registry, head and item storage, mailbox |
+| `crates/rootpass-server` | Rust | `rootpassd`: rootcard-proof sign-in, device registry, head and item storage, mailbox. A framework-independent router (`http::route`) over an in-memory state that the binary saves to a file; the binary is an HTTP/1.1 server on the standard library, meant to run behind a TLS proxy. Depends on `rootpass`, `rootcard` without the vault feature, and `getrandom` for the binary's random bytes |
 | `apps/extension` | JavaScript (ES modules), MV3 | UI, IndexedDB storage, WebAuthn PRF, autofill content script |
 | `apps/android` | Kotlin, Compose | UI, app-private storage, Android Keystore, Autofill Service, Credential Manager |
 

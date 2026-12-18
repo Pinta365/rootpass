@@ -52,6 +52,15 @@ The spec comes before the code, and no real passwords go in before an external r
    - [ ] Save a login when a form is submitted
    - [ ] Run the end-to-end browser test in CI against a rootcard dev host
 4. **Sync server.** `rootpassd` with rootcard-proof sign-in, device keys, head chain checks, mailbox.
+   - [x] HTTP binding in SPEC §11.4 ([SRV-11]–[SRV-15])
+   - [x] `crates/rootpass-server`: rootcard-proof registration with log monotonicity and instance changes ([SRV-3],
+     [SRV-4]), device-key sign-in ([SRV-5]), sessions ([SRV-12]), head writes with chain, rotation and `present`
+     checks ([SRV-6], [SRV-7], [SRV-14]), store delete and forget ([SRV-9]), mailbox ([SRV-8]), rate limits and
+     quotas ([SRV-10]); flow tests in `tests/flows.rs`, fuzz target `server`
+   - [x] `rootpassd` on the standard library with a state file (atomic replace)
+   - [ ] Sync in the extension (push, pull, adopt on `stale`, repair on `incomplete`)
+   - [ ] Enrollment of a second device through the mailbox, in the extension
+   - [ ] A durable store for many identities (the state file is rewritten whole on every change)
 5. **Android app.** The same core through UniFFI, autofill, enrollment by QR.
 6. **Rest of v1.** Kit flows, TOTP, passkeys, import, password health.
 7. **External review** of spec and core. Then first real use.

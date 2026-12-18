@@ -1,0 +1,196 @@
+//! The server's state. Identities and stores are durable ([`State::to_value`], [`State::from_value`]); challenges,
+//! sessions, mailboxes and rate windows live in memory only, so a restart signs every device out.
+
+use rootcard::encoding::{base64url_decode_fixed, base64url_encode};
+use rootcard::json::{Map, Value};
+use rootcard::keys::{KeyType, format_key, parse_key};
+use rootpass::head::{EpochRecord, Head};
+use rootpass::item::ItemRecord;
+use rootpass::keys::StoreId;
+use std::collections::BTreeMap;
+
+/// A store at the server: its newest head, its epoch records and the records the head lists ([SRV-6], [SRV-7]).
+#[derive(Debug, Clone)]
+pub struct StoredStore {
+    /// The newest head.
+    pub head: Head,
+    /// The epoch records after the first epoch, in order ([ROT-4]).
+    pub epochs: Vec<EpochRecord>,
+    /// The item records, by item id.
+    pub records: BTreeMap<[u8; 16], ItemRecord>,
+}
+
+impl StoredStore {
+    /// The bytes it takes, for quotas.
+    pub fn bytes(&self) -> usize {
+        self.head.to_bytes().len() + self.records.values().map(|r| r.ct.len() + 128).sum::<usize>()
+    }
+}
+
+/// An identity at the server.
+#[derive(Debug, Clone)]
+pub struct Identity {
+    /// The newest rootcard log the server has verified (rootcard [VER-4]).
+    pub log: Vec<Value>,
+    /// The hash of its current instance ([SRV-4]).
+    pub instance: [u8; 32],
+    /// Registered devices: id → auth key.
+    pub devices: BTreeMap<[u8; 16], [u8; 32]>,
+    /// Stores by id.
+    pub stores: BTreeMap<StoreId, StoredStore>,
+}
+
+/// An issued challenge.
+#[derive(Debug, Clone)]
+pub struct Challenge {
+    /// The identity it was issued for.
+    pub account: String,
+    /// When it expires.
+    pub expires: i64,
+}
+
+/// A session ([SRV-12]).
+#[derive(Debug, Clone)]
+pub struct Session {
+    /// The identity.
+    pub account: String,
+    /// The device.
+    pub device: [u8; 16],
+    /// The rootcard instance it was opened in.
+    pub instance: [u8; 32],
+    /// When it ends.
+    pub expires: i64,
+}
+
+/// A mailbox message ([SRV-8]).
+#[derive(Debug, Clone)]
+pub struct Mailbox {
+    /// The opaque message.
+    pub msg: Vec<u8>,
+    /// When it expires.
+    pub expires: i64,
+}
+
+/// Everything the server holds.
+#[derive(Debug, Clone, Default)]
+pub struct State {
+    /// Identities by account id.
+    pub identities: BTreeMap<String, Identity>,
+    /// Challenges by value.
+    pub challenges: BTreeMap<[u8; 32], Challenge>,
+    /// Sessions by SHA-256 of the token.
+    pub sessions: BTreeMap<[u8; 32], Session>,
+    /// Mailboxes by identity and name.
+    pub mailboxes: BTreeMap<(String, [u8; 32]), Mailbox>,
+    /// Rate windows: key → (window, count).
+    pub rates: BTreeMap<String, (i64, u32)>,
+}
+
+fn bad() -> rootpass::Error {
+    rootpass::Error::Rootcard(rootcard::Error::BadField)
+}
+
+fn get<'a>(m: &'a Map, k: &str) -> rootpass::Result<&'a Value> {
+    m.get(k).ok_or_else(bad)
+}
+
+fn arr<'a>(m: &'a Map, k: &str) -> rootpass::Result<&'a Vec<Value>> {
+    get(m, k)?.as_array().ok_or_else(bad)
+}
+
+fn text<'a>(m: &'a Map, k: &str) -> rootpass::Result<&'a str> {
+    get(m, k)?.as_str().ok_or_else(bad)
+}
+
+fn fixed<const N: usize>(m: &Map, k: &str) -> rootpass::Result<[u8; N]> {
+    Ok(base64url_decode_fixed::<N>(text(m, k)?)?)
+}
+
+impl State {
+    /// The durable part as JSON: identities with their logs, devices and stores.
+    pub fn to_value(&self) -> Value {
+        let ids: Vec<Value> = self
+            .identities
+            .iter()
+            .map(|(account, id)| {
+                let devices: Vec<Value> = id
+                    .devices
+                    .iter()
+                    .map(|(d, k)| {
+                        Map::new()
+                            .with("id", base64url_encode(d))
+                            .with("auth", format_key(KeyType::Ed25519, k))
+                            .into()
+                    })
+                    .collect();
+                let stores: Vec<Value> = id
+                    .stores
+                    .values()
+                    .map(|s| {
+                        Map::new()
+                            .with(
+                                "head",
+                                rootcard::json::parse_json(&s.head.to_bytes()).unwrap_or_else(|_| Map::new().into()),
+                            )
+                            .with("epochs", s.epochs.iter().map(EpochRecord::to_value).collect::<Vec<_>>())
+                            .with(
+                                "records",
+                                s.records.values().map(|r| r.to_map().into()).collect::<Vec<Value>>(),
+                            )
+                            .into()
+                    })
+                    .collect();
+                Map::new()
+                    .with("account", account.as_str())
+                    .with("log", id.log.clone())
+                    .with("instance", base64url_encode(&id.instance))
+                    .with("devices", devices)
+                    .with("stores", stores)
+                    .into()
+            })
+            .collect();
+        Map::new().with("v", 1i64).with("identities", ids).into()
+    }
+
+    /// Load the durable part. Heads and records are parsed again; logs were verified when they were stored.
+    pub fn from_value(v: &Value) -> rootpass::Result<State> {
+        let m = v.as_object().ok_or_else(bad)?;
+        if get(m, "v")?.as_int() != Some(1) {
+            return Err(rootpass::Error::Rootcard(rootcard::Error::UnsupportedVersion));
+        }
+        let mut state = State::default();
+        for iv in arr(m, "identities")? {
+            let im = iv.as_object().ok_or_else(bad)?;
+            let mut devices = BTreeMap::new();
+            for dv in arr(im, "devices")? {
+                let dm = dv.as_object().ok_or_else(bad)?;
+                devices.insert(fixed::<16>(dm, "id")?, parse_key(text(dm, "auth")?, KeyType::Ed25519)?);
+            }
+            let mut stores = BTreeMap::new();
+            for sv in arr(im, "stores")? {
+                let sm = sv.as_object().ok_or_else(bad)?;
+                let head = Head::from_value(get(sm, "head")?)?;
+                let epochs = arr(sm, "epochs")?
+                    .iter()
+                    .map(EpochRecord::from_value)
+                    .collect::<rootpass::Result<_>>()?;
+                let mut records = BTreeMap::new();
+                for rv in arr(sm, "records")? {
+                    let r = ItemRecord::from_value(rv)?;
+                    records.insert(r.id, r);
+                }
+                stores.insert(head.store, StoredStore { head, epochs, records });
+            }
+            state.identities.insert(
+                text(im, "account")?.to_string(),
+                Identity {
+                    log: arr(im, "log")?.clone(),
+                    instance: fixed::<32>(im, "instance")?,
+                    devices,
+                    stores,
+                },
+            );
+        }
+        Ok(state)
+    }
+}

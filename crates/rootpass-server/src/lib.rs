@@ -1,0 +1,616 @@
+//! # rootpass-server
+//!
+//! The rootpass sync server (SPEC §11): per identity, the newest head of each store, its epoch records and the item
+//! records it lists, device registrations and sessions, and enrollment mailboxes. It sees ciphertext only ([SRV-1]).
+//!
+//! The server is a state machine: [`Server::handle`] (through [`http::route`]) takes a request, the time and a random
+//! source, and changes [`State`]. The application stores the state ([`State::to_value`]) after every change and gives
+//! each request its client address for rate limits ([SRV-10]).
+
+#![forbid(unsafe_code)]
+
+pub mod http;
+pub mod state;
+
+use rootcard::crypto::sha256;
+use rootcard::encoding::{base64url_decode, base64url_decode_fixed, base64url_encode};
+use rootcard::json::{Map, Value, canonical, parse_json};
+use rootcard::keys::{KeyType, format_key, parse_key};
+use rootcard::log::{LogOrder, VerifyOptions, compare_logs, verify_log};
+use rootpass::head::{EpochRecord, Head, check_successor};
+use rootpass::item::ItemRecord;
+use rootpass::keys::StoreId;
+pub use state::State;
+use state::{Challenge, Identity, Mailbox, Session, StoredStore};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Challenge lifetime ([SRV-3]).
+pub const CHALLENGE_SECONDS: i64 = 60;
+/// Session lifetime ([SRV-12]).
+pub const SESSION_SECONDS: i64 = 12 * 3600;
+/// Mailbox lifetime ([SRV-8]).
+pub const MAILBOX_SECONDS: i64 = 600;
+/// Largest mailbox message ([SRV-8]).
+pub const MAILBOX_LIMIT: usize = rootpass::enroll::REQUEST_LIMIT;
+/// Largest request body ([SRV-11]).
+pub const MAX_BODY: usize = 8 * 1024 * 1024;
+/// Rate limit window and the requests per window per identity and per address for sign-in endpoints ([SRV-10]).
+pub const RATE_WINDOW: i64 = 60;
+/// See [`RATE_WINDOW`].
+pub const RATE_LIMIT: u32 = 30;
+
+/// The server's configuration.
+#[derive(Debug, Clone)]
+pub struct Config {
+    /// The server's origin (`https://sync.example.com`): the proof recipient and sign-in `url` ([SRV-11]).
+    pub origin: String,
+    /// The rootcard realms the server accepts (rootcard [RLM-3]).
+    pub realms: Vec<String>,
+    /// Stores per identity ([SRV-15] `quota`).
+    pub max_stores: usize,
+    /// Bytes of heads and records per identity ([SRV-15] `quota`).
+    pub max_bytes: usize,
+}
+
+impl Config {
+    /// A configuration with the default realm `global` and quotas of 16 stores and 64 MiB per identity.
+    pub fn new(origin: impl Into<String>) -> Config {
+        Config {
+            origin: origin.into(),
+            realms: vec!["global".into()],
+            max_stores: 16,
+            max_bytes: 64 * 1024 * 1024,
+        }
+    }
+}
+
+/// An error answer: an HTTP status and a stable code ([SRV-15]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApiError {
+    /// The status.
+    pub status: u16,
+    /// The code.
+    pub code: &'static str,
+    /// Extra members of the answer (the stored head on `stale`, [SRV-14]).
+    pub extra: Option<Map>,
+}
+
+impl ApiError {
+    pub(crate) fn new(status: u16, code: &'static str) -> ApiError {
+        ApiError {
+            status,
+            code,
+            extra: None,
+        }
+    }
+
+    /// The answer body.
+    pub fn to_value(&self) -> Value {
+        let m = self.extra.clone().unwrap_or_default();
+        m.with("code", self.code).into()
+    }
+}
+
+impl From<rootcard::Error> for ApiError {
+    fn from(e: rootcard::Error) -> ApiError {
+        match e {
+            rootcard::Error::TooLarge => ApiError::new(413, "too_large"),
+            e => ApiError::new(400, e.code()),
+        }
+    }
+}
+
+impl From<rootpass::Error> for ApiError {
+    fn from(e: rootpass::Error) -> ApiError {
+        match e {
+            rootpass::Error::Rootcard(e) => e.into(),
+            rootpass::Error::Stale | rootpass::Error::Fork => ApiError::new(409, e.code()),
+            e => ApiError::new(400, e.code()),
+        }
+    }
+}
+
+const UNAUTHORIZED: ApiError = ApiError {
+    status: 401,
+    code: "unauthorized",
+    extra: None,
+};
+const NOT_FOUND: ApiError = ApiError {
+    status: 404,
+    code: "not_found",
+    extra: None,
+};
+const BAD_FIELD: ApiError = ApiError {
+    status: 400,
+    code: "bad_field",
+    extra: None,
+};
+
+/// The result of a handler.
+pub type ApiResult<T> = Result<T, ApiError>;
+
+/// A random source: fills the buffer from a secure generator.
+pub type Random<'a> = &'a mut dyn FnMut(&mut [u8]);
+
+/// A verified session ([SRV-12]).
+#[derive(Debug, Clone)]
+pub struct Auth {
+    /// The identity.
+    pub account: String,
+    /// The device.
+    pub device: [u8; 16],
+    token_hash: [u8; 32],
+}
+
+/// The server.
+#[derive(Debug)]
+pub struct Server {
+    /// The configuration.
+    pub config: Config,
+    /// The state; persist it after a change.
+    pub state: State,
+}
+
+fn obj(v: &Value) -> ApiResult<&Map> {
+    v.as_object().ok_or(BAD_FIELD)
+}
+
+fn field<'a>(m: &'a Map, k: &str) -> ApiResult<&'a Value> {
+    m.get(k).ok_or(BAD_FIELD)
+}
+
+fn string<'a>(m: &'a Map, k: &str) -> ApiResult<&'a str> {
+    field(m, k)?.as_str().ok_or(BAD_FIELD)
+}
+
+fn fixed<const N: usize>(s: &str) -> ApiResult<[u8; N]> {
+    base64url_decode_fixed::<N>(s).map_err(|_| BAD_FIELD)
+}
+
+fn members(m: &Map, allowed: &[&str]) -> ApiResult<()> {
+    if m.keys().all(|k| allowed.contains(&k)) {
+        Ok(())
+    } else {
+        Err(BAD_FIELD)
+    }
+}
+
+fn b64(bytes: &[u8]) -> Value {
+    base64url_encode(bytes).into()
+}
+
+fn value_of(bytes: &[u8]) -> Value {
+    parse_json(bytes).unwrap_or_else(|_| Map::new().into())
+}
+
+impl Server {
+    /// A server over `state`.
+    pub fn new(config: Config, state: State) -> Server {
+        Server { config, state }
+    }
+
+    fn options(&self, now: i64) -> VerifyOptions {
+        VerifyOptions::new(self.config.realms.iter().cloned()).at(now)
+    }
+
+    /// Count a request against the rate limit of `key` ([SRV-10]). → `rate_limited`
+    pub fn rate(&mut self, key: &str, now: i64) -> ApiResult<()> {
+        let window = now.div_euclid(RATE_WINDOW);
+        let e = self.state.rates.entry(key.to_string()).or_insert((window, 0));
+        if e.0 != window {
+            *e = (window, 0);
+        }
+        e.1 += 1;
+        if e.1 > RATE_LIMIT {
+            return Err(ApiError::new(429, "rate_limited"));
+        }
+        Ok(())
+    }
+
+    /// Drop expired challenges, sessions, mailboxes and rate windows.
+    pub fn sweep(&mut self, now: i64) {
+        let s = &mut self.state;
+        s.challenges.retain(|_, c| c.expires > now);
+        s.sessions.retain(|_, x| x.expires > now);
+        s.mailboxes.retain(|_, m| m.expires > now);
+        let window = now.div_euclid(RATE_WINDOW);
+        s.rates.retain(|_, (w, _)| *w == window);
+    }
+
+    /// `POST /v0/challenge` ([SRV-3], [SRV-5]).
+    pub fn challenge(&mut self, body: &Value, now: i64, random: Random) -> ApiResult<Value> {
+        let m = obj(body)?;
+        members(m, &["account"])?;
+        let account = string(m, "account")?;
+        rootcard::id::check_account_id(account)?;
+        self.rate(&format!("account:{account}"), now)?;
+        let mut c = [0u8; 32];
+        random(&mut c);
+        let expires = now + CHALLENGE_SECONDS;
+        self.state.challenges.insert(
+            c,
+            Challenge {
+                account: account.to_string(),
+                expires,
+            },
+        );
+        Ok(Map::new().with("challenge", b64(&c)).with("expires", expires).into())
+    }
+
+    /// Use a challenge once for `account` ([SRV-3]). → `unauthorized`
+    fn take_challenge(&mut self, c: &[u8; 32], account: &str, now: i64) -> ApiResult<()> {
+        match self.state.challenges.remove(c) {
+            Some(ch) if ch.account == account && ch.expires > now => Ok(()),
+            _ => Err(UNAUTHORIZED),
+        }
+    }
+
+    /// Verify a log and a rootcard account proof against the newest log the server knows ([SRV-3], rootcard [VER-4],
+    /// [PRF-4]), and keep the newer log. Drops registrations and sessions at a newer instance ([SRV-4]). Returns the
+    /// account.
+    fn check_proof(&mut self, m: &Map, now: i64) -> ApiResult<String> {
+        let log = field(m, "log")?.as_array().ok_or(BAD_FIELD)?.clone();
+        let proof = field(m, "proof")?;
+        let pm = obj(proof)?;
+        if string(pm, "by")? != "account" {
+            return Err(BAD_FIELD);
+        }
+        let account = string(pm, "account")?.to_string();
+        let challenge = fixed::<32>(string(pm, "challenge")?)?;
+        self.take_challenge(&challenge, &account, now)?;
+        let options = self.options(now);
+        let given = verify_log(&log, &options)?;
+        if given.account != account {
+            return Err(rootcard::Error::AccountMismatch.into());
+        }
+        let newest = match self.state.identities.get(&account) {
+            Some(id) => match compare_logs(&id.log, &log)? {
+                LogOrder::Newer => log,
+                LogOrder::Same | LogOrder::Older => id.log.clone(),
+                LogOrder::Fork => return Err(rootcard::Error::Fork.into()),
+            },
+            None => log,
+        };
+        let state = rootcard::proof::verify_proof(proof, &newest, &challenge, &self.config.origin, &options)?;
+        let instance = state
+            .instance
+            .as_ref()
+            .map(|i| i.hash)
+            .ok_or(rootcard::Error::NoInstance)?;
+        let id = self
+            .state
+            .identities
+            .entry(account.clone())
+            .or_insert_with(|| Identity {
+                log: Vec::new(),
+                instance,
+                devices: BTreeMap::new(),
+                stores: BTreeMap::new(),
+            });
+        id.log = newest;
+        if id.instance != instance {
+            // [SRV-4]: a newer rootcard instance ends every registration and session of the identity.
+            id.instance = instance;
+            id.devices.clear();
+            self.state.sessions.retain(|_, s| s.account != account);
+        }
+        Ok(account)
+    }
+
+    fn open_session(&mut self, account: &str, device: [u8; 16], now: i64, random: Random) -> Value {
+        let mut token = [0u8; 32];
+        random(&mut token);
+        let expires = now + SESSION_SECONDS;
+        let instance = self
+            .state
+            .identities
+            .get(account)
+            .map(|i| i.instance)
+            .unwrap_or_default();
+        self.state.sessions.insert(
+            sha256(&token),
+            Session {
+                account: account.to_string(),
+                device,
+                instance,
+                expires,
+            },
+        );
+        Map::new().with("token", b64(&token)).with("expires", expires).into()
+    }
+
+    /// `POST /v0/register` ([SRV-3], [SRV-4]).
+    pub fn register(&mut self, body: &Value, now: i64, random: Random) -> ApiResult<Value> {
+        let m = obj(body)?;
+        members(m, &["log", "proof", "device", "auth"])?;
+        let device = fixed::<16>(string(m, "device")?)?;
+        let auth = parse_key(string(m, "auth")?, KeyType::Ed25519)?;
+        let account = self.check_proof(m, now)?;
+        if let Some(id) = self.state.identities.get_mut(&account) {
+            id.devices.insert(device, auth);
+        }
+        Ok(self.open_session(&account, device, now, random))
+    }
+
+    /// `POST /v0/login` ([SRV-5]).
+    pub fn login(&mut self, body: &Value, now: i64, random: Random) -> ApiResult<Value> {
+        let m = obj(body)?;
+        members(m, &["account", "device", "nonce", "sig"])?;
+        let account = string(m, "account")?.to_string();
+        let device = fixed::<16>(string(m, "device")?)?;
+        let nonce = fixed::<32>(string(m, "nonce")?)?;
+        let sig = fixed::<64>(string(m, "sig")?)?;
+        self.rate(&format!("account:{account}"), now)?;
+        self.take_challenge(&nonce, &account, now)?;
+        let auth = self
+            .state
+            .identities
+            .get(&account)
+            .and_then(|i| i.devices.get(&device))
+            .copied()
+            .ok_or(UNAUTHORIZED)?;
+        rootpass::server::verify_login(&auth, &account, &device, &nonce, &self.config.origin, &sig)
+            .map_err(|_| UNAUTHORIZED)?;
+        Ok(self.open_session(&account, device, now, random))
+    }
+
+    /// Check a bearer token ([SRV-12]). → `unauthorized`
+    pub fn session(&self, token: Option<&str>, now: i64) -> ApiResult<Auth> {
+        let token = fixed::<32>(token.ok_or(UNAUTHORIZED)?).map_err(|_| UNAUTHORIZED)?;
+        let token_hash = sha256(&token);
+        let s = self.state.sessions.get(&token_hash).ok_or(UNAUTHORIZED)?;
+        let id = self.state.identities.get(&s.account).ok_or(UNAUTHORIZED)?;
+        if s.expires <= now || id.instance != s.instance || !id.devices.contains_key(&s.device) {
+            return Err(UNAUTHORIZED);
+        }
+        Ok(Auth {
+            account: s.account.clone(),
+            device: s.device,
+            token_hash,
+        })
+    }
+
+    /// `POST /v0/logout`.
+    pub fn logout(&mut self, auth: &Auth) -> Value {
+        self.state.sessions.remove(&auth.token_hash);
+        Map::new().into()
+    }
+
+    fn identity(&mut self, auth: &Auth) -> ApiResult<&mut Identity> {
+        self.state.identities.get_mut(&auth.account).ok_or(UNAUTHORIZED)
+    }
+
+    /// `GET /v0/devices`.
+    pub fn devices(&mut self, auth: &Auth) -> ApiResult<Value> {
+        let id = self.identity(auth)?;
+        let list: Vec<Value> = id
+            .devices
+            .iter()
+            .map(|(d, k)| {
+                Map::new()
+                    .with("id", b64(d))
+                    .with("auth", format_key(KeyType::Ed25519, k))
+                    .into()
+            })
+            .collect();
+        Ok(Map::new().with("devices", list).into())
+    }
+
+    /// `POST /v0/devices/<id>/remove`: the device's sessions end with it ([SRV-4], [SRV-12]).
+    pub fn remove_device(&mut self, auth: &Auth, device: &str) -> ApiResult<Value> {
+        let device = fixed::<16>(device).map_err(|_| NOT_FOUND)?;
+        let id = self.identity(auth)?;
+        id.devices.remove(&device).ok_or(NOT_FOUND)?;
+        let account = auth.account.clone();
+        self.state
+            .sessions
+            .retain(|_, s| !(s.account == account && s.device == device));
+        Ok(Map::new().into())
+    }
+
+    /// `GET /v0/stores`.
+    pub fn stores(&mut self, auth: &Auth) -> ApiResult<Value> {
+        let id = self.identity(auth)?;
+        let list: Vec<Value> = id
+            .stores
+            .values()
+            .map(|s| {
+                Map::new()
+                    .with("store", b64(&s.head.store))
+                    .with("epoch", s.head.epoch)
+                    .with("rev", s.head.rev)
+                    .into()
+            })
+            .collect();
+        Ok(Map::new().with("stores", list).into())
+    }
+
+    fn store_answer(s: &StoredStore) -> Map {
+        Map::new()
+            .with("head", value_of(&s.head.to_bytes()))
+            .with("epochs", s.epochs.iter().map(EpochRecord::to_value).collect::<Vec<_>>())
+    }
+
+    /// `GET /v0/stores/<store>` ([SRV-14]).
+    pub fn get_store(&mut self, auth: &Auth, store: &str) -> ApiResult<Value> {
+        let store = fixed::<16>(store).map_err(|_| NOT_FOUND)?;
+        let s = self.identity(auth)?.stores.get(&store).ok_or(NOT_FOUND)?;
+        let records: Vec<Value> = s.records.values().map(|r| r.to_map().into()).collect();
+        Ok(Self::store_answer(s).with("records", records).into())
+    }
+
+    /// `PUT /v0/stores/<store>` ([SRV-6], [SRV-7], [SRV-14]).
+    pub fn put_store(&mut self, auth: &Auth, store: &str, body: &Value) -> ApiResult<Value> {
+        let store_id: StoreId = fixed::<16>(store).map_err(|_| NOT_FOUND)?;
+        let m = obj(body)?;
+        members(m, &["head", "present", "records", "epochs"])?;
+        let head = Head::from_value(field(m, "head")?)?;
+        let present: BTreeSet<[u8; 16]> = field(m, "present")?
+            .as_array()
+            .ok_or(BAD_FIELD)?
+            .iter()
+            .map(|v| v.as_str().ok_or(BAD_FIELD).and_then(fixed::<16>))
+            .collect::<ApiResult<_>>()?;
+        let mut sent = BTreeMap::new();
+        for v in field(m, "records")?.as_array().ok_or(BAD_FIELD)? {
+            let r = ItemRecord::from_value(v)?;
+            if r.store != store_id || r.epoch != head.epoch || !present.contains(&r.id) {
+                return Err(rootpass::Error::BadItem.into());
+            }
+            sent.insert(r.id, r);
+        }
+        let mut epochs_sent = Vec::new();
+        if let Some(list) = m.get("epochs") {
+            for v in list.as_array().ok_or(BAD_FIELD)? {
+                epochs_sent.push(EpochRecord::from_value(v)?);
+            }
+        }
+        if head.account != auth.account {
+            return Err(rootcard::Error::AccountMismatch.into());
+        }
+        if head.store != store_id {
+            return Err(rootpass::Error::StoreMismatch.into());
+        }
+        let (max_stores, max_bytes) = (self.config.max_stores, self.config.max_bytes);
+        let id = self.identity(auth)?;
+        let used: usize = id
+            .stores
+            .iter()
+            .filter(|(k, _)| **k != store_id)
+            .map(|(_, s)| s.bytes())
+            .sum();
+        let (mut epochs, old_records) = match id.stores.get(&store_id) {
+            Some(stored) => {
+                let mut known = stored.epochs.clone();
+                for e in &epochs_sent {
+                    if !known.iter().any(|k| k.epoch == e.epoch) {
+                        known.push(*e);
+                    }
+                }
+                match check_successor(&stored.head, &head, &known) {
+                    Ok(false) => return Ok(Map::new().with("rev", head.rev).into()),
+                    Ok(true) => {}
+                    Err(rootpass::Error::Stale) => {
+                        return Err(ApiError {
+                            status: 409,
+                            code: "stale",
+                            extra: Some(Self::store_answer(stored)),
+                        });
+                    }
+                    Err(e) => return Err(e.into()),
+                }
+                (stored.epochs.clone(), stored.records.clone())
+            }
+            None => {
+                if id.stores.len() >= max_stores {
+                    return Err(ApiError::new(507, "quota"));
+                }
+                // A store that was created and changed offline arrives at a later rev; its chain before the first upload
+                // is the devices' to check ([HED-3]). A later epoch needs the epoch records from the start.
+                if head.epoch != 1 {
+                    return Err(rootpass::Error::BadRotation.into());
+                }
+                head.verify(&auth.account, &store_id, None, &[])?;
+                (Vec::new(), BTreeMap::new())
+            }
+        };
+        // Epoch records from the stored epoch up to the head's ([ROT-4]); the head carries its own.
+        let from = epochs.last().map(|e| e.epoch).unwrap_or(1).max(1);
+        for epoch in from + 1..=head.epoch {
+            let rec = if epoch == head.epoch {
+                head.epoch_record()
+            } else {
+                epochs_sent.iter().find(|e| e.epoch == epoch).copied()
+            };
+            match rec {
+                Some(r) if !epochs.iter().any(|e| e.epoch == r.epoch) => epochs.push(r),
+                Some(_) => {}
+                None => return Err(rootpass::Error::BadRotation.into()),
+            }
+        }
+        // [SRV-7]: keep exactly the records the head lists.
+        let mut records = BTreeMap::new();
+        for item in &present {
+            let r = sent
+                .remove(item)
+                .or_else(|| old_records.get(item).cloned())
+                .ok_or(rootpass::Error::Incomplete)?;
+            records.insert(*item, r);
+        }
+        let next = StoredStore { head, epochs, records };
+        if used + next.bytes() > max_bytes {
+            return Err(ApiError::new(507, "quota"));
+        }
+        let rev = next.head.rev;
+        id.stores.insert(store_id, next);
+        Ok(Map::new().with("rev", rev).into())
+    }
+
+    /// `POST /v0/stores/<store>/delete` ([SRV-9]).
+    pub fn delete_store(&mut self, auth: &Auth, store: &str, body: &Value) -> ApiResult<Value> {
+        let store_id = fixed::<16>(store).map_err(|_| NOT_FOUND)?;
+        let m = obj(body)?;
+        members(m, &["rev", "sig"])?;
+        let rev = field(m, "rev")?.as_int().ok_or(BAD_FIELD)?;
+        let sig = fixed::<64>(string(m, "sig")?)?;
+        let id = self.identity(auth)?;
+        let s = id.stores.get(&store_id).ok_or(NOT_FOUND)?;
+        if u64::try_from(rev).ok() != Some(s.head.rev) {
+            return Err(rootpass::Error::Stale.into());
+        }
+        rootpass::store::verify_delete(&s.head, &sig)?;
+        id.stores.remove(&store_id);
+        Ok(Map::new().into())
+    }
+
+    fn mailbox_key(auth: &Auth, name: &str) -> ApiResult<(String, [u8; 32])> {
+        Ok((auth.account.clone(), fixed::<32>(name).map_err(|_| NOT_FOUND)?))
+    }
+
+    /// `PUT /v0/mailbox/<name>` ([SRV-8]).
+    pub fn put_mailbox(&mut self, auth: &Auth, name: &str, body: &Value, now: i64) -> ApiResult<Value> {
+        let key = Self::mailbox_key(auth, name)?;
+        let m = obj(body)?;
+        members(m, &["msg"])?;
+        let msg = base64url_decode(string(m, "msg")?).map_err(|_| BAD_FIELD)?;
+        if msg.is_empty() || msg.len() > MAILBOX_LIMIT {
+            return Err(ApiError::new(413, "too_large"));
+        }
+        self.state.mailboxes.insert(
+            key,
+            Mailbox {
+                msg,
+                expires: now + MAILBOX_SECONDS,
+            },
+        );
+        Ok(Map::new().into())
+    }
+
+    /// `GET /v0/mailbox/<name>` ([SRV-8]): the message, once.
+    pub fn take_mailbox(&mut self, auth: &Auth, name: &str, now: i64) -> ApiResult<Value> {
+        let key = Self::mailbox_key(auth, name)?;
+        match self.state.mailboxes.remove(&key) {
+            Some(m) if m.expires > now => Ok(Map::new().with("msg", b64(&m.msg)).into()),
+            _ => Err(NOT_FOUND),
+        }
+    }
+
+    /// `POST /v0/forget` ([SRV-9]): needs a session and a fresh rootcard proof.
+    pub fn forget(&mut self, auth: &Auth, body: &Value, now: i64) -> ApiResult<Value> {
+        let m = obj(body)?;
+        members(m, &["log", "proof"])?;
+        let account = self.check_proof(m, now)?;
+        if account != auth.account {
+            return Err(UNAUTHORIZED);
+        }
+        self.state.identities.remove(&account);
+        self.state.sessions.retain(|_, s| s.account != account);
+        self.state.mailboxes.retain(|(a, _), _| *a != account);
+        Ok(Map::new().into())
+    }
+}
+
+/// Canonical JSON of a value, for answers.
+pub fn to_bytes(v: &Value) -> Vec<u8> {
+    canonical(v)
+}

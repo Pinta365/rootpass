@@ -393,7 +393,7 @@ dependencies = [
 
 [[package]]
 name = "rootpass"
-version = "0.0.0"
+version = "0.0.2"
 dependencies = [
  "rootcard",
  "zeroize",
@@ -404,6 +404,16 @@ name = "rootpass-fuzz"
 version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
+ "rootcard",
+ "rootpass",
+ "rootpass-server",
+]
+
+[[package]]
+name = "rootpass-server"
+version = "0.0.2"
+dependencies = [
+ "getrandom",
  "rootcard",
  "rootpass",
 ]

@@ -16,6 +16,7 @@ members = ["."]
 [dependencies]
 libfuzzer-sys = "0.4.13"
 rootpass = { path = "../crates/rootpass" }
+rootpass-server = { path = "../crates/rootpass-server" }
 rootcard = { version = "0.3.6", default-features = false, features = ["vault"] }
 
 [lints.rust]
@@ -31,6 +32,13 @@ debug = 1
 [[bin]]
 name = "parsers"
 path = "fuzz_targets/parsers.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "server"
+path = "fuzz_targets/server.rs"
 test = false
 doc = false
 bench = false
