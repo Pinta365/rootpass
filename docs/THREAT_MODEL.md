@@ -145,6 +145,8 @@ it still lacks `D` (G-P1).
   builds let others detect it, not prevent it.
 - **AR-P9: Online availability of strict mode.** Strict mode needs the home (or a local copy of the rootcard vault) at
   every unlock.
+- **AR-P10: Decrypted items are not zeroized** in the core yet ([IMP-1]): they are JSON values that are freed but not
+  overwritten. Bounded by autolock ([CLI-3]); tracked in PLAN.md "Known gaps".
 
 ---
 

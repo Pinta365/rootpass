@@ -19,19 +19,32 @@ The spec comes before the code, and no real passwords go in before an external r
 
 ## Phases
 
-1. **Spec and threat model.** ← current
+1. **Spec and threat model.**
    - [x] First draft of `spec/SPEC.md` and `docs/THREAT_MODEL.md`
    - [ ] Owner review of the draft and the open questions (SPEC §17)
    - [ ] Verify WebAuthn PRF from an extension page in Chrome and Edge ([DEV-2], [DEV-3])
    - [ ] `docs/ITEMS.md`: field schemas per item type ([ITM-3])
-2. **Core.** `crates/rootpass`: derivations, wraps, heads, items, padding, export; vectors in `spec/vectors/`; fuzz
-   targets from the start.
+2. **Core.** ← current
+   - [x] `crates/rootpass`: seed and pin ([RC-1], [RC-4]), device keys ([DEV-5]), kit ([KIT-1], [KIT-3]), padding
+     ([PAD-1]), wraps ([HED-8]), heads and bodies ([HED-1]–[HED-12]), epoch records ([ROT-2], [ROT-4]), items
+     ([ITM-1]–[ITM-3]), store operations including revocation and rotation ([ROT-1]), enrollment requests
+     ([ENR-2], [ENR-3]), server messages ([SRV-5], [SRV-9]), export files ([EXP-1])
+   - [x] Flow tests per rule (`crates/rootpass/tests/flows.rs`), vectors (`spec/vectors/core.json`), a fuzz target for
+     every parser (`fuzz/`)
+   - [ ] Per-rule reject vectors
+   - [ ] Run the fuzz target in CI on nightly
+   - [ ] Merge rules for concurrent edits (SPEC §17 question 4)
 3. **Extension, local mode.** Unlock against rootcard, device setup, items, generator, autofill.
 4. **Sync server.** `rootpassd` with rootcard-proof sign-in, device keys, head chain checks, mailbox.
 5. **Android app.** The same core through UniFFI, autofill, enrollment by QR.
 6. **Rest of v1.** Kit flows, TOTP, passkeys, import, password health.
 7. **External review** of spec and core. Then first real use.
 8. **v2.** Sharing, secure links, attachments, breach check, SSH and CLI.
+
+## Known gaps
+
+- Decrypted items are rootcard JSON `Value`s, which cannot be zeroized; they stay in memory until freed. Bindings
+  should keep their lifetime short until the core has a zeroizing representation (THREAT_MODEL.md AR-P10).
 
 ## Before first release
 

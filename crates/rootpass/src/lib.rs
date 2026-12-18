@@ -1,9 +1,27 @@
 //! rootpass core: formats, cryptography and sync logic of the rootpass password manager.
 //!
 //! The normative definition is `spec/SPEC.md`. This crate does no I/O, reads no clock and draws no randomness
-//! itself ([CLI-1]). Only the domain-separation label registry exists so far; the rest follows in phase 2.
+//! itself ([CLI-1]): randomness comes through [`Random`], time as a parameter.
 
 #![forbid(unsafe_code)]
+
+pub mod device;
+pub mod enroll;
+pub mod error;
+pub mod export;
+pub mod head;
+pub mod item;
+pub mod keys;
+pub mod kit;
+pub mod pad;
+mod random;
+mod schema;
+pub mod seed;
+pub mod server;
+pub mod store;
+
+pub use error::{Error, Result};
+pub use random::Random;
 
 /// Domain-separation labels of format version 1 with their purpose ([DS-2]). Must match the table in SPEC §2.
 pub const LABELS: &[(&str, &str)] = &[
@@ -24,6 +42,7 @@ pub const LABELS: &[(&str, &str)] = &[
     ("rootpass/item/v1", "Authenticated data of an item"),
     ("rootpass/enroll/key/v1", "Key from an enrollment code"),
     ("rootpass/enroll/v1", "Authenticated data of an enrollment request"),
+    ("rootpass/enroll/mailbox/v1", "Mailbox name from an enrollment code"),
     (
         "rootpass/server/login/v1",
         "A device's answer to a server login challenge",
@@ -39,6 +58,20 @@ pub const LABELS: &[(&str, &str)] = &[
 mod tests {
     use super::LABELS;
     use std::collections::BTreeSet;
+
+    /// SPEC §15 lists exactly rootpass's own codes.
+    #[test]
+    fn error_codes_match_spec() {
+        let spec = include_str!("../../../spec/SPEC.md");
+        let section = &spec[spec.find("## 15. Error codes").unwrap_or(0)..spec.find("## 16.").unwrap_or(0)];
+        let in_spec: BTreeSet<&str> = section
+            .lines()
+            .filter_map(|l| l.strip_prefix("| `"))
+            .filter_map(|rest| rest.split('`').next())
+            .collect();
+        let in_code: BTreeSet<&str> = crate::Error::OWN.iter().map(|e| e.code()).collect();
+        assert_eq!(in_code, in_spec);
+    }
 
     /// [DS-1], [DS-2]: every label is `rootpass/<purpose>/v<n>`, unique, and the set equals SPEC §2's table.
     #[test]
