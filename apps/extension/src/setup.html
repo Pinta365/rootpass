@@ -11,6 +11,11 @@
     <label>Handle <input name="handle" required placeholder="Astra#3F9C"></label>
     <label>rootcard password <input name="password" type="password" required autocomplete="current-password"></label>
     <label>Name of this device <input name="label" required value="Browser"></label>
+    <fieldset>
+      <label><input name="mode" type="radio" value="new" checked> Start a new rootpass</label>
+      <label><input name="mode" type="radio" value="join"> Add this browser to my rootpass on another device</label>
+      <label id="server-row" hidden>Sync server <input name="server" type="url" placeholder="https://sync.example.com"></label>
+    </fieldset>
     <label><input name="strict" type="checkbox"> Strict mode: ask for the rootcard password at every unlock</label>
     <button>Continue</button>
   </form>
@@ -24,6 +29,12 @@
       <label>Type group <span id="g2"></span> <input name="b" required autocomplete="off"></label>
       <button>I have saved it</button>
     </form>
+  </section>
+  <section id="join" hidden>
+    <h2>Approve this browser</h2>
+    <p>On a device where rootpass is unlocked, open Sync, choose Add a device and type this code:</p>
+    <pre id="join-code"></pre>
+    <p class="sub">The code works once and for 10 minutes. Keep this page open.</p>
   </section>
   <p id="status" role="status"></p>
 </main>

@@ -8,39 +8,70 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ext = fileURLToPath(new URL('..', import.meta.url));
-const profile = mkdtempSync(join(tmpdir(), 'rootpass-chrome-'));
-const chrome = spawn(process.argv[2] ?? 'google-chrome', [
-  '--headless=new', '--no-sandbox', '--remote-debugging-pipe', '--enable-unsafe-extension-debugging',
-  `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', 'about:blank',
-], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
-const [, , , toChrome, fromChrome] = chrome.stdio;
-
-let next = 0;
-const pending = new Map();
-let buf = '';
-fromChrome.on('data', (d) => {
-  buf += d;
-  for (let i; (i = buf.indexOf('\0')) >= 0; buf = buf.slice(i + 1)) {
-    const m = JSON.parse(buf.slice(0, i));
-    pending.get(m.id)?.(m);
-    pending.delete(m.id);
-  }
-});
-const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
-  const id = ++next;
-  pending.set(id, (m) => (m.error ? reject(new Error(`${method}: ${m.error.message}`)) : resolve(m.result)));
-  toChrome.write(`${JSON.stringify({ id, method, params, sessionId })}\0`);
-});
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const evaluate = async (s, expression) =>
-  (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true, userGesture: true }, s)).result.value;
 
-async function page(url) {
-  const { targetId } = await send('Target.createTarget', { url });
-  const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
-  await sleep(1500);
-  return sessionId;
+/** A headless Chrome with its own profile, driven over the DevTools pipe. */
+function launch() {
+  const profile = mkdtempSync(join(tmpdir(), 'rootpass-chrome-'));
+  const chrome = spawn(process.argv[2] ?? 'google-chrome', [
+    '--headless=new', '--no-sandbox', '--remote-debugging-pipe', '--enable-unsafe-extension-debugging',
+    `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', 'about:blank',
+  ], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
+  const [, , , toChrome, fromChrome] = chrome.stdio;
+  let next = 0;
+  const pending = new Map();
+  let buf = '';
+  fromChrome.on('data', (d) => {
+    buf += d;
+    for (let i; (i = buf.indexOf('\0')) >= 0; buf = buf.slice(i + 1)) {
+      const m = JSON.parse(buf.slice(0, i));
+      pending.get(m.id)?.(m);
+      pending.delete(m.id);
+    }
+  });
+  const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
+    const id = ++next;
+    pending.set(id, (m) => (m.error ? reject(new Error(`${method}: ${m.error.message}`)) : resolve(m.result)));
+    toChrome.write(`${JSON.stringify({ id, method, params, sessionId })}\0`);
+  });
+  const evaluate = async (s, expression) =>
+    (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true, userGesture: true }, s)).result.value;
+  const page = async (url) => {
+    const { targetId } = await send('Target.createTarget', { url });
+    const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+    await sleep(1500);
+    return sessionId;
+  };
+  const waitFor = async (s, expr, ms = 30000) => {
+    for (let t = 0; t < ms; t += 250) {
+      const v = await evaluate(s, expr);
+      if (v) return v;
+      await sleep(250);
+    }
+    return evaluate(s, expr);
+  };
+  const authenticator = (s) => send('WebAuthn.enable', {}, s).then(() => send('WebAuthn.addVirtualAuthenticator', {
+    options: {
+      protocol: 'ctap2', ctap2Version: 'ctap2_1', transport: 'internal', hasResidentKey: true,
+      hasUserVerification: true, isUserVerified: true, hasPrf: true, automaticPresenceSimulation: true,
+    },
+  }, s));
+  const close = async () => {
+    const exited = new Promise((r) => chrome.once('exit', r));
+    chrome.kill();
+    await exited;
+    // Chrome's helper processes can still be writing to the profile; its cleanup is best effort and not a result.
+    try {
+      rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    } catch (e) {
+      console.log(`note - temporary profile not removed: ${e.code}`);
+    }
+  };
+  return { send, evaluate, page, waitFor, authenticator, close };
 }
+
+const browsers = [launch()];
+const { send, evaluate, page, waitFor } = browsers[0];
 
 let failed = false;
 const check = (name, ok, detail = '') => {
@@ -75,14 +106,6 @@ try {
   if (!host || !handle || !password) {
     console.log('skip - setup and unlock: set ROOTPASS_TEST_HOST, ROOTPASS_TEST_HANDLE and ROOTPASS_TEST_PASSWORD');
   } else {
-    const waitFor = async (s, expr, ms = 30000) => {
-      for (let t = 0; t < ms; t += 250) {
-        const v = await evaluate(s, expr);
-        if (v) return v;
-        await sleep(250);
-      }
-      return evaluate(s, expr);
-    };
     // Virtual authenticators are per tab: setup and the vault share one tab, as a user's passkey is per profile.
     const tab = await page(`chrome-extension://${id}/src/setup.html`);
     await send('WebAuthn.enable', {}, tab);
@@ -132,6 +155,48 @@ try {
           f.elements.title.value = 'Synced'; f.requestSubmit(); })()`);
         const pushed = await waitFor(tab, "/pushed|failed/.test(document.getElementById('sync-state').textContent) && document.getElementById('sync-state').textContent", 30000);
         check('sync pushes a change', /pushed/.test(pushed ?? ''), pushed);
+
+        // A second browser joins through the mailbox ([ENR-1]–[ENR-4]) and sees the store.
+        const b = launch();
+        browsers.push(b);
+        const { id: idB } = await b.send('Extensions.loadUnpacked', { path: ext });
+        const tabB = await b.page(`chrome-extension://${idB}/src/setup.html`);
+        await b.authenticator(tabB);
+        await b.evaluate(tabB, `(() => { const f = document.getElementById('signin');
+          f.base.value = ${JSON.stringify(host)}; f.handle.value = ${JSON.stringify(handle)};
+          f.password.value = ${JSON.stringify(password)}; f.label.value = 'Second';
+          f.querySelector('input[value=join]').click(); f.server.value = ${JSON.stringify(syncUrl)}; f.requestSubmit(); })()`);
+        const code = await b.waitFor(tabB, "!document.getElementById('join').hidden && document.getElementById('join-code').textContent", 60000);
+        check('a joining browser shows a code', /^[0-9A-Z]{26}$/.test(code ?? ''), code || await b.evaluate(tabB, "document.getElementById('status').textContent"));
+        await evaluate(tab, `(() => { const f = document.getElementById('enroll'); f.elements.code.value = ${JSON.stringify(code)}; f.requestSubmit(); })()`);
+        const label = await waitFor(tab, "!document.getElementById('enroll-ask').hidden && document.getElementById('enroll-label').textContent");
+        check('the approver sees the label', label === 'Second', label || await evaluate(tab, "document.getElementById('status').textContent"));
+        await evaluate(tab, "document.getElementById('enroll-approve').click()");
+        const joined = await b.waitFor(tabB, "/set up with|expired|failed/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 60000);
+        check('the second browser joins', /set up with 1 store/.test(joined ?? ''), joined);
+        await b.send('Page.navigate', { url: `chrome-extension://${idB}/src/vault.html` }, tabB);
+        await sleep(1500);
+        await b.evaluate(tabB, "document.getElementById('unlock').requestSubmit()");
+        const seen = await b.waitFor(tabB, "!document.getElementById('open').hidden && [...document.querySelectorAll('#items li button.link')].map((x) => x.textContent).sort().join(',')");
+        check('the second browser reads the items', seen === 'Example,Synced', seen);
+
+        // Both change before either syncs: one pushes, the other rebases ([CLI-8]); then both hold both changes.
+        await Promise.all([
+          b.evaluate(tabB, `(() => { [...document.querySelectorAll('#items li button.link')].find((x) => x.textContent === 'Synced').click();
+            const f = document.getElementById('editor'); f.elements.title.value = 'From B'; f.requestSubmit(); })()`),
+          evaluate(tab, `(() => { document.getElementById('new').click(); const f = document.getElementById('editor');
+            f.elements.title.value = 'From A'; f.requestSubmit(); })()`),
+        ]);
+        await sleep(5000);
+        for (const [who, s] of [[b, tabB], [browsers[0], tab], [b, tabB]]) {
+          await who.evaluate(s, "document.getElementById('sync-now').click()");
+          await sleep(2500);
+        }
+        const listing = "[...document.querySelectorAll('#items li button.link')].map((x) => x.textContent).sort().join(',')";
+        const a1 = await evaluate(tab, listing);
+        const b1 = await b.evaluate(tabB, listing);
+        check('concurrent changes merge on both browsers', a1 === 'Example,From A,From B' && b1 === a1,
+          `${a1} | ${b1} | ${await evaluate(tab, "document.getElementById('sync-state').textContent")} | ${await b.evaluate(tabB, "document.getElementById('sync-state').textContent")}`);
       } else {
         console.log('skip - sync: set ROOTPASS_TEST_SERVER to a rootpassd origin');
       }
@@ -158,14 +223,6 @@ try {
 } catch (e) {
   check('browser run', false, e.message);
 } finally {
-  const exited = new Promise((r) => chrome.once('exit', r));
-  chrome.kill();
-  await exited;
-  // Chrome's helper processes can still be writing to the profile; its cleanup is best effort and not a result.
-  try {
-    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-  } catch (e) {
-    console.log(`note - temporary profile not removed: ${e.code}`);
-  }
+  for (const b of browsers) await b.close();
 }
 process.exit(failed ? 1 : 0);

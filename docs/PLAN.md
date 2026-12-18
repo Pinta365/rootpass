@@ -60,8 +60,11 @@ The spec comes before the code, and no real passwords go in before an external r
    - [x] `rootpassd` on the standard library with a state file (atomic replace)
    - [x] Sync in the extension ([CLI-8]): register with a rootcard proof, device-key sign-in, upload, push,
      fast-forward and rebase on both-sided changes; upload and push tested end to end against rootpassd
-   - [ ] End-to-end test of pull and rebase with two enrolled devices (needs enrollment in the extension)
-   - [ ] Enrollment of a second device through the mailbox, in the extension
+   - [x] Enrollment of a second browser through the mailbox ([ENR-1]–[ENR-4]): the new browser registers with a
+     rootcard proof and shows a code, the approver reads the request, shows its label and adds the device
+   - [x] End-to-end test with two browsers against rootpassd: join, read, and merge of concurrent changes
+   - [ ] Revoke a device and rotate from the extension ([ROT-1]); kit unlock and recovery flows ([UNL-4])
+   - [ ] QR codes for the enrollment code; enrollment without a server (SPEC §17 question 3)
    - [ ] A durable store for many identities (the state file is rewritten whole on every change)
 5. **Android app.** The same core through UniFFI, autofill, enrollment by QR.
 6. **Rest of v1.** Kit flows, TOTP, passkeys, import, password health.

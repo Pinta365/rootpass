@@ -369,6 +369,15 @@ pub fn enrollment_code_parse(text: &str) -> Result<Vec<u8>, JsError> {
     Ok(rootpass::enroll::parse_code(text).map_err(err)?.to_vec())
 }
 
+/// Decrypt an enrollment request to show its label before the user approves it ([ENR-3]). → `bad_enrollment`,
+/// `account_mismatch`
+#[wasm_bindgen(js_name = enrollmentOpen)]
+pub fn enrollment_open(t: &[u8], account: &str, request: &[u8]) -> Result<String, JsError> {
+    rootpass::enroll::open_request(&arr(t)?, account, request)
+        .map(|d| d.label)
+        .map_err(err)
+}
+
 /// The mailbox name for a code ([SRV-8]).
 #[wasm_bindgen(js_name = enrollmentMailbox)]
 pub fn enrollment_mailbox(t: &[u8]) -> Result<Vec<u8>, JsError> {

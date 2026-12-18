@@ -2,7 +2,7 @@
 // closing and on demand ([CLI-3]). Values are shown as text only ([ITM-5]); secrets are hidden until revealed
 // ([FLD-4]).
 import { loadCore, random } from './core.js';
-import { unlockDevice, unb64 } from './device.js';
+import { b64, unlockDevice, unb64 } from './device.js';
 import { signIn } from './rootcard-client.js';
 import { generatePassword } from './generator.js';
 import { TYPES, buildItem, compare, firstUrl, matches, noteIsSecret } from './items.js';
@@ -259,6 +259,7 @@ async function showSync() {
   const cfg = await db.get('meta', 'sync');
   $('connect').hidden = !!cfg?.registered;
   $('sync-now').hidden = !cfg?.registered;
+  $('enroll').hidden = !cfg?.registered;
   if (cfg?.url) $('connect').elements.url.value = cfg.url;
   $('sync-state').textContent = cfg?.registered ? `with ${cfg.url}` : '(off)';
 }
@@ -324,6 +325,50 @@ $('connect').addEventListener('submit', async (ev) => {
   }
 });
 $('sync-now').addEventListener('click', () => runSync());
+
+// Approving a new device ([ENR-3], [ENR-4]): fetch its request from the mailbox of the code the user typed, show the
+// label, and on approval add the device to the open store and sync.
+let pending;
+$('enroll').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  $('enroll-ask').hidden = true;
+  pending?.t.fill(0);
+  pending = undefined;
+  const cfg = await db.get('meta', 'sync');
+  const api = server(cfg.url);
+  try {
+    const t = core.enrollmentCodeParse(ev.target.elements.code.value);
+    const account = JSON.parse(store.head()).account;
+    await api.login(account, device);
+    const { msg } = await api.call('GET', `/mailbox/${b64(core.enrollmentMailbox(t))}`);
+    const request = unb64(msg);
+    $('enroll-label').textContent = core.enrollmentOpen(t, account, request);
+    pending = { t, request };
+    $('enroll-ask').hidden = false;
+  } catch (e) {
+    status(e.code === 'not_found' ? 'No request for that code. Check it, or start again on the new device.' : `Could not read the request: ${e.code ?? e.message}`);
+  } finally {
+    await api.logout();
+  }
+});
+$('enroll-approve').addEventListener('click', async () => {
+  if (!pending) return;
+  const { t, request } = pending;
+  pending = undefined;
+  $('enroll-ask').hidden = true;
+  try {
+    const label = store.addDevice(t, request, device.id, now(), random);
+    const head = store.commit(random);
+    await db.put('heads', storeId, head);
+    $('enroll').reset();
+    status(`${label} was added.`);
+    await runSync();
+  } catch (e) {
+    status(`Could not add the device: ${e.message}`);
+  } finally {
+    t.fill(0);
+  }
+});
 
 $('lock').addEventListener('click', () => { lock(); status('Locked.'); });
 window.addEventListener('pagehide', lock);

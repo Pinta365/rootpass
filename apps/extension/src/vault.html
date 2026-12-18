@@ -41,6 +41,13 @@
         <button>Connect</button>
       </form>
       <button type="button" id="sync-now" hidden>Sync now</button>
+      <form id="enroll" hidden>
+        <h3>Add a device</h3>
+        <label>Code shown on the new device <input name="code" required autocomplete="off" spellcheck="false"></label>
+        <button>Find</button>
+        <p id="enroll-ask" hidden>Add <strong id="enroll-label"></strong> to this rootpass? Only approve a device you are
+          setting up yourself right now. <button type="button" id="enroll-approve">Approve</button></p>
+      </form>
     </details>
   </section>
   <p id="status" role="status"></p>
