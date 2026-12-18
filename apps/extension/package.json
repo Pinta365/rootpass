@@ -6,6 +6,7 @@
   "license": "MIT OR Apache-2.0",
   "scripts": {
     "build:wasm": "sh scripts/build-wasm.sh",
+    "vendor": "sh scripts/vendor-rootcard.sh",
     "test": "node --test test/*.test.mjs",
     "test:browser": "node test/browser.mjs"
   }

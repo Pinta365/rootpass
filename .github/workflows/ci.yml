@@ -63,6 +63,9 @@ jobs:
       - name: Build the core for the extension
         working-directory: apps/extension
         run: sh scripts/build-wasm.sh
+      - name: Vendor the rootcard package (pinned integrity)
+        working-directory: apps/extension
+        run: sh scripts/vendor-rootcard.sh
       - name: Core through the binding (Node)
         working-directory: apps/extension
         run: npm test

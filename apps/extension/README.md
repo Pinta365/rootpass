@@ -5,6 +5,7 @@ and `src/prf-check.html` checks WebAuthn PRF support from an extension page ([DE
 
 ```bash
 npm run build:wasm   # needs the wasm32-unknown-unknown target and wasm-bindgen-cli 0.2.130
+npm run vendor       # copies the rootcard npm package (pinned integrity) into src/vendor/
 npm test             # the core through the binding, in Node
 ```
 
