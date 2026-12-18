@@ -12,9 +12,11 @@ const now = () => Math.floor(Date.now() / 1000);
 
 for (const r of document.querySelectorAll('input[name=mode]')) {
   r.addEventListener('change', () => {
-    const join = document.querySelector('input[name=mode]:checked').value === 'join';
-    $('server-row').hidden = !join;
-    $('signin').elements.server.required = join;
+    const mode = document.querySelector('input[name=mode]:checked').value;
+    $('server-row').hidden = mode === 'new';
+    $('signin').elements.server.required = mode !== 'new';
+    $('kit-row').hidden = mode !== 'recover';
+    $('signin').elements.kit.required = mode === 'recover';
   });
 }
 
@@ -71,6 +73,52 @@ async function join(core, api, device, account, label) {
   throw new Error('The code expired. Start again.');
 }
 
+/**
+ * Recover with the kit ([UNL-4]): open every store on the server with `K ‖ R` ([KIT-3]), enroll this device in it
+ * ([ENR-4]) and upload the new head. Returns the number of stores recovered.
+ */
+async function recover(core, api, device, account, label, kit, r) {
+  const { stores } = await api.call('GET', '/stores');
+  let n = 0;
+  for (const { store: sid } of stores) {
+    const remote = await api.call('GET', `/stores/${sid}`);
+    const head = canonicalString(remote.head);
+    const epochs = canonicalString(remote.epochs);
+    core.verifyHead(head, '', epochs, account, unb64(sid)); // first contact ([HED-2])
+    let store;
+    try {
+      store = core.Store.openWithKit(head, kit, r, account);
+    } catch (e) {
+      if (e.message === 'not_enrolled') continue; // a store without a kit
+      throw e;
+    }
+    const listed = JSON.parse(store.body()).items;
+    const records = new Map();
+    for (const rec of remote.records) {
+      if (!listed[rec.id]) continue;
+      const c = canonicalString(rec);
+      store.read(c); // [HED-11]
+      records.set(rec.id, c);
+    }
+    if (records.size !== Object.keys(listed).length) throw new Error('The server copy is incomplete.');
+    // Enroll this device as after an approval, without an approver ([ENR-4]: `by` empty after a kit unlock).
+    const t = core.enrollmentCode(random);
+    store.addDevice(t, device.enrollmentRequest(t, account, label, false, random), new Uint8Array(), now(), random);
+    t.fill(0);
+    const next = store.commit(random);
+    await api.call('PUT', `/stores/${sid}`, {
+      head: JSON.parse(next), present: Object.keys(listed), records: [],
+    });
+    store.free();
+    for (const [id, c] of records) await db.put('records', `${sid}/${id}`, c);
+    await db.put('heads', sid, next);
+    await db.put('meta', `base:${sid}`, next);
+    await db.put('meta', `dirty:${sid}`, {});
+    n++;
+  }
+  return n;
+}
+
 $('signin').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const f = new FormData(ev.target);
@@ -82,6 +130,10 @@ $('signin').addEventListener('submit', async (ev) => {
     session = await signIn({ base: f.get('base').replace(/\/+$/, ''), handle: f.get('handle'), password: f.get('password') });
     ev.target.password.value = '';
     const value = session.seedValue();
+    if (value === undefined && f.get('mode') !== 'new') {
+      // Joining or recovering needs the R the stores were made with; never write a new one here ([RC-3]).
+      throw new Error('This rootcard identity has no rootpass data yet. Choose Start a new rootpass.');
+    }
     if (value === undefined) {
       r = core.seedGenerate(random);
       await session.writeSeed(JSON.parse(core.seedToValue(r))); // [RC-3]
@@ -91,6 +143,24 @@ $('signin').addEventListener('submit', async (ev) => {
     status('Creating this device\'s passkey…');
     const { device, meta } = await setUpDevice({ account: session.account, r, label: f.get('label'), strict: f.get('strict') });
     await db.put('meta', 'identity', { account: session.account, handle: f.get('handle'), home: session.home });
+
+    if (f.get('mode') === 'recover') {
+      core.kitBox(f.get('kit').trim(), r, session.account); // [KIT-1]: a mistyped kit fails here, before any write
+      const api = server(f.get('server').trim());
+      await api.register(session, device); // [SRV-3]
+      await db.put('meta', 'sync', { url: api.origin, registered: true });
+      await session.close(); // [RC-7]
+      session = undefined;
+      status('Recovering your stores…');
+      const n = await recover(core, api, device, meta.account, meta.label, f.get('kit').trim(), r);
+      ev.target.kit.value = '';
+      await api.logout();
+      device.free();
+      if (n === 0) throw new Error('No store on that server opens with this kit.');
+      status(`Recovered ${n} store${n === 1 ? '' : 's'}. Open rootpass and remove the lost devices under Devices.`);
+      $('signin').hidden = true;
+      return;
+    }
 
     if (f.get('mode') === 'join') {
       const api = server(f.get('server').trim());

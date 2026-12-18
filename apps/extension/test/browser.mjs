@@ -223,6 +223,42 @@ try {
         await b.evaluate(tabB, "document.getElementById('sync-now').click()");
         const out = await b.waitFor(tabB, "/sign in again|removed/.test(document.getElementById('sync-state').textContent + document.getElementById('status').textContent) && 'out'", 15000);
         check('the removed browser is signed out', out === 'out', await b.evaluate(tabB, "document.getElementById('sync-state').textContent"));
+
+        // Every device lost: a third browser recovers with the kit, the rootcard password and the server copy
+        // ([UNL-4], [KIT-3]), and enrolls itself ([ENR-4]).
+        const c = launch();
+        browsers.push(c);
+        const { id: idC } = await c.send('Extensions.loadUnpacked', { path: ext });
+        const tabC = await c.page(`chrome-extension://${idC}/src/setup.html`);
+        await c.authenticator(tabC);
+        await c.evaluate(tabC, `(() => { const f = document.getElementById('signin');
+          f.base.value = ${JSON.stringify(host)}; f.handle.value = ${JSON.stringify(handle)};
+          f.password.value = ${JSON.stringify(password)}; f.label.value = 'Recovered';
+          f.querySelector('input[value=recover]').click(); f.server.value = ${JSON.stringify(syncUrl)};
+          f.kit.value = ${JSON.stringify(kit.toLowerCase())}; f.requestSubmit(); })()`);
+        const rec = await c.waitFor(tabC, "/Recovered|failed/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 60000);
+        check('a new browser recovers with the kit', /Recovered 1 store/.test(rec ?? ''), rec);
+        await c.send('Page.navigate', { url: `chrome-extension://${idC}/src/vault.html` }, tabC);
+        await sleep(1500);
+        await c.evaluate(tabC, "document.getElementById('unlock').requestSubmit()");
+        const cItems = await c.waitFor(tabC, `!document.getElementById('open').hidden && ${listing}`);
+        check('the recovered browser reads the items', cItems === afterRotation, cItems);
+        await evaluate(tab, "document.getElementById('sync-now').click()");
+        const two = await waitFor(tab, "document.querySelectorAll('#device-list li').length === 2 && [...document.querySelectorAll('#device-list li strong')].map((x) => x.textContent).sort().join(',')");
+        check('the first browser sees the recovered device', two === 'Browser,Recovered', String(two));
+        // A wrong kit is refused before anything is written.
+        const d = launch();
+        browsers.push(d);
+        const { id: idD } = await d.send('Extensions.loadUnpacked', { path: ext });
+        const tabD = await d.page(`chrome-extension://${idD}/src/setup.html`);
+        await d.authenticator(tabD);
+        const wrongKit = kit.slice(0, -1) + (kit.endsWith('0') ? '1' : '0');
+        await d.evaluate(tabD, `(() => { const f = document.getElementById('signin');
+          f.base.value = ${JSON.stringify(host)}; f.handle.value = ${JSON.stringify(handle)};
+          f.password.value = ${JSON.stringify(password)}; f.querySelector('input[value=recover]').click();
+          f.server.value = ${JSON.stringify(syncUrl)}; f.kit.value = ${JSON.stringify(wrongKit)}; f.requestSubmit(); })()`);
+        const bad = await d.waitFor(tabD, "/failed/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 60000);
+        check('a wrong kit is refused', /bad_kit/.test(bad ?? ''), bad);
       } else {
         console.log('skip - sync: set ROOTPASS_TEST_SERVER to a rootpassd origin');
       }

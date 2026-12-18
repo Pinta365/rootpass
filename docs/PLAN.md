@@ -70,7 +70,10 @@ The spec comes before the code, and no real passwords go in before an external r
      device at the server ([SRV-4]); made again on top of the server's head if both sides moved; tested with two
      browsers
    - [x] The extension keeps one server session per unlock instead of signing in on every sync ([SRV-5], [SRV-10])
-   - [ ] Kit unlock and recovery flows in the extension ([UNL-4])
+   - [x] Recovery with the kit in the extension ([UNL-4], [KIT-3]): a new browser opens every store on the server with
+     `K ‖ R`, enrolls itself ([ENR-4]) and uploads; the kit wrap survives rotations; tested with a third browser and a
+     mistyped kit
+   - [ ] Recovery from an export file without a server; replacing the kit ([KIT-4])
    - [ ] QR codes for the enrollment code; enrollment without a server (SPEC §17 question 3)
    - [ ] A durable store for many identities (the state file is rewritten whole on every change)
 5. **Android app.** The same core through UniFFI, autofill, enrollment by QR.
