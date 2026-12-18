@@ -1,7 +1,8 @@
 # rootpass: releasing
 
-Agents prepare a release; the owner publishes it. Nothing is published before the external review (PLAN.md phase 7)
-except, if the owner decides, a placeholder to reserve the crate name.
+Agents prepare a release; the owner publishes it by pushing a tag. Nothing usable is published before the external
+review (PLAN.md phase 7). `rootpass` 0.0.1 on crates.io is a placeholder that reserves the name (no code); the first
+real release must be a higher version.
 
 1. **Prepare (agent):** bump `version` in the root `Cargo.toml`, update `Cargo.lock`, record changes, run every command
    in AGENTS.md, and commit.
@@ -12,8 +13,9 @@ except, if the owner decides, a placeholder to reserve the crate name.
 Published crates: `rootpass`, and `rootpass-server` when it exists (add it to `CRATES` in the workflow). `rootpass-wasm`
 and `rootpass-ffi` are not published (`publish = false`).
 
-## Owner setup
+## Setup
 
-- crates.io: a trusted publisher for each published crate with repository `rootcard/rootpass`, workflow `release.yml`,
-  environment `release`.
-- GitHub: an environment `release` with required reviewers or a tag rule, so a pushed tag alone cannot publish.
+- crates.io: `rootpass` has a trusted publisher (repository `rootcard/rootpass`, workflow `release.yml`, environment
+  `release`). `rootpass-server` gets one when it is first published.
+- GitHub: the `release` environment has no required reviewers for now, by the owner's choice, so a pushed tag
+  publishes on its own. Add reviewers or a tag rule before the first real release.
