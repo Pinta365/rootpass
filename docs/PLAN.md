@@ -93,8 +93,9 @@ The spec comes before the code, and no real passwords go in before an external r
 - Decrypted items are rootcard JSON `Value`s, which cannot be zeroized; they stay in memory until freed. Bindings
   should keep their lifetime short until the core has a zeroizing representation (THREAT_MODEL.md AR-P10).
 
-- The extension CSP allows `connect-src http://127.0.0.1:* http://localhost:*` for local rootcard dev hosts. Remove it
-  (or gate it on a dev build) before a store release.
+- The unpacked source directory's CSP allows `connect-src http://127.0.0.1:* http://localhost:*` for local rootcard
+  and rootpassd dev hosts in tests. `apps/extension/scripts/package.sh`, which builds the CI artifact, removes it and
+  fails if any `http:` remains; store packages must be built with it.
 
 - The popup gets matches and secrets from an open, unlocked vault tab by runtime messaging; with no vault tab open
   the popup cannot fill. A later step may move the unlocked store into an offscreen document.
