@@ -66,7 +66,11 @@ The spec comes before the code, and no real passwords go in before an external r
    - [x] End-to-end test with two browsers against rootpassd: join, read, merge of concurrent changes, and a marked
      conflict copy for two edits of one item ([CLI-8], [FLD-6]; owner's decision on SPEC §17 question 4)
    - [x] CI uploads the built, unpacked extension as the artifact `rootpass-extension` (test builds)
-   - [ ] Revoke a device and rotate from the extension ([ROT-1]); kit unlock and recovery flows ([UNL-4])
+   - [x] Remove a device from the extension ([ROT-1], [ROT-2]): rotate, re-encrypt, upload the new epoch, remove the
+     device at the server ([SRV-4]); made again on top of the server's head if both sides moved; tested with two
+     browsers
+   - [x] The extension keeps one server session per unlock instead of signing in on every sync ([SRV-5], [SRV-10])
+   - [ ] Kit unlock and recovery flows in the extension ([UNL-4])
    - [ ] QR codes for the enrollment code; enrollment without a server (SPEC §17 question 3)
    - [ ] A durable store for many identities (the state file is rewritten whole on every change)
 5. **Android app.** The same core through UniFFI, autofill, enrollment by QR.

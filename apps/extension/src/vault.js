@@ -7,7 +7,7 @@ import { signIn } from './rootcard-client.js';
 import { generatePassword } from './generator.js';
 import { TYPES, buildItem, compare, firstUrl, isConflict, matches, noteIsSecret } from './items.js';
 import { itemMatches, originOf } from './autofill.js';
-import { SyncError, markDirty, server, syncStore } from './sync.js';
+import { SyncError, finishRevocations, markDirty, rotateStore, server, syncStore } from './sync.js';
 import * as db from './db.js';
 
 const $ = (id) => document.getElementById(id);
@@ -26,6 +26,7 @@ let editing; // { id?, type }
 let idle;
 let clipboardTimer;
 let syncing;
+let api; // the sync server session, kept while unlocked and ended on lock
 let syncTimer;
 
 function lock() {
@@ -42,6 +43,8 @@ function lock() {
   $('locked').hidden = false;
   clearTimeout(idle);
   clearTimeout(syncTimer);
+  api?.logout();
+  api = undefined;
 }
 
 function touch() {
@@ -73,6 +76,51 @@ function decryptAll() {
     if (rec) items.set(id, JSON.parse(store.read(rec)));
   }
   $('store-name').textContent = body.name;
+}
+
+function renderDevices() {
+  const list = $('device-list');
+  list.replaceChildren();
+  const body = JSON.parse(store.body());
+  const self = b64(device.id);
+  for (const [id, d] of Object.entries(body.devices)) {
+    const li = document.createElement('li');
+    const name = document.createElement('strong');
+    name.textContent = d.label;
+    const sub = document.createElement('span');
+    sub.className = 'sub';
+    sub.textContent = ` added ${new Date(d.added * 1000).toLocaleDateString()}${id === self ? ' · this device' : ''}`;
+    li.append(name, sub);
+    if (id !== self) {
+      // Two clicks instead of a modal dialog.
+      li.append(' ', button('Remove', async (e) => {
+        if (e.target.textContent === 'Remove') { e.target.textContent = 'Click again to remove'; return; }
+        await revoke(id, d.label);
+      }, 'danger'));
+    }
+    list.append(li);
+  }
+}
+
+// Revoke a device ([ROT-1]): rotate the key here, then sync, which uploads the new epoch and removes the device at
+// the server ([SRV-4]). Offline, the rotation waits in `revoke:<store>` and is made again if the server moved on.
+async function revoke(id, label) {
+  try {
+    const pending = (await db.get('meta', `revoke:${storeId}`)) ?? [];
+    await db.put('meta', `revoke:${storeId}`, [...new Set([...pending, id])]);
+    const rotated = rotateStore(store, [id], records);
+    const head = store.commit(random);
+    for (const [rid, r] of rotated) await db.put('records', `${storeId}/${rid}`, r);
+    await db.put('heads', storeId, head);
+    records = rotated;
+    decryptAll();
+    render();
+    renderDevices();
+    status(`${label} was removed and the store has a new key.`);
+    await runSync();
+  } catch (e) {
+    status(`Could not remove the device: ${e.message}`);
+  }
 }
 
 function render() {
@@ -193,6 +241,7 @@ $('unlock').addEventListener('submit', async (ev) => {
     $('open').hidden = false;
     status('');
     render();
+    renderDevices();
     touch();
     await showSync();
     scheduleSync(0);
@@ -277,26 +326,51 @@ function scheduleSync(ms = 1500) {
   syncTimer = setTimeout(() => { runSync().catch(() => {}); }, ms);
 }
 
+/** The sync server with an open session: the device signs in with its key once per unlock ([SRV-5]). */
+async function session(cfg, fresh = false) {
+  if (api && api.origin !== new URL(cfg.url).origin) api = undefined;
+  api ??= server(cfg.url);
+  if (fresh) api.drop();
+  if (!api.signedIn) await api.login(JSON.parse(store.head()).account, device);
+  return api;
+}
+
 async function runSync() {
   const cfg = await db.get('meta', 'sync');
   if (!cfg?.registered || !store || syncing) return;
   syncing = true;
-  const api = server(cfg.url);
   try {
     $('sync-state').textContent = 'syncing…';
-    await api.login(JSON.parse(store.head()).account, device);
     const meta = await db.get('meta', 'device');
-    const r = await syncStore(api, { core, device, account: meta.account, store, storeId, records });
+    const once = async (fresh) => {
+      const s = await session(cfg, fresh);
+      return { s, r: await syncStore(s, { core, device, account: meta.account, store, storeId, records }) };
+    };
+    let res;
+    try {
+      res = await once(false);
+    } catch (e) {
+      // The session may have ended at the server (restart, expiry): sign in again once.
+      if (e.code !== 'unauthorized' || !api?.signedIn) throw e;
+      res = await once(true);
+    }
+    const { s, r } = res;
     store = r.store;
     records = r.records;
+    await finishRevocations(s, storeId);
     decryptAll();
     render();
+    renderDevices();
     $('sync-state').textContent = `with ${cfg.url}: ${r.outcome} at ${new Date().toLocaleTimeString()}`;
   } catch (e) {
     if (e.code === 'unauthorized') {
+      api = undefined;
       await db.put('meta', 'sync', { url: cfg.url, registered: false });
       await showSync();
       $('sync-state').textContent = 'sign in again with your rootcard password';
+    } else if (e.message === 'not_enrolled') {
+      lock();
+      status('This device was removed from the store on another device.');
     } else if (!(e instanceof SyncError)) {
       // A core error in the middle of a sync can leave the open store unusable: lock, and unlock to retry.
       lock();
@@ -306,7 +380,6 @@ async function runSync() {
     }
   } finally {
     syncing = false;
-    await api.logout();
   }
 }
 
@@ -314,22 +387,22 @@ $('connect').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const f = ev.target.elements;
   const identity = await db.get('meta', 'identity');
-  let session;
+  let rc;
   try {
-    const api = server(f.url.value.trim());
+    const reg = server(f.url.value.trim());
     $('sync-state').textContent = 'registering…';
-    session = await signIn({ base: identity.home, handle: identity.handle, password: f.password.value });
+    rc = await signIn({ base: identity.home, handle: identity.handle, password: f.password.value });
     f.password.value = '';
-    await api.register(session, device); // [SRV-3]
-    await api.logout();
-    await db.put('meta', 'sync', { url: api.origin, registered: true });
+    await reg.register(rc, device); // [SRV-3]
+    api = reg; // keep the session for the sync that follows
+    await db.put('meta', 'sync', { url: reg.origin, registered: true });
     await showSync();
     await runSync();
   } catch (e) {
     $('sync-state').textContent = `could not connect: ${e.code ?? e.message}`;
   } finally {
     f.password.value = '';
-    await session?.close().catch(() => {});
+    await rc?.close().catch(() => {});
   }
 });
 $('sync-now').addEventListener('click', () => runSync());
@@ -343,20 +416,17 @@ $('enroll').addEventListener('submit', async (ev) => {
   pending?.t.fill(0);
   pending = undefined;
   const cfg = await db.get('meta', 'sync');
-  const api = server(cfg.url);
   try {
     const t = core.enrollmentCodeParse(ev.target.elements.code.value);
     const account = JSON.parse(store.head()).account;
-    await api.login(account, device);
-    const { msg } = await api.call('GET', `/mailbox/${b64(core.enrollmentMailbox(t))}`);
+    const s = await session(cfg);
+    const { msg } = await s.call('GET', `/mailbox/${b64(core.enrollmentMailbox(t))}`);
     const request = unb64(msg);
     $('enroll-label').textContent = core.enrollmentOpen(t, account, request);
     pending = { t, request };
     $('enroll-ask').hidden = false;
   } catch (e) {
     status(e.code === 'not_found' ? 'No request for that code. Check it, or start again on the new device.' : `Could not read the request: ${e.code ?? e.message}`);
-  } finally {
-    await api.logout();
   }
 });
 $('enroll-approve').addEventListener('click', async () => {
@@ -369,6 +439,7 @@ $('enroll-approve').addEventListener('click', async () => {
     const head = store.commit(random);
     await db.put('heads', storeId, head);
     $('enroll').reset();
+    renderDevices();
     status(`${label} was added.`);
     await runSync();
   } catch (e) {

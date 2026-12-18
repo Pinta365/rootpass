@@ -63,7 +63,40 @@ export function server(url) {
       if (token) await call('POST', '/logout', {}).catch(() => {});
       token = undefined;
     },
+    /** Whether a session is open (it may have ended at the server). */
+    get signedIn() {
+      return token !== undefined;
+    },
+    /** Forget a session the server ended. */
+    drop() {
+      token = undefined;
+    },
   };
+}
+
+/**
+ * Revoke devices and rotate the store key ([ROT-1]) on an open store. Returns the new records (id → JSON); the caller
+ * commits.
+ */
+export function rotateStore(store, revoke, records) {
+  const ids = new Uint8Array(revoke.length * 16);
+  revoke.forEach((d, i) => ids.set(unb64(d), i * 16));
+  const listedIds = Object.keys(listed(store));
+  const all = canonicalString(listedIds.map((id) => JSON.parse(records.get(id))));
+  const out = new Map();
+  for (const r of JSON.parse(store.rotate(ids, all, random))) out.set(r.id, canonicalString(r));
+  return out;
+}
+
+/** Tell the server to forget revoked devices once the rotation is uploaded ([SRV-4]); clears the pending list. */
+export async function finishRevocations(api, storeId) {
+  const key = `revoke:${storeId}`;
+  for (const d of (await db.get('meta', key)) ?? []) {
+    await api.call('POST', `/devices/${d}/remove`, {}).catch((e) => {
+      if (e.code !== 'not_found') throw e;
+    });
+  }
+  await db.put('meta', key, []);
 }
 
 /** Record an item change for the next sync. */
@@ -118,7 +151,8 @@ export async function syncStore(api, ctx) {
     const push = async (head, recs, have) => {
       const body = JSON.parse(store.body()).items;
       const present = Object.keys(body);
-      const send = present.filter((id) => have?.get(id) !== body[id].rev).map((id) => JSON.parse(recs.get(id)));
+      // A record the server lacks, or holds at another revision or epoch (a rotation re-encrypts at the same rev).
+      const send = present.map((id) => JSON.parse(recs.get(id))).filter((r) => have?.get(r.id) !== `${r.epoch}/${r.rev}`);
       try {
         await api.call('PUT', path, { head: JSON.parse(head), present, records: send });
         return true;
@@ -136,7 +170,7 @@ export async function syncStore(api, ctx) {
     const remoteHead = canonicalString(remote.head);
     const epochs = canonicalString(remote.epochs);
     const remoteRecords = new Map(remote.records.map((r) => [r.id, canonicalString(r)]));
-    const remoteRevs = new Map(remote.records.map((r) => [r.id, r.rev]));
+    const remoteRevs = new Map(remote.records.map((r) => [r.id, `${r.epoch}/${r.rev}`]));
     if (remoteHead === local) {
       await agreed(storeId, local);
       return { store, records, outcome: 'current' };
@@ -208,8 +242,16 @@ export async function syncStore(api, ctx) {
         recs.delete(id);
       }
     }
-    const head = fresh.commit(random) ?? remoteHead;
+    let head = fresh.commit(random) ?? remoteHead;
     for (const id of [...recs.keys()]) if (!listed(fresh)[id]) recs.delete(id);
+    // A revocation made here is made again on top of the server's head ([ROT-1]).
+    const revoke = ((await db.get('meta', `revoke:${storeId}`)) ?? []).filter((d) => JSON.parse(fresh.body()).devices[d]);
+    if (revoke.length > 0) {
+      const rotated = rotateStore(fresh, revoke, recs);
+      recs.clear();
+      for (const [id, r] of rotated) recs.set(id, r);
+      head = fresh.commit(random);
+    }
     store.free();
     store = fresh;
     records = recs;

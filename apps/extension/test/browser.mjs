@@ -212,6 +212,17 @@ try {
         const marks = await evaluate(tab, "[...document.querySelectorAll('#items li')].filter((li) => li.querySelector('.conflict')).map((li) => li.querySelector('button.link').textContent).join(',')");
         check('a concurrent edit of one item keeps a marked conflict copy',
           a2 === 'Example A,Example B,From A,From B' && b2 === a2 && /^Example [AB]$/.test(marks), `${a2} | ${b2} | marked: ${marks}`);
+
+        // Remove the second browser ([ROT-1], [SRV-4]): a new epoch, the items still read, and the removed browser is
+        // signed out at the server.
+        const devs = await evaluate(tab, "document.querySelectorAll('#device-list li').length");
+        await evaluate(tab, "const r = [...document.querySelectorAll('#device-list li')].find((li) => li.textContent.includes('Second')).querySelector('button'); r.click(); r.click();");
+        const rotated = await waitFor(tab, "/pushed|failed/.test(document.getElementById('sync-state').textContent) && document.querySelectorAll('#device-list li').length === 1 && document.getElementById('sync-state').textContent", 30000);
+        const afterRotation = await evaluate(tab, listing);
+        check('removing a device rotates and uploads', devs === 2 && /pushed/.test(rotated ?? '') && afterRotation === a2, `${devs} ${rotated} ${afterRotation} ${await evaluate(tab, "document.getElementById('status').textContent")}`);
+        await b.evaluate(tabB, "document.getElementById('sync-now').click()");
+        const out = await b.waitFor(tabB, "/sign in again|removed/.test(document.getElementById('sync-state').textContent + document.getElementById('status').textContent) && 'out'", 15000);
+        check('the removed browser is signed out', out === 'out', await b.evaluate(tabB, "document.getElementById('sync-state').textContent"));
       } else {
         console.log('skip - sync: set ROOTPASS_TEST_SERVER to a rootpassd origin');
       }

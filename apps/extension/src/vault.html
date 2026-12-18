@@ -32,6 +32,12 @@
         <button type="button" id="delete" class="danger" hidden>Delete</button>
       </div>
     </form>
+    <details id="devices">
+      <summary>Devices</summary>
+      <ul id="device-list"></ul>
+      <p class="sub">Removing a device gives this store a new key and re-encrypts every item, so the device cannot read
+        anything changed from now on. It keeps what it has already seen: change the passwords that matter most.</p>
+    </details>
     <details id="sync">
       <summary>Sync <span id="sync-state" class="sub"></span></summary>
       <form id="connect">
