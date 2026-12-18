@@ -7,7 +7,8 @@ Chrome/Edge extension and an Android app, in one monorepo. Security is the produ
 2. [spec/SPEC.md](spec/SPEC.md): the normative format. Code follows the spec, never the other way round
 3. [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md): goals, attackers, threats and accepted risks
 4. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): components and the dependency budget
-   ([docs/RELEASING.md](docs/RELEASING.md) for releases, [docs/DEPLOYING.md](docs/DEPLOYING.md) for rootpassd)
+   ([docs/RELEASING.md](docs/RELEASING.md) for releases, [docs/DEPLOYING.md](docs/DEPLOYING.md) for rootpassd,
+   [docs/REVIEW.md](docs/REVIEW.md) for the external review)
 5. The rootcard [spec](https://github.com/rootcard/rootcard/blob/main/spec/SPEC.md) and
    [threat model](https://github.com/rootcard/rootcard/blob/main/docs/THREAT_MODEL.md), which rootpass builds on
 

@@ -1,0 +1,71 @@
+# rootpass: guide for the external review
+
+Phase 7 of [PLAN.md](PLAN.md): an external review of the spec and the core before anyone stores a real password. This
+page tells a reviewer what to read, what is in scope and what we most want checked. Findings that are not fixed at
+once go into PLAN.md and THREAT_MODEL.md (AGENTS.md rule 7).
+
+## What rootpass claims
+
+An end-to-end encrypted password manager unlocked with a rootcard identity. No single party can open a store: it
+takes the rootcard half `R` (private data in the rootcard vault, behind the rootcard password) **and** the device half
+`D` (passkey PRF or Android Keystore, behind user verification), or, with every device lost, `R` and the written
+emergency kit `K`. The sync server stores ciphertext and signed heads only and cannot roll a device back or fork it
+unnoticed. The goals, attackers and accepted risks are in [THREAT_MODEL.md](THREAT_MODEL.md); start there.
+
+## Reading order
+
+1. [THREAT_MODEL.md](THREAT_MODEL.md): assets P1–P9, attackers Y1–Y11, threats T-P1…, accepted risks AR-P1….
+2. [spec/SPEC.md](../spec/SPEC.md) §1 (overview), §2 (primitives and labels), §3–§10 (keys, heads, items, unlock,
+   enrollment, rotation), then §11 (server) and §12–§13 (export, import, clients). [ITEMS.md](ITEMS.md) is normative
+   for item fields.
+3. The rootcard [spec](https://github.com/rootcard/rootcard/blob/main/spec/SPEC.md) where rootpass relies on it:
+   canonical JSON (CJ), primitives (CRY-1), private data (DAT), proofs used for server sign-in.
+4. The code, by risk (below).
+
+## Scope and code map
+
+| Area | Code | Rules | Notes |
+|---|---|---|---|
+| Key derivation, device keys | `crates/rootpass/src/device.rs`, `keys.rs`, `seed.rs` | DEV-*, RC-1…RC-4, HED-7, HED-8 | `R ‖ D` through HKDF, wraps of `VK` |
+| Kit | `crates/rootpass/src/kit.rs` | KIT-1…KIT-4 | 128-bit code with checksum; `kit_secret = HKDF(K ‖ R)` |
+| Heads, chain, rotation | `crates/rootpass/src/head.rs`, `store.rs` | HED-1…HED-12, ROT-1…ROT-4 | Signature, `prev` chain, epoch records; the anti-rollback and anti-fork logic |
+| Items, padding | `crates/rootpass/src/item.rs`, `pad.rs` | ITM-1…ITM-5, PAD-1 | AES-256-GCM with aad over the record |
+| Enrollment | `crates/rootpass/src/enroll.rs`, `store.rs` | ENR-1…ENR-4, SRV-8 | 128-bit code, sealed request through a mailbox |
+| Export and import | `crates/rootpass/src/export.rs`, `import.rs` | EXP-1…EXP-5 | Import parses other managers' plaintext exports; fuzzed |
+| Server | `crates/rootpass-server/` | SRV-1…SRV-15 | Untrusted by design; check that the clients do not need to trust it |
+| WASM binding | `crates/rootpass-wasm/src/lib.rs` | CLI-1 | Randomness from WebCrypto through a callback, checked non-zero |
+| Extension | `apps/extension/src/` | CLI-2…CLI-8, UNL-1, UNL-2 | `device.js` (unlock), `prf.js` (PRF), `sync.js` (merge, rollback checks), `vault.js` (UI, autofill messaging), `autofill.js`, `rootcard-client.js` |
+
+Out of scope for now: the Android app (phase 5, in progress), passkeys and TOTP codes (phase 6), sharing (v2).
+
+## Build and test
+
+The commands are in [AGENTS.md](../AGENTS.md). Test vectors are in `spec/vectors/core.json` (SPEC §16; per-rule reject vectors are still to come); fuzz targets are in
+`fuzz/` (`cargo +nightly fuzz run parsers`, `… server`). The end-to-end browser test (`apps/extension/test/browser.mjs`)
+runs setup, unlock, sync between two browsers, conflict copies, device removal, kit and file recovery and import
+against a local rootcard host and rootpassd; the variables it needs are at the top of the file.
+
+## What we most want checked
+
+1. **Two halves.** Can anything open a store with `R` alone, `D` alone, the server's data, or an export file? Is the
+   kit path (`K ‖ R`) as strong as the device path? (DEV-5, KIT-3, HED-8, UNL-4)
+2. **Rollback and forks.** Can a malicious server make a device accept an older head, a fork, an unsigned epoch or a
+   head from another store or identity, through sync, enrollment, kit recovery or an export file? (HED-2, HED-3, ROT-2,
+   ROT-4, CLI-8; `sync.js`)
+3. **Revocation.** After a device is removed, is everything it can read limited to what it had already seen? (ROT-1,
+   AR-P*)
+4. **Enrollment.** Can a server or a network attacker substitute a device during enrollment, given the 26-character
+   code the user types? (ENR-2…ENR-4)
+5. **Domain separation and primitives.** Every label in SPEC §2; no primitive outside rootcard CRY-1; nonce use for
+   AES-GCM; the zero-randomness check in the binding.
+6. **Parsers.** Heads, bodies, records, export files, import files and server requests from an attacker. (LIM-1,
+   CJ-*, EXP-4)
+7. **The extension.** CSP and the absence of remote code, what web pages and content scripts can reach (autofill
+   messaging in `vault.js`), the clipboard clear, idle lock, and where secrets live in memory (AR-P10).
+8. **The open questions** in SPEC §17, especially strict mode as default and the re-entry interval.
+
+## Known weaknesses
+
+Listed so nobody spends time rediscovering them: the accepted risks in THREAT_MODEL.md (AR-P1…), the known gaps in
+PLAN.md, and decrypted items that are not zeroized (AR-P10). Reports go to the owner as described in the repository's
+security policy.
