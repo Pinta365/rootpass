@@ -58,6 +58,7 @@ The spec comes before the code, and no real passwords go in before an external r
      checks ([SRV-6], [SRV-7], [SRV-14]), store delete and forget ([SRV-9]), mailbox ([SRV-8]), rate limits and
      quotas ([SRV-10]); flow tests in `tests/flows.rs`, fuzz target `server`
    - [x] `rootpassd` on the standard library with a state file (atomic replace)
+   - [x] Test server `https://pass.56k.guru` on the owner's crossbox (docs/DEPLOYING.md), the extension's default
    - [x] Sync in the extension ([CLI-8]): register with a rootcard proof, device-key sign-in, upload, push,
      fast-forward and rebase on both-sided changes; upload and push tested end to end against rootpassd
    - [x] Enrollment of a second browser through the mailbox ([ENR-1]–[ENR-4]): the new browser registers with a
