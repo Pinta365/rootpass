@@ -46,7 +46,10 @@ The spec comes before the code, and no real passwords go in before an external r
    - [x] Item fields defined (docs/ITEMS.md, [FLD-1]–[FLD-5]); list, search, add, edit and delete of logins, notes,
      cards and identities; hidden secrets, copy with clipboard clear ([CLI-4]), generator
    - [ ] Folders, favorites toggle
-   - [ ] Autofill (content script, [CLI-5])
+   - [x] Autofill on user action through the popup or Ctrl+Shift+L ([CLI-5]): activeTab and scripting only, no
+     standing content script or host permissions ([CLI-6]), top frame only, origin re-checked in the page
+   - [ ] Same-origin frames and `site` matching (needs a shipped Public Suffix List; `site` is treated as `origin`)
+   - [ ] Save a login when a form is submitted
    - [ ] Run the end-to-end browser test in CI against a rootcard dev host
 4. **Sync server.** `rootpassd` with rootcard-proof sign-in, device keys, head chain checks, mailbox.
 5. **Android app.** The same core through UniFFI, autofill, enrollment by QR.
@@ -61,6 +64,9 @@ The spec comes before the code, and no real passwords go in before an external r
 
 - The extension CSP allows `connect-src http://127.0.0.1:* http://localhost:*` for local rootcard dev hosts. Remove it
   (or gate it on a dev build) before a store release.
+
+- The popup gets matches and secrets from an open, unlocked vault tab by runtime messaging; with no vault tab open
+  the popup cannot fill. A later step may move the unlocked store into an offscreen document.
 
 ## Before first release
 

@@ -129,6 +129,14 @@ try {
       await evaluate(tab, "document.querySelector('#items li button.link').click(); document.getElementById('delete').click(); document.getElementById('delete').click()");
       const left = await waitFor(tab, "document.getElementById('status').textContent === 'Deleted.' && String(document.querySelectorAll('#items li button.link').length)");
       check('vault deletes an item', left === '0', String(left));
+
+      // The fill function on a login form ([CLI-5]): checks the origin, fills the visible fields.
+      const { fillPage } = await import('../src/autofill.js');
+      const form = await page(`data:text/html,<form><input id=h type=text style=display:none><input id=u type=email><input id=p type=password></form>`);
+      const run = (origin) => evaluate(form, `(${fillPage.toString()})(${JSON.stringify(origin)}, 'astra', 's3cret')`);
+      check('fill refuses another origin', await run('https://example.com') === 'origin');
+      const filled = await evaluate(form, `(${fillPage.toString()})(location.origin, 'astra', 's3cret') + ' ' + u.value + ' ' + p.value + ' ' + h.value`);
+      check('fill fills the visible fields', filled === 'ok astra s3cret ', filled);
     }
   }
 } catch (e) {

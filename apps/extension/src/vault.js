@@ -6,6 +6,7 @@ import { unlockDevice, unb64 } from './device.js';
 import { signIn } from './rootcard-client.js';
 import { generatePassword } from './generator.js';
 import { TYPES, buildItem, compare, firstUrl, matches, noteIsSecret } from './items.js';
+import { itemMatches, originOf } from './autofill.js';
 import * as db from './db.js';
 
 const $ = (id) => document.getElementById(id);
@@ -245,6 +246,23 @@ $('cancel').addEventListener('click', closeEditor);
 $('search').addEventListener('input', render);
 $('lock').addEventListener('click', () => { lock(); status('Locked.'); });
 window.addEventListener('pagehide', lock);
+
+// Autofill requests from the popup ([CLI-5]). Only this extension's own pages may ask (not content scripts or other
+// extensions), and only while a store is unlocked. A secret is released only for an item that matches the page.
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (sender.id !== chrome.runtime.id || sender.origin !== location.origin || sender.tab) return false;
+  if (!store) return false;
+  if (msg?.kind === 'matches' && originOf(msg.url)) {
+    reply([...items].filter(([, it]) => itemMatches(it, msg.url)).sort(([, a], [, b]) => compare(a, b))
+      .map(([id, it]) => ({ id, title: it.fields.title, username: it.fields.username ?? '' })));
+  } else if (msg?.kind === 'secret') {
+    const it = items.get(msg.id);
+    if (!it || !itemMatches(it, msg.url)) return false;
+    reply({ username: it.fields.username ?? '', password: it.fields.password ?? '' });
+    touch();
+  }
+  return false;
+});
 for (const e of ['click', 'keydown']) document.addEventListener(e, () => store && touch());
 
 const meta = await db.get('meta', 'device');
