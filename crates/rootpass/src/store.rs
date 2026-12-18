@@ -151,7 +151,7 @@ impl OpenStore {
         if vk.head_public(&head.account, &head.store, head.epoch) != head.key {
             return Err(Error::UNLOCK_FAILED);
         }
-        let body = head.open_body(&vk).map_err(|_| Error::UNLOCK_FAILED)?;
+        let body = head.open_body(&vk)?;
         if !listed(&body) {
             return Err(Error::UNLOCK_FAILED);
         }

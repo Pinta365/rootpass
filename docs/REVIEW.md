@@ -40,7 +40,8 @@ Out of scope for now: the Android app (phase 5, in progress), passkeys and TOTP 
 
 ## Build and test
 
-The commands are in [AGENTS.md](../AGENTS.md). Test vectors are in `spec/vectors/core.json` (SPEC §16; per-rule reject vectors are still to come); fuzz targets are in
+The commands are in [AGENTS.md](../AGENTS.md). Test vectors are in `spec/vectors/core.json` and per-rule accept and reject vectors in `spec/vectors/reject.json`
+(SPEC §16); fuzz targets are in
 `fuzz/` (`cargo +nightly fuzz run parsers`, `… server`). The end-to-end browser test (`apps/extension/test/browser.mjs`)
 runs setup, unlock, sync between two browsers, conflict copies, device removal, kit and file recovery and import
 against a local rootcard host and rootpassd; the variables it needs are at the top of the file.

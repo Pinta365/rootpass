@@ -80,6 +80,8 @@ The spec comes before the code, and no real passwords go in before an external r
      target, wasm `importParse`, counts shown before adding, the editor shows custom fields, TOTP and further
      addresses read-only; tested end to end. KDBX is not read (needs primitives outside rootcard [CRY-1])
    - [x] Kit recovery recovers the stores the kit opens and counts the others instead of failing
+   - [x] Per-rule accept and reject vectors (SPEC §16, `spec/vectors/reject.json`); they found that opening a store
+     reported a changed body as `unlock_failed` instead of `bad_body` ([HED-10]), now fixed
    - [ ] Import of an export file into an existing device ([HED-3]); replacing the kit ([KIT-4])
    - [ ] QR codes for the enrollment code; enrollment without a server (SPEC §17 question 3)
    - [ ] A durable store for many identities (the state file is rewritten whole on every change)
