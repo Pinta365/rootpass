@@ -5,7 +5,7 @@ import { loadCore, random } from './core.js';
 import { b64, unlockDevice, unb64 } from './device.js';
 import { signIn } from './rootcard-client.js';
 import { generatePassword } from './generator.js';
-import { TYPES, buildItem, compare, firstUrl, matches, noteIsSecret } from './items.js';
+import { TYPES, buildItem, compare, firstUrl, isConflict, matches, noteIsSecret } from './items.js';
 import { itemMatches, originOf } from './autofill.js';
 import { SyncError, markDirty, server, syncStore } from './sync.js';
 import * as db from './db.js';
@@ -87,6 +87,14 @@ function render() {
     sub.className = 'sub';
     sub.textContent = ` ${TYPES[item.type].label}${item.fields.username ? ` · ${item.fields.username}` : ''}`;
     li.append(open, sub);
+    if (isConflict(item)) {
+      // [FLD-6]: a conflict copy carries a visible mark until it is deleted or edited.
+      const mark = document.createElement('span');
+      mark.className = 'conflict';
+      mark.textContent = 'Conflict copy';
+      mark.title = `Another device changed this item at the same time. This is the version that was replaced (${new Date(item.fields.conflict.at * 1000).toLocaleString()}).`;
+      li.prepend(mark, ' ');
+    }
     if (item.type === 'login' && item.fields.password) li.append(' ', button('Copy password', () => copy(item.fields.password)));
     list.append(li);
   }

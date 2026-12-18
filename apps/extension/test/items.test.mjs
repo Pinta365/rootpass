@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildItem, checkUrl, compare, matches } from '../src/items.js';
+import { buildItem, checkUrl, compare, conflictCopy, isConflict, matches } from '../src/items.js';
 
 test('[FLD-2] a login is built from form values, empty fields omitted', () => {
   const it = buildItem('login', { title: ' Example ', username: 'astra', password: 'p w', url: 'https://example.com', note: '' }, 10);
@@ -54,4 +54,14 @@ test('search matches title, username and host; favorites sort first', () => {
   assert.ok(!matches(a, 'zed'));
   assert.ok(matches(a, ''));
   assert.deepEqual([a, b].sort(compare), [b, a]);
+});
+
+test('[FLD-6] a conflict copy is marked, and a saved edit clears the mark', () => {
+  const lost = { v: 1, type: 'note', created: 1, modified: 7, fields: { title: 'N', note: 'old' } };
+  const copy = conflictCopy(lost, 'abc');
+  assert.ok(isConflict(copy));
+  assert.deepEqual(copy.fields.conflict, { of: 'abc', at: 7 });
+  assert.ok(!isConflict(lost));
+  const edited = buildItem('note', { title: 'N', note: 'kept' }, 9, copy);
+  assert.ok(!isConflict(edited));
 });

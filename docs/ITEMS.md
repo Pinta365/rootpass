@@ -1,7 +1,7 @@
 # rootpass: item fields
 
 Normative for the `fields` object of a decrypted item ([ITM-3]). The core checks the item's outer schema; clients check
-the fields below when they write an item and show only fields they know. Rule ids use the prefix `FLD`.
+the fields below when they write an item and show only fields they know. Rule ids use the prefix `FLD`. Fields are strings unless a rule says otherwise.
 
 - **[FLD-1]** Every field value is a string unless stated otherwise. Absent and empty mean the same; a client omits empty
   fields when it writes. A client keeps fields and types it does not know unchanged when it rewrites an item ([ITM-3]).
@@ -20,3 +20,6 @@ the fields below when they write an item and show only fields they know. Rule id
   written to logs or page titles. Every value is shown as text only ([ITM-5]).
 - **[FLD-5]** A client that writes an item sets `modified` to the time of the change and keeps `created`; the core bumps
   `rev` ([ITM-1]).
+- **[FLD-6]** A **conflict copy** ([CLI-8]) is a new item with the losing version's type and fields plus the field
+  `conflict: { "of": "<id of the item it conflicted with>", "at": <the losing version's modified> }`. Clients show it
+  with a visible mark until the user deletes it, and drop `conflict` when the user saves an edit of it.

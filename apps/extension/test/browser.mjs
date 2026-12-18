@@ -197,12 +197,27 @@ try {
         const b1 = await b.evaluate(tabB, listing);
         check('concurrent changes merge on both browsers', a1 === 'Example,From A,From B' && b1 === a1,
           `${a1} | ${b1} | ${await evaluate(tab, "document.getElementById('sync-state').textContent")} | ${await b.evaluate(tabB, "document.getElementById('sync-state').textContent")}`);
+
+        // Both edit the same item: the later edit wins and the other is kept as a marked conflict copy ([FLD-6]).
+        const editTo = (who, s, title) => who.evaluate(s, `(() => { [...document.querySelectorAll('#items li button.link')].find((x) => x.textContent === 'Example').click();
+          const f = document.getElementById('editor'); f.elements.title.value = ${JSON.stringify(title)}; f.requestSubmit(); })()`);
+        await Promise.all([editTo(b, tabB, 'Example B'), editTo(browsers[0], tab, 'Example A')]);
+        await sleep(5000);
+        for (const [who, s] of [[b, tabB], [browsers[0], tab], [b, tabB]]) {
+          await who.evaluate(s, "document.getElementById('sync-now').click()");
+          await sleep(2500);
+        }
+        const a2 = await evaluate(tab, listing);
+        const b2 = await b.evaluate(tabB, listing);
+        const marks = await evaluate(tab, "[...document.querySelectorAll('#items li')].filter((li) => li.querySelector('.conflict')).map((li) => li.querySelector('button.link').textContent).join(',')");
+        check('a concurrent edit of one item keeps a marked conflict copy',
+          a2 === 'Example A,Example B,From A,From B' && b2 === a2 && /^Example [AB]$/.test(marks), `${a2} | ${b2} | marked: ${marks}`);
       } else {
         console.log('skip - sync: set ROOTPASS_TEST_SERVER to a rootpassd origin');
       }
 
       // Edit, then delete with two clicks.
-      await evaluate(tab, `(() => { [...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === 'Example').click();
+      await evaluate(tab, `(() => { [...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === (document.querySelector('#sync-now:not([hidden])') && ${JSON.stringify(!!process.env.ROOTPASS_TEST_SERVER)} ? 'From A' : 'Example')).click();
         const f = document.getElementById('editor'); f.elements.title.value = 'Example 2'; f.requestSubmit(); })()`);
       const edited = await waitFor(tab, "[...document.querySelectorAll('#items li button.link')].some((b) => b.textContent === 'Example 2') && 'yes'");
       check('vault edits an item', edited === 'yes', await evaluate(tab, "document.getElementById('status').textContent"));

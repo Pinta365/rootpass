@@ -62,7 +62,9 @@ The spec comes before the code, and no real passwords go in before an external r
      fast-forward and rebase on both-sided changes; upload and push tested end to end against rootpassd
    - [x] Enrollment of a second browser through the mailbox ([ENR-1]–[ENR-4]): the new browser registers with a
      rootcard proof and shows a code, the approver reads the request, shows its label and adds the device
-   - [x] End-to-end test with two browsers against rootpassd: join, read, and merge of concurrent changes
+   - [x] End-to-end test with two browsers against rootpassd: join, read, merge of concurrent changes, and a marked
+     conflict copy for two edits of one item ([CLI-8], [FLD-6]; owner's decision on SPEC §17 question 4)
+   - [x] CI uploads the built, unpacked extension as the artifact `rootpass-extension` (test builds)
    - [ ] Revoke a device and rotate from the extension ([ROT-1]); kit unlock and recovery flows ([UNL-4])
    - [ ] QR codes for the enrollment code; enrollment without a server (SPEC §17 question 3)
    - [ ] A durable store for many identities (the state file is rewritten whole on every change)

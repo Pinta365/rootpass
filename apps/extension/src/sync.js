@@ -9,6 +9,7 @@ import { canonicalString } from './vendor/rootcard/src/index.js';
 import { b64, unb64 } from './device.js';
 import { random } from './core.js';
 import * as db from './db.js';
+import { conflictCopy } from './items.js';
 
 export class SyncError extends Error {
   constructor(code, status) {
@@ -190,11 +191,17 @@ export async function syncStore(api, ctx) {
       if (localItems[id]) {
         const mine = readOr(store, records.get(id));
         const theirs = remoteRecords.has(id) ? readOr(fresh, remoteRecords.get(id)) : undefined;
-        // Two edits of one item: the later `modified` wins; a tie keeps the server's ([CLI-8]).
-        if (mine && (!remoteChanged || !theirs || mine.modified > theirs.modified)) {
-          const rec = fresh.putItem(unb64(id), JSON.stringify(mine), random);
-          recs.set(id, rec);
+        if (!mine) continue;
+        if (!remoteChanged || !theirs) {
+          recs.set(id, fresh.putItem(unb64(id), JSON.stringify(mine), random));
+          continue;
         }
+        // Two edits of one item: the later `modified` wins (the server's on a tie) and the other version is kept as a
+        // marked conflict copy ([CLI-8], [FLD-6]).
+        const [win, lose] = mine.modified > theirs.modified ? [mine, theirs] : [theirs, mine];
+        if (win === mine) recs.set(id, fresh.putItem(unb64(id), JSON.stringify(mine), random));
+        const copy = fresh.putItem(new Uint8Array(), JSON.stringify(conflictCopy(lose, id)), random);
+        recs.set(JSON.parse(copy).id, copy);
       } else if (remoteItems[id] && !remoteChanged) {
         // Deleted here, unchanged there: delete. An edit there wins over a delete here.
         fresh.removeItem(unb64(id));

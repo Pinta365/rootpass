@@ -586,8 +586,9 @@ THREAT_MODEL.md AR-P2.
   since. It fast-forwards to a server head that extends its own ([HED-3]), uploads heads the server lacks, and when both
   sides changed it verifies the server's head against the agreed head and re-applies its changed items on top: an item
   changed on one side only takes that change; an item changed on both sides keeps the version with the later
-  `modified`, and the server's on a tie; an edit on one side wins over a delete on the other. The result is a new head
-  that extends the server's (§17 question 4).
+  `modified` (the server's on a tie) and saves the other version as a new item, a **conflict copy** marked as such
+  (docs/ITEMS.md [FLD-6]) and shown with a visible mark, so no edit is lost; an edit on one side wins over a delete on
+  the other. The result is a new head that extends the server's.
 
 - **[IMP-1]** Secrets (`R`, `D`, `K`, `VK`, derived keys, decrypted items, the rootcard password and account seed) are
   erased from memory as soon as they are no longer needed (rootcard [IMP-2]).
@@ -651,8 +652,8 @@ uses, are added before a second implementation exists.
 2. **Re-entry interval** for the rootcard password in everyday mode: a default and a range.
 3. **Enrollment without a server** in local-only mode: a request in a QR code shown by the applicant and scanned by the
    approver works only when the approver has a camera.
-4. **Concurrent edits.** [CLI-8] picks the later `modified` for two edits of one item, which can lose an edit made on
-   a device with a wrong clock. Keeping both versions (as a conflict copy) is the alternative.
+4. **Concurrent edits.** *Decided (owner, 2026-12-18):* the later edit wins and the other is kept as a visibly marked
+   conflict copy ([CLI-8], [FLD-6]).
 5. **Quotas and retention** at the server, and whether it keeps old heads for recovery from a mistaken delete.
 6. **Password-protected export** (`rootpass/export/v1`): useful as a backup that needs neither `R` nor a device, but it
    reintroduces an offline-guessable secret. Undecided.

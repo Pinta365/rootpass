@@ -16,3 +16,4 @@ ul#items { list-style: none; padding: 0; }
 .sub { color: #666; }
 .tools button { margin: 4px 4px 0 0; padding: 2px 8px; }
 .danger { color: #a00; }
+.conflict { background: #fde68a; color: #7a4b00; border-radius: 4px; padding: 1px 6px; font-size: 12px; font-weight: 600; }

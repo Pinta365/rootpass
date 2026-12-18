@@ -72,3 +72,13 @@ jobs:
       - name: Extension in headless Chrome (popup, WebAuthn PRF)
         working-directory: apps/extension
         run: node test/browser.mjs google-chrome
+      - name: Package the unpacked extension (test builds, not for real passwords)
+        working-directory: apps/extension
+        run: |
+          mkdir -p ../../target/extension
+          cp -r manifest.json src ../../target/extension/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rootpass-extension
+          path: target/extension
+          retention-days: 30

@@ -67,7 +67,8 @@ export function buildItem(type, values, now, previous) {
   const known = new Set(['title', 'note', 'urls', ...def.fields.map((f) => f.name)]);
   const fields = {};
   // Keep what this client does not know ([FLD-1]).
-  for (const [k, v] of Object.entries(previous?.fields ?? {})) if (!known.has(k)) fields[k] = v;
+  // A saved edit resolves a conflict copy ([FLD-6]).
+  for (const [k, v] of Object.entries(previous?.fields ?? {})) if (!known.has(k) && k !== 'conflict') fields[k] = v;
   fields.title = title;
   for (const f of def.fields) {
     let v = values[f.name] ?? '';
@@ -114,3 +115,11 @@ export function matches(item, q) {
 /** Sort key: favorites first, then title. */
 export const compare = (a, b) =>
   (b.favorite === true) - (a.favorite === true) || (a.fields?.title ?? '').localeCompare(b.fields?.title ?? '');
+
+/** A conflict copy of the losing version `item` of item `of` ([FLD-6], [CLI-8]). */
+export function conflictCopy(item, of) {
+  return { ...item, fields: { ...item.fields, conflict: { of, at: item.modified } } };
+}
+
+/** Whether an item is a conflict copy ([FLD-6]). */
+export const isConflict = (item) => typeof item?.fields?.conflict === 'object' && item.fields.conflict !== null;
