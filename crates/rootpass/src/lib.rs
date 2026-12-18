@@ -1,0 +1,75 @@
+//! rootpass core: formats, cryptography and sync logic of the rootpass password manager.
+//!
+//! The normative definition is `spec/SPEC.md`. This crate does no I/O, reads no clock and draws no randomness
+//! itself ([CLI-1]). Only the domain-separation label registry exists so far; the rest follows in phase 2.
+
+#![forbid(unsafe_code)]
+
+/// Domain-separation labels of format version 1 with their purpose ([DS-2]). Must match the table in SPEC §2.
+pub const LABELS: &[(&str, &str)] = &[
+    ("rootpass/device/box/v1", "Device box key from R ‖ D"),
+    ("rootpass/device/auth/v1", "Device auth key from R ‖ D"),
+    ("rootpass/device/cache/v1", "Key that caches R on a device under D"),
+    ("rootpass/device/prf/v1", "WebAuthn PRF input"),
+    ("rootpass/seed/pin/v1", "A device's pin of R"),
+    ("rootpass/kit/check/v1", "Checksum of the written kit code"),
+    ("rootpass/kit/box/v1", "Kit box key from K ‖ R"),
+    ("rootpass/wrap/v1", "Wrapping VK to a device or the kit"),
+    ("rootpass/head/v1", "Hash of a head, and the signature on it"),
+    ("rootpass/head/key/v1", "Head signing key from VK"),
+    ("rootpass/rotate/v1", "The old head key's signature on a new epoch"),
+    ("rootpass/body/key/v1", "Body key from VK"),
+    ("rootpass/body/v1", "Authenticated data of the head body"),
+    ("rootpass/item/key/v1", "Item key from VK"),
+    ("rootpass/item/v1", "Authenticated data of an item"),
+    ("rootpass/enroll/key/v1", "Key from an enrollment code"),
+    ("rootpass/enroll/v1", "Authenticated data of an enrollment request"),
+    (
+        "rootpass/server/login/v1",
+        "A device's answer to a server login challenge",
+    ),
+    (
+        "rootpass/server/delete/v1",
+        "A signed request to delete a store at the server",
+    ),
+    ("rootpass/export/v1", "Authenticated data of an encrypted export file"),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::LABELS;
+    use std::collections::BTreeSet;
+
+    /// [DS-1], [DS-2]: every label is `rootpass/<purpose>/v<n>`, unique, and the set equals SPEC §2's table.
+    #[test]
+    fn labels_match_spec() {
+        let spec = include_str!("../../../spec/SPEC.md");
+        let in_spec: BTreeSet<&str> = spec
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("| `"))
+            .filter_map(|rest| rest.split('`').next())
+            .filter(|label| label.starts_with("rootpass/"))
+            .collect();
+        let in_code: BTreeSet<&str> = LABELS.iter().map(|(l, _)| *l).collect();
+        assert_eq!(in_code.len(), LABELS.len(), "duplicate label");
+        assert_eq!(in_code, in_spec);
+        for label in in_code {
+            let purpose = label.strip_prefix("rootpass/").unwrap_or_default();
+            let (words, version) = purpose.rsplit_once('/').unwrap_or_default();
+            assert!(
+                !words.is_empty()
+                    && words
+                        .split('/')
+                        .all(|w| !w.is_empty() && w.bytes().all(|b| b.is_ascii_lowercase())),
+                "{label}"
+            );
+            assert!(
+                version
+                    .strip_prefix('v')
+                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())),
+                "{label}"
+            );
+            assert!(!label.contains('\0'));
+        }
+    }
+}

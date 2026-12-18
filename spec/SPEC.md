@@ -1,0 +1,599 @@
+# rootpass specification
+
+Format version **1**. Status: **first draft** (phase 1 of [docs/PLAN.md](../docs/PLAN.md)). Nothing here is stable and
+no implementation exists yet. Until the external review (phase 7), any rule may change without a version bump.
+
+This document is the normative definition of rootpass: an end-to-end encrypted password manager whose stores are
+unlocked by two independent halves, a secret kept in the user's [rootcard](https://github.com/rootcard/rootcard)
+identity and a secret that never leaves the user's device. The threat model is
+[docs/THREAT_MODEL.md](../docs/THREAT_MODEL.md).
+
+rootpass builds on the rootcard specification (`rootcard/spec/SPEC.md`, format version 1), cited as `rootcard
+[RULE-n]`. Everything rootpass hashes, signs or encrypts uses rootcard's canonical JSON (rootcard §2), byte encodings
+(rootcard §3) and primitives (rootcard §4) unchanged.
+
+## Contents
+
+0. [Conventions](#0-conventions)
+1. [Overview](#1-overview-informative)
+2. [Primitives and domain separation](#2-primitives-and-domain-separation)
+3. [The rootcard half](#3-the-rootcard-half)
+4. [Devices](#4-devices)
+5. [The emergency kit](#5-the-emergency-kit)
+6. [Stores and the head](#6-stores-and-the-head)
+7. [Items](#7-items)
+8. [Unlocking](#8-unlocking)
+9. [Enrolling a device](#9-enrolling-a-device)
+10. [Revoking a device and rotating the store key](#10-revoking-a-device-and-rotating-the-store-key)
+11. [Sync server](#11-sync-server)
+12. [Export and import](#12-export-and-import)
+13. [Clients](#13-clients)
+14. [Limits](#14-limits)
+15. [Error codes](#15-error-codes)
+16. [Test vectors](#16-test-vectors)
+17. [Open questions](#17-open-questions-informative)
+
+---
+
+## 0. Conventions
+
+- **[CNV-1]** The key words MUST, MUST NOT, REQUIRED, SHOULD, SHOULD NOT and MAY are to be interpreted as described in
+  RFC 2119 and RFC 8174 when, and only when, they appear in all capitals.
+- **[CNV-2]** Every normative rule has an identifier in square brackets, `[AREA-n]`. Identifiers are stable once the spec
+  leaves draft: a removed rule leaves a gap. Tests refer to rules by these identifiers. A rule of the rootcard
+  specification is written `rootcard [AREA-n]`.
+- **[CNV-3]** Each rule that a verifier checks names the error code (§15) reported when it is violated, written `→ code`.
+  Algorithms are numbered steps, checked in order, and an implementation reports the code of the first step that fails.
+- **[CNV-4]** `spec/vectors/*.json` are part of this specification once they exist (§16).
+- Sections marked *(informative)* and notes starting with *Note:* or *Rationale:* are not normative.
+
+Notation follows rootcard §0.1: `‖` is concatenation, `canonical(x)` is canonical JSON, `b64u` is unpadded base64url,
+`frame(label, m) = utf8(label) ‖ 0x00 ‖ m`, times are Unix seconds.
+
+### 0.1 Terms
+
+| Term | Meaning |
+|---|---|
+| **identity** | The user's rootcard identity, named by its account id (rootcard §7.3) |
+| **home** | The identity's rootcard primary host (rootcard §0.2). It is not trusted with rootpass secrets |
+| **rootcard half**, `R` | 32 random bytes kept in the identity's private data under `app.rootpass.seed` (§3) |
+| **device** | One installation of a rootpass client (an extension profile, an Android app install) |
+| **device half**, `D` | 32 bytes that exist only on one device and are released only after user verification (§4) |
+| **store** | A named collection of items with its own store key. A user has one or more stores. ("Store" rather than "vault", which is rootcard's term) |
+| **store key**, `VK` | 32 random bytes; every key of a store is derived from it (§6.3) |
+| **epoch** | One generation of a store key. Rotating `VK` starts a new epoch (§10) |
+| **head** | The signed, versioned description of a store: who can unlock it and which items it holds (§6) |
+| **item** | One entry: a login, a note, a card, an identity, a passkey (§7) |
+| **kit** | The emergency kit: a printed 256-bit code that, together with `R`, unlocks every store (§5) |
+| **server** | `rootpassd`, an optional sync server that stores heads and items as ciphertext (§11) |
+
+---
+
+## 1. Overview *(informative)*
+
+```
+rootcard password ─(rootcard vault fetch, unlock)─► rootcard private data ─► app.rootpass.seed = R
+device: passkey PRF / Android Keystore ──────────────────────────────────► D      (never leaves the device)
+
+HKDF(R ‖ D) ─► device box key ─unwrap─► VK          one wrap per enrolled device, in the head
+HKDF(K ‖ R) ─► kit box key    ─unwrap─► VK          K = the emergency kit code
+VK ─HKDF─► head signing key, body key, item keys
+item ─AES-256-GCM(item key, aad = store, epoch, item id, item rev)─► item record
+head { epoch, rev, prev, keys: [wraps], body: encrypted index of item hashes } ─Ed25519─► signed head
+```
+
+No single party can open a store:
+
+- the home, any other rootcard application ([DAT-7] lets every application read every private data key) or anyone who
+  guesses the rootcard password learns `R` and nothing else;
+- a stolen device holds `D` behind user verification, and in strict mode not even `R` (§8.2);
+- the server holds ciphertext and public keys only.
+
+Everything a store holds lives on each device, encrypted, and works offline. The server is an optional copy in the same
+format, and an export file is a third (§12). The head chain (`rev`, `prev`) and a signature by a key that only holders of
+`VK` can derive let every device detect a server that rolls back, drops or reorders changes.
+
+---
+
+## 2. Primitives and domain separation
+
+- **[CRY-1]** rootpass uses exactly the primitives of rootcard [CRY-1], with rootcard's strict Ed25519 verification
+  (rootcard [CRY-3]), its X25519 all-zero check (rootcard [CRY-4]), its HKDF convention (rootcard [CRY-5]) and its
+  AES-256-GCM rules (rootcard [CRY-7]: a fresh random 96-bit nonce for every encryption, ciphertext followed by the
+  16-byte tag). rootpass runs no Argon2id of its own: password hashing happens only inside rootcard.
+- **[CRY-2]** Ed25519 seeds that rootpass derives follow rootcard [CRY-9]: a derivation whose output has a zero first
+  byte is retried by the rule that defines it (§4.2 and §6.3 state how).
+- **[CRY-3]** No AES-256-GCM key is used for more than 2³² encryptions. Item keys are per item and epoch (§7.2); the body
+  key is per epoch and the head `rev` bounds its use ([HED-4]).
+- **[DS-1]** Every hash, signature, key derivation and authenticated-data input is framed as in rootcard [DS-1] with a
+  label of the form `rootpass/<purpose>/v<n>`. rootpass never uses a `rootcard/` label, and rootcard never uses a
+  `rootpass/` label, so no signature or ciphertext of one can be taken for the other.
+- **[DS-2]** The labels of format version 1 are exactly these. `crates/rootpass` and `spec/vectors/meta.json` list the
+  same set, and the test suite checks that it matches this table.
+
+  | Label | Used for | Section |
+  |---|---|---|
+  | `rootpass/device/box/v1` | Device box key from `R ‖ D` | §4.2 |
+  | `rootpass/device/auth/v1` | Device auth key from `R ‖ D` | §4.2 |
+  | `rootpass/device/cache/v1` | Key that caches `R` on a device under `D` | §8.1 |
+  | `rootpass/device/prf/v1` | WebAuthn PRF input | §4.1 |
+  | `rootpass/seed/pin/v1` | A device's pin of `R` | §3 |
+  | `rootpass/kit/check/v1` | Checksum of the written kit code | §5.1 |
+  | `rootpass/kit/box/v1` | Kit box key from `K ‖ R` | §5.2 |
+  | `rootpass/wrap/v1` | Wrapping `VK` to a device or the kit | §6.4 |
+  | `rootpass/head/v1` | Hash of a head, and the signature on it | §6.2 |
+  | `rootpass/head/key/v1` | Head signing key from `VK` | §6.3 |
+  | `rootpass/rotate/v1` | The old head key's signature on a new epoch | §10 |
+  | `rootpass/body/key/v1` | Body key from `VK` | §6.3 |
+  | `rootpass/body/v1` | Authenticated data of the head body | §6.5 |
+  | `rootpass/item/key/v1` | Item key from `VK` | §7.2 |
+  | `rootpass/item/v1` | Authenticated data of an item | §7.2 |
+  | `rootpass/enroll/key/v1` | Key from an enrollment code | §9 |
+  | `rootpass/enroll/v1` | Authenticated data of an enrollment request | §9 |
+  | `rootpass/server/login/v1` | A device's answer to a server login challenge | §11.2 |
+  | `rootpass/server/delete/v1` | A signed request to delete a store at the server | §11.3 |
+  | `rootpass/export/v1` | Authenticated data of an encrypted export file | §12 |
+
+---
+
+## 3. The rootcard half
+
+- **[RC-1]** `R` is 32 bytes from a secure random generator. It is stored in the identity's rootcard private data under
+  the key `app.rootpass.seed` as `{ "v": 1, "seed": "<b64u 32 bytes>" }` (rootcard [DAT-4], [VLT-7]). There is one `R`
+  per identity, shared by all its stores. → `bad_seed` if the value has another shape.
+- **[RC-2]** A client obtains `R` by unlocking the identity's rootcard vault: with the rootcard password, it fetches the
+  vault from the home (rootcard [FET-1]) or takes it from its own storage, and unlocks it (rootcard [VLT-8]). The
+  rootcard password is typed only into the rootpass client itself, never into a page that a server delivers ([CLI-2]).
+- **[RC-3]** If the private data has no `app.rootpass.seed`, the client generates `R`, logs in at the home (rootcard
+  [LGN-1]) and stores it with a data update (rootcard [HST-12] case 1). It MUST NOT overwrite an existing
+  `app.rootpass.seed`.
+- **[RC-4]** **Pinning.** Each device records `pin(R) = SHA-256(frame("rootpass/seed/pin/v1", R))`
+  when it is enrolled. Whenever a client reads `R` again from the rootcard vault, a value with another pin is rejected →
+  `seed_changed`, and the client tells the user that the rootcard data was changed outside rootpass. It never replaces
+  its `R`.
+- **[RC-5]** **Seed missing after a new instance.** A rootcard `fresh` instance (rootcard [KT-3]) does not carry private
+  data over. When an enrolled, unlocked device finds no `app.rootpass.seed` in the current instance, it offers to write
+  its `R` back ([RC-3] with its own `R`), after the user confirms. Without such a device and without `R` the stores
+  cannot be opened (THREAT_MODEL.md AR-P5).
+- **[RC-6]** **Instance changes.** A client stores the newest rootcard log it has verified for the identity (rootcard
+  [VER-4]). When it sees a newer instance than the one its device was last confirmed in, it requires the rootcard
+  password again (it re-reads `R`, checks the pin, and confirms the device at the server, [SRV-4]) before it unlocks.
+  A `restore` or `revoke` instance (rootcard [KT-3], [KT-8]) carries `R` over, so nothing else changes.
+- **[RC-7]** `R`, the rootcard password, the rootcard vault key and the account seed are erased from memory as soon as
+  the client has derived what it needs ([IMP-1]). A client keeps the account key only while it needs to sign a rootcard
+  login or proof.
+
+---
+
+## 4. Devices
+
+### 4.1 The device half
+
+- **[DEV-1]** Each device has a **device id**, 16 random bytes written `b64u`, and a device half `D` of 32 bytes. `D`
+  MUST be obtainable only on that device and only after **user verification** (biometrics, a device PIN or screen lock,
+  or a security key with its PIN). It is never written to storage in the clear, never synced and never exported.
+- **[DEV-2]** **Extension.** `D` is the output of the WebAuthn PRF extension (`prf`, from `hmac-secret`) of a passkey
+  created for the device, with `userVerification: "required"` and the evaluation input `first =
+  SHA-256(frame("rootpass/device/prf/v1", canonical({ "account": …, "device": … })))`. The PRF output is used as `D`
+  directly. A client MUST check that the authenticator reported user verification.
+- **[DEV-3]** **Extension fallback.** Where PRF is unavailable, a client MAY generate `D` at random and store it
+  encrypted under a non-extractable WebCrypto AES-GCM key kept in IndexedDB. This has no user verification and protects
+  only against copying the profile's files; such a device is marked `weak` in the head body ([HED-6]) and the client
+  shows it as weaker everywhere it lists devices.
+- **[DEV-4]** **Android.** `D` is 32 random bytes stored encrypted under an Android Keystore AES-256-GCM key that is not
+  exportable, requires user authentication for every use (`setUserAuthenticationParameters(0, BIOMETRIC_STRONG |
+  DEVICE_CREDENTIAL)`) and is invalidated on new biometric enrollment. StrongBox is used where the device has it.
+
+### 4.2 Device keys
+
+**[DEV-5]** From `R` and `D`, for the identity `account` and the device id `device`:
+```
+ctx         = canonical({ "account": account, "device": device })
+box_secret  = HKDF(R ‖ D, "", frame("rootpass/device/box/v1",  ctx))     X25519 secret → device "box"
+auth_seed   = HKDF(R ‖ D, "", frame("rootpass/device/auth/v1", ctx))     Ed25519 seed  → device "auth"
+```
+If `auth_seed` is unusable (rootcard [CRY-9]), the device draws a new device id and derives again, before it is
+enrolled.
+
+- **[DEV-6]** The device's public keys are `box` (`x25519:`) and `auth` (`ed25519:`). Neither can be computed from `R`
+  alone or from `D` alone. `auth` is registered at the server ([SRV-4]). `box` is **confidential**: it appears only
+  inside encrypted bodies ([HED-6]) and encrypted enrollment requests ([ENR-3]), never in the clear ([HED-12]).
+
+---
+
+## 5. The emergency kit
+
+### 5.1 Written form
+
+- **[KIT-1]** The kit code `K` is 32 bytes from a secure random generator. It is written like a rootcard recovery key
+  (rootcard §6.1): Crockford base32 of `K ‖ check`, where `check` is the first 2 bytes of
+  `SHA-256(frame("rootpass/kit/check/v1", K))`, in groups of four separated by `-`, prefixed `RP1-`. A client accepts it
+  case-insensitively with the substitutions of rootcard §3.2 and rejects a bad checksum → `bad_kit`.
+- **[KIT-2]** The kit is created at setup, shown once as printable text and a file, and confirmed by retyping two groups
+  chosen at random. It is the only way back when every device is lost (§8.3). The kit SHOULD be stored apart from the
+  rootcard recovery card, since the kit alone opens nothing but together with a rootcard password it opens everything
+  ([KIT-3]).
+
+### 5.2 Kit key
+
+- **[KIT-3]** `kit_secret = HKDF(K ‖ R, "", frame("rootpass/kit/box/v1", canonical({ "account": account })))`, an X25519
+  secret whose public key is the kit `box`. The kit box is the same for every store of the identity. Unlocking with the
+  kit needs `K`, `R` (the rootcard password) and a copy of the store.
+- **[KIT-4]** A new kit (after loss or exposure) replaces the kit wrap in every store and, if the old kit may be
+  exposed, rotates every store key (§10).
+
+---
+
+## 6. Stores and the head
+
+### 6.1 Structure
+
+```
+Head {
+  "v": 1,
+  "account": "<rootcard account id>",
+  "store":   "<b64u 16 random bytes>",
+  "epoch":   e,                                   1 … 2^32, increases by one at each store key rotation (§10)
+  "rev":     n,                                   1 … 2^32, increases by one at every change, across epochs
+  "prev":    "<b64u SHA-256 of the previous head>" | null,      null only at epoch 1, rev 1
+  "key":     "ed25519:<head key of this epoch>",
+  "rotated"?: "<signature by the previous epoch's head key, [ROT-2]>",           present if and only if epoch > 1
+  "keys": [ { "id": "<device id>", "kind": "device", "wrap": Wrap },     one per enrolled device
+            { "id": "kit", "kind": "kit", "wrap": Wrap } ],               zero or one
+  "body":    { "nonce": "<b64u 12 bytes>", "ct": "<b64u AES-256-GCM(body key, padded body) ‖ tag>" },
+  "sig":     "<Ed25519.sign(head key, frame("rootpass/head/v1", head without sig))>"
+}
+Wrap { "epk": "x25519:<ephemeral key>", "nonce": "<b64u 12 bytes>", "ct": "<b64u 48 bytes>" }
+```
+
+### 6.2 Hash, signature and chain
+
+- **[HED-1]** The hash of a head is `SHA-256(frame("rootpass/head/v1", head))`, over the whole head including `sig`.
+- **[HED-2]** `verify_head(head, previous)` performs, in order: schema (rootcard [CJ-11]) → `bad_field`,
+  `unsupported_version`; size ([LIM-1]) → `too_large`; `account` equals the expected identity → `account_mismatch`;
+  `store` equals the expected store → `store_mismatch`; the key list is valid ([HED-5]) → `bad_keys`; if `previous` is
+  given: `rev = previous.rev + 1` and `prev` is the hash of `previous` → `bad_chain`, and either `epoch =
+  previous.epoch` and `key = previous.key`, or `epoch = previous.epoch + 1` and `rotated` verifies ([ROT-2]) →
+  `bad_rotation`; `sig` verifies strictly with `key` → `bad_signature`.
+- **[HED-3]** **Monotonicity.** Every party that stores a head (each device, the server) keeps the newest one it has
+  verified and replaces it only with one that verifies against it ([HED-2] with `previous` = the stored head) → `stale`.
+  A device that is offered a head with a smaller `rev` than its own, or a different head with the same `rev`, rejects it:
+  `stale` for an older head, `fork` for a different one. A device never moves backwards and never switches to a fork.
+- **[HED-4]** A head with `rev` 2³² cannot be extended; the client rotates the store key first (§10), which does not
+  reset `rev`. *Note:* `rev` 2³² is unreachable in practice; the rule bounds the body key's use ([CRY-3]).
+
+### 6.3 Keys derived from the store key
+
+**[HED-7]** For the store `store` and the epoch `e`:
+```
+ctx        = canonical({ "account": account, "epoch": e, "store": store })
+head_seed  = HKDF(VK, "", frame("rootpass/head/key/v1", ctx))      Ed25519 seed → "key"
+body_key   = HKDF(VK, "", frame("rootpass/body/key/v1", ctx))      AES-256-GCM key
+```
+If `head_seed` is unusable (rootcard [CRY-9]), the creator of the epoch draws a new `VK`.
+
+*Rationale:* the head is signed with a key that only holders of `VK` can derive, so the server, the home and anyone who
+can sign in to the server cannot write a head that devices accept. A signature rather than a MAC lets the server check
+it too ([SRV-6]), so that it refuses writes from parties without `VK`.
+
+### 6.4 Keys and wraps
+
+- **[HED-5]** `keys` holds 1 to 32 entries with unique ids: zero or one entry of `kind` `kit` with id `kit`, and one
+  entry of `kind` `device` per enrolled device, whose id is a device id. There is at least one device entry. → `bad_keys`
+- **[HED-8]** **Wrapping** `VK` to an entry with box public key `B`, for the store `store`, the epoch `e` and the entry
+  id `id`, is rootcard [LCK-9] with its own label and context:
+  ```
+  e_k = 32 random bytes; E = X25519 public key of e_k  → wrap.epk
+  s   = X25519(e_k, B)                                    fails on all-zero output
+  wk  = HKDF(s, E ‖ B, frame("rootpass/wrap/v1", canonical({ "account": …, "epoch": e, "id": id, "store": store })))
+  wrap.ct = AES-256-GCM(wk, wrap.nonce, VK, aad = empty)  48 bytes
+  ```
+  **Unwrapping** with the secret `b` (whose public key `B` the unwrapping party computes itself): compute `s` →
+  `bad_key`; derive `wk`; decrypt → `unlock_failed`; the result is 32 bytes → `unlock_failed`; the head key derived
+  from it ([HED-7]) equals the head's `key` → `unlock_failed`; the body decrypts ([HED-10]) and lists the entry with
+  box `B` (`devices[id].box`, or `kit.box`) → `unlock_failed`.
+- **[HED-9]** A wrap is created fresh whenever its entry is added or the epoch changes. Wraps are never copied between
+  epochs or stores.
+
+### 6.5 Body
+
+- **[HED-6]** The body is the store's encrypted index:
+  ```
+  Body { "v": 1,
+         "name": "<1–64 characters>",
+         "devices": { "<device id>": { "label": "<1–64 characters>", "box": "x25519:…", "auth": "ed25519:…",
+                                       "by": "<device id that added it>" | "kit", "weak"?: true, "added": t }, ... },
+         "kit"?:    { "box": "x25519:…", "added": t },
+         "items":   { "<item id>": { "rev": r, "hash": "<b64u SHA-256 of the item record>" }, ... },
+         "folders"?: { "<folder id>": { "name": "<1–64 characters>" }, ... } }
+  ```
+  Every device in `keys` has an entry in `devices` and no other device does; `kit` is present if and only if `keys`
+  has a kit entry; every `box` and `auth` is a valid key of its type (rootcard [KEY-1]–[KEY-3]) → `bad_body`.
+- **[HED-12]** **Box keys are confidential.** Anyone who knows a device's or the kit's `box` could wrap a store key of
+  their own choosing to it and offer a store that the device would open. Box keys therefore appear only inside bodies
+  and encrypted enrollment requests, and a client never sends one in the clear. In addition, a device that finds a store
+  it has not held before (at the server or in an export) opens it only after the user confirms, showing the store's
+  name and which device created it, except during enrollment ([ENR-4]) or a kit unlock ([UNL-4]), when the user
+  expects the stores to appear. THREAT_MODEL.md T-P11.
+- **[HED-10]** The body's canonical form is padded ([PAD-1]) and encrypted as `body.ct = AES-256-GCM(body_key,
+  body.nonce, padded, aad)` with `aad = frame("rootpass/body/v1", head without body and sig)`. A failed tag or a
+  malformed body → `bad_body`.
+- **[HED-11]** A device accepts a store's items only as listed in the body of the newest head it has verified: an item
+  record whose hash does not match its entry → `bad_item`, a listed item that the source cannot supply → `incomplete`.
+  An item that is not listed does not exist.
+
+### 6.6 Padding
+
+- **[PAD-1]** A plaintext `p` (the canonical bytes of a body or an item) is padded to `be32(len(p)) ‖ p ‖ 0x00…`, of the
+  smallest size in the sequence 512, 1 024, 2 048, … (powers of two) that holds it, up to the limit of what is padded
+  ([LIM-1]). Unpadding reads the length, checks that it fits and that every padding byte is zero → `bad_padding`.
+  *Note:* padding hides lengths within a size class; the number of items and when they change are visible to whoever
+  stores the store (THREAT_MODEL.md AR-P3).
+
+---
+
+## 7. Items
+
+### 7.1 Record
+
+```
+ItemRecord { "v": 1, "store": "<store id>", "epoch": e, "id": "<b64u 16 random bytes>", "rev": r,
+             "nonce": "<b64u 12 bytes>", "ct": "<b64u AES-256-GCM(item key, padded item) ‖ tag>" }
+```
+
+- **[ITM-1]** An item's `rev` starts at 1 and increases with every change of the item. The record's hash, listed in the
+  body ([HED-6]), is `SHA-256(canonical(record))`.
+
+### 7.2 Encryption
+
+**[ITM-2]**
+```
+item_key = HKDF(VK, "", frame("rootpass/item/key/v1", canonical({ "account": …, "epoch": e, "id": id, "store": store })))
+ct       = AES-256-GCM(item_key, nonce, padded item, aad = frame("rootpass/item/v1", record without nonce and ct))
+```
+A failed tag → `bad_item`. Each encryption uses a fresh nonce.
+
+### 7.3 Contents
+
+- **[ITM-3]** The decrypted item has the schema `{ "v": 1, "type": <type>, "created": t, "modified": t, "folder"?:
+  "<folder id>", "favorite"?: true, "fields": { … } }`, with `type` one of `login`, `note`, `card`, `identity`,
+  `passkey`. The fields of each type are defined in [docs/ITEMS.md](../docs/ITEMS.md) (to be written in phase 2), which
+  becomes normative when it exists. Unknown types and fields are kept and synced unchanged but not shown. → `bad_item`
+  for a schema error.
+- **[ITM-4]** A `login` item's addresses are a list of `{ "url": "<absolute https URL, or http for a saved http site>",
+  "match": "origin" | "site" }`. `origin` (the default) matches scheme, host and port exactly; `site` matches the same
+  scheme and registrable domain (by the Public Suffix List the client ships). Autofill uses only these rules ([CLI-5]).
+- **[ITM-5]** Values are displayed only as text and never interpreted as HTML, script or a URL to load without the
+  user's action (compare rootcard [DAT-8]).
+
+---
+
+## 8. Unlocking
+
+### 8.1 Everyday unlock
+
+**[UNL-1]** A device unlocks in this order:
+1. Obtain `D` with user verification ([DEV-2]–[DEV-4]).
+2. Obtain `R`: decrypt the device's cached copy with `cache_key = HKDF(D, "", frame("rootpass/device/cache/v1",
+   canonical({ "account": …, "device": … })))` (AES-256-GCM, aad = empty), or, in strict mode or when no cache exists,
+   read it from the rootcard vault ([RC-2]) and check its pin ([RC-4]) → `seed_changed`.
+3. If online, fetch the identity's newest rootcard log and apply [RC-6].
+4. For each store: take the newest head the device holds ([HED-3]), derive the device box secret ([DEV-5]), unwrap `VK`
+   from the device's entry ([HED-8]) → `not_enrolled` if the entry is absent, decrypt the body ([HED-10]).
+5. Erase `R` and `D` from memory. Keep `VK` (and keys derived from it) only while the store is unlocked.
+
+### 8.2 Strict mode
+
+- **[UNL-2]** In **strict mode** the device keeps no cached `R`: every unlock reads `R` from the rootcard vault with the
+  rootcard password. A stolen device then holds `D` (behind user verification) and ciphertext, and nothing that opens a
+  store without the rootcard password. Strict mode needs the home to be reachable unless the device keeps a copy of the
+  rootcard vault, in which case it needs only the rootcard password.
+- **[UNL-3]** In everyday mode, the client still requires the rootcard password after an instance change ([RC-6]) and
+  after a period the user chooses (default and range: open question §17).
+
+### 8.3 Unlock with the kit
+
+**[UNL-4]** With every device lost, a new device: obtains `R` ([RC-2]); obtains the stores' newest heads and items from
+the server or an export file; parses the kit ([KIT-1]); derives `kit_secret` ([KIT-3]); unwraps `VK` from the `kit`
+entry; and enrolls itself in each store ([ENR-4]). Old devices stay in the heads until revoked (§10); the user SHOULD
+revoke the lost devices at once.
+
+---
+
+## 9. Enrolling a device
+
+Enrollment adds a device's entry to every store. It needs an enrolled, unlocked device (the **approver**), the new
+device (the **applicant**), and a channel the user controls between them.
+
+- **[ENR-1]** The applicant first obtains `R` with the rootcard password ([RC-2]) and derives its keys ([DEV-5]).
+- **[ENR-2]** One of the two devices shows an **enrollment code** `t`, 16 random bytes, as a QR code and as 26 Crockford
+  base32 characters; the user scans it or types it on the other device. `t` is valid for one enrollment and at most
+  10 minutes.
+- **[ENR-3]** The applicant sends the **enrollment request** `{ "v": 1, "account": …, "device": …, "box": …, "auth": …,
+  "label": … }`, encrypted with `AES-256-GCM(HKDF(t, "", frame("rootpass/enroll/key/v1", canonical({ "account": … }))),
+  nonce, canonical(request), aad = frame("rootpass/enroll/v1", canonical({ "account": … })))`, through the server's
+  mailbox ([SRV-8]) or any other channel. The approver decrypts it → `bad_enrollment`, checks `account` → `account_mismatch`,
+  and shows the label for the user to confirm.
+- **[ENR-4]** The approver (or the applicant itself, after a kit unlock [UNL-4]) adds a device entry with a fresh wrap
+  ([HED-8]) and a body entry to the newest head of each store, as a new head (`rev + 1`), and registers the device at
+  the server ([SRV-4]).
+
+*Rationale:* the code travels over a channel the server does not see, so the server cannot substitute its own device
+key. A short authentication string compared by the user would also work, but a 128-bit code needs no commitment scheme
+and cannot be ground offline.
+
+---
+
+## 10. Revoking a device and rotating the store key
+
+- **[ROT-1]** **Revoking** a device removes its entry and rotates the store key in the same new head: a new random `VK`,
+  `epoch + 1`, the head key of the new epoch, fresh wraps for the remaining entries, and every item re-encrypted under
+  the new epoch's item keys with fresh nonces (their item `rev` does not change). The device is also removed at the
+  server ([SRV-4]). A revoked device that kept the old `VK` can still read the items as they were before the rotation;
+  the client SHOULD suggest changing the passwords it considers most sensitive.
+- **[ROT-2]** A head that starts a new epoch carries `rotated = Ed25519.sign(previous head key,
+  frame("rootpass/rotate/v1", canonical({ "account": …, "epoch": e, "key": "<new head key>", "prev": "<hash of the
+  previous head>", "store": … })))`. It verifies with the previous head's `key` → `bad_rotation`. A device or server
+  therefore accepts a new head key only from a holder of the old one.
+- **[ROT-3]** A rotation is also made after a kit is replaced because it may be exposed ([KIT-4]) and whenever the user
+  asks.
+
+*Note:* a stolen device that still holds `VK` could race the owner with a rotation of its own. The server accepts the
+first head that extends its own ([SRV-6]); the owner sees `fork` and must create a new store from a device it trusts.
+THREAT_MODEL.md AR-P2.
+
+---
+
+## 11. Sync server
+
+### 11.1 Role
+
+- **[SRV-1]** `rootpassd` stores, per identity, the newest head of each store and the item records that head lists, and
+  relays enrollment requests. It sees ciphertext, public keys, sizes in padded classes, item counts and times. It holds
+  no key that decrypts or signs anything a device accepts.
+- **[SRV-2]** The server SHOULD be run by another operator than the identity's home, so that reaching plaintext takes
+  the server's storage, the home's knowledge of the rootcard password and an enrolled device's `D` (THREAT_MODEL.md).
+
+### 11.2 Sign-in
+
+- **[SRV-3]** **First sign-in of a device** uses a rootcard proof (rootcard §14): the server issues a 32-byte random
+  challenge valid for 60 s and once; the device sends the identity's newest rootcard log and an account proof with that
+  challenge and `recipient` equal to the server's origin (rootcard [PRF-3]). The server verifies the log (rootcard
+  [VER-4]: it keeps the newest it has seen and rejects older ones) and the proof (rootcard [PRF-4]) → their codes.
+- **[SRV-4]** In the same request the device registers its `auth` key and its id. The server keeps, per identity, the
+  devices registered in the identity's **current rootcard instance**. When the server learns of a newer instance, it
+  drops every registration and every session of the identity; each device then signs in again with a rootcard proof
+  ([RC-6]). Removing a device at the server needs a session ([SRV-5]).
+- **[SRV-5]** **Later sign-ins** use the device's auth key: the device signs `frame("rootpass/server/login/v1", canonical({
+  "account": …, "device": …, "nonce": …, "url": "<server origin as connected>" }))` over a fresh single-use challenge.
+  The server checks the challenge, that `url` is its own origin, that the device is registered, and the signature →
+  `unauthorized`. It opens a session bound to the identity, the device and the current rootcard instance.
+
+### 11.3 Storage
+
+- **[SRV-6]** **Writing a head.** With a session, a device sends a head, the set `present` ([SRV-7]) and the item
+  records that are new or changed. The server accepts it only if, for a new store, `epoch = 1`, `rev = 1`, `prev =
+  null` and the store id is unused for the identity, and otherwise the head verifies against the stored head ([HED-2],
+  including `sig` and `rotated`) → `stale`, `bad_chain`, `bad_rotation`, `bad_signature`. Every included record names
+  the store and the head's epoch → `bad_item`. The server stores the head and the records atomically. When the device
+  is behind, it answers `stale` together with its newest head.
+- **[SRV-7]** Since the body is encrypted, the server cannot tell which item records a head lists. A head write
+  therefore also carries, in the clear, the set of item ids the head lists (`present`). The server keeps exactly those
+  records and deletes the rest. A device checks every head it receives against the records it receives ([HED-11]); a
+  server that lies about `present` can only withhold or delete, which devices detect (`incomplete`) and repair from
+  their own copy.
+- **[SRV-8]** **Mailbox.** A session may post an enrollment request (opaque bytes, at most 4 KiB) to a mailbox named by
+  `SHA-256(frame("rootpass/enroll/key/v1", t))`; the other device fetches it by the same name. A mailbox holds one
+  message and expires after 10 minutes.
+- **[SRV-9]** **Deleting a store** needs a session and `Ed25519.sign(head key, frame("rootpass/server/delete/v1",
+  canonical({ "account": …, "rev": <current rev>, "store": … })))`. Deleting the identity's data at the server needs a
+  session and a fresh rootcard proof.
+- **[SRV-10]** The server rate limits challenges and sign-ins per identity and per address, enforces quotas per identity
+  (open question §17) and never logs request bodies.
+
+---
+
+## 12. Export and import
+
+- **[EXP-1]** An **export file** holds, for each store, its newest head and every item record it lists, as canonical JSON
+  `{ "v": 1, "kind": "rootpass-export", "account": …, "created": t, "stores": [ { "head": …, "items": [ … ] } ] }`. It
+  is already encrypted, holds no `R`, `D` or `K`, and is opened like a server copy ([UNL-4]). A device imports a store
+  from it only by [HED-3]: an export never rolls a device back.
+- **[EXP-2]** In local-only mode (no server), a client reminds the user to export regularly and shows when the last
+  export was made, since the devices and the export files are the only copies.
+- **[EXP-3]** **Plaintext export** (CSV or JSON for another password manager) is allowed only after the rootcard password
+  is entered again, and the client warns that the file is unprotected.
+- **[EXP-4]** **Import** from Proton Pass, Bitwarden, KeePass (KDBX) and Chrome CSV creates new items; the parsers are
+  fuzzed and refuse files over [LIM-1]'s import limit. `rootpass/export/v1` is reserved for a password-protected export
+  format (open question §17).
+
+---
+
+## 13. Clients
+
+- **[CLI-1]** The cores do no I/O, read no clock and draw no randomness themselves; time and random bytes are passed in
+  (as rootcard [IMP-1]). Format and cryptography exist once, in `crates/rootpass`, used by the extension through WASM
+  and by Android through UniFFI.
+- **[CLI-2]** A client never loads code from a server at run time. The extension's pages are its own; the rootcard
+  password and the kit code are typed only there, never into a web page or a content script.
+- **[CLI-3]** Keys are kept only in memory and only while a store is unlocked; WebCrypto keys are imported
+  non-extractable. The client locks after an idle time and when the screen locks, and erases `VK` and derived keys.
+- **[CLI-4]** Copied secrets are cleared from the clipboard after 30 seconds by default. The Android app sets
+  `FLAG_SECURE` on every screen that shows a secret.
+- **[CLI-5]** **Autofill** fills only after a user action (a click in the client's own UI or a keyboard shortcut), only in
+  the top-level frame or a frame of the same origin as the item's address ([ITM-4]), only into visible fields, and never
+  on a page whose origin does not match. It never fills a page loaded over http unless the item's address is http.
+- **[CLI-6]** The extension requests the fewest permissions that autofill needs and declares a strict content security
+  policy without remote code.
+- **[CLI-7]** Every comparison of secrets is constant-time (rootcard [IMP-4]). Nothing that failed verification is used,
+  stored or shown as valid (rootcard [IMP-5]).
+
+- **[IMP-1]** Secrets (`R`, `D`, `K`, `VK`, derived keys, decrypted items, the rootcard password and account seed) are
+  erased from memory as soon as they are no longer needed (rootcard [IMP-2]).
+
+---
+
+## 14. Limits
+
+- **[LIM-1]**
+
+  | What | Limit |
+  |---|---|
+  | Head, canonical | 64 KiB |
+  | Padded body | 1 MiB |
+  | Items per store | 10 000 |
+  | Padded item | 64 KiB (attachments are v2) |
+  | Entries in `keys` | 32 |
+  | Stores per identity | 64 |
+  | Enrollment code lifetime | 10 min |
+  | Server challenge lifetime | 60 s |
+  | Import file | 64 MiB |
+
+---
+
+## 15. Error codes
+
+Codes that rootcard defines (rootcard §20) keep their meaning when rootpass reports them. rootpass adds:
+
+| Code | Meaning |
+|---|---|
+| `bad_seed` | `app.rootpass.seed` has the wrong shape |
+| `seed_changed` | `R` read from the rootcard vault does not match the device's pin |
+| `bad_kit` | The kit code has a bad checksum or format |
+| `store_mismatch` | A head names another store |
+| `bad_keys` | The key list of a head is invalid |
+| `bad_chain` | A head does not extend the previous one |
+| `bad_rotation` | A new epoch is not signed by the previous head key |
+| `stale` | A head is older than one already held |
+| `fork` | Two different heads with the same `rev` or neither extending the other |
+| `bad_body` | The body fails to decrypt or is malformed |
+| `bad_item` | An item record fails to decrypt, is malformed or does not match its hash |
+| `bad_padding` | Padding is malformed |
+| `incomplete` | A listed item is missing |
+| `not_enrolled` | The device has no entry in the head |
+| `bad_enrollment` | An enrollment request fails to decrypt or is malformed |
+| `unlock_failed` | A wrap does not open |
+
+---
+
+## 16. Test vectors
+
+`spec/vectors/` will hold vectors generated by `crates/rootpass` for every derivation, wrap, head, item and reject case
+in this document, in the shape rootcard uses. They are added in phase 2 together with the core.
+
+---
+
+## 17. Open questions *(informative)*
+
+1. **Strict mode as default?** In strict mode a stolen device yields nothing without the rootcard password; everyday mode is what most users expect. The draft makes everyday mode the default (§8).
+2. **Re-entry interval** for the rootcard password in everyday mode: a default and a range.
+3. **Enrollment without a server** in local-only mode: a request in a QR code shown by the applicant and scanned by the
+   approver works only when the approver has a camera.
+4. **Concurrent edits.** The server serializes heads; a device that gets `stale` rebases its changes on the newest head.
+   Per-item `rev` lets it merge; the rule for two edits of the same item (keep both, newest wins) is to be decided.
+5. **Quotas and retention** at the server, and whether it keeps old heads for recovery from a mistaken delete.
+6. **Password-protected export** (`rootpass/export/v1`): useful as a backup that needs neither `R` nor a device, but it
+   reintroduces an offline-guessable secret. Undecided.
+7. **A rootcard rule for private keys only the owning application can read** would make `R` unreadable by other
+   applications and lower the weight on `D`. To propose to rootcard if wanted.
+8. **WebAuthn PRF from an extension page** in Chrome and Edge is to be verified in phase 1 ([DEV-2], [DEV-3]).
