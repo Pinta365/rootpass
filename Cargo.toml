@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/rootpass"]
+members = ["crates/rootpass", "crates/rootpass-wasm"]
 exclude = ["fuzz"]
 
 [workspace.package]

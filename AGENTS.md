@@ -17,6 +17,7 @@ cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo deny check
+(cd apps/extension && sh scripts/build-wasm.sh && npm test && node test/browser.mjs)   # needs wasm-bindgen-cli 0.2.130, Chrome
 ```
 
 Run them before every commit. CI runs them too.

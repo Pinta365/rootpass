@@ -616,4 +616,5 @@ uses, are added before a second implementation exists.
    reintroduces an offline-guessable secret. Undecided.
 7. **A rootcard rule for private keys only the owning application can read** would make `R` unreadable by other
    applications and lower the weight on `D`. To propose to rootcard if wanted.
-8. **WebAuthn PRF from an extension page** in Chrome and Edge is to be verified in phase 1 ([DEV-2], [DEV-3]).
+8. **WebAuthn PRF from an extension page** works in Chrome with a virtual authenticator ([DEV-2]); Edge and real
+   authenticators are still to be checked, and [DEV-3] stays as the fallback until they are.
