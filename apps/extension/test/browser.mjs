@@ -75,6 +75,11 @@ try {
   const exited = new Promise((r) => chrome.once('exit', r));
   chrome.kill();
   await exited;
-  rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+  // Chrome's helper processes can still be writing to the profile; its cleanup is best effort and not a result.
+  try {
+    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  } catch (e) {
+    console.log(`note - temporary profile not removed: ${e.code}`);
+  }
 }
 process.exit(failed ? 1 : 0);
