@@ -38,6 +38,12 @@
       <p class="sub">Removing a device gives this store a new key and re-encrypts every item, so the device cannot read
         anything changed from now on. It keeps what it has already seen: change the passwords that matter most.</p>
     </details>
+    <details id="backup">
+      <summary>Backup <span id="backup-state" class="sub"></span></summary>
+      <p class="sub">An export file holds your stores encrypted, as the server does. With it, your rootcard password and
+        your emergency kit you can recover everything, even without a server.</p>
+      <button type="button" id="export">Download export file</button>
+    </details>
     <details id="sync">
       <summary>Sync <span id="sync-state" class="sub"></span></summary>
       <form id="connect">

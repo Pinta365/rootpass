@@ -2,7 +2,7 @@
 // (1) the popup loads the core under the extension's CSP and (2) WebAuthn PRF works from an extension page with a
 // virtual authenticator ([DEV-2]). Usage: node test/browser.mjs [path to chrome]. Needs scripts/build-wasm.sh first.
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -259,6 +259,33 @@ try {
           f.server.value = ${JSON.stringify(syncUrl)}; f.kit.value = ${JSON.stringify(wrongKit)}; f.requestSubmit(); })()`);
         const bad = await d.waitFor(tabD, "/failed/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 60000);
         check('a wrong kit is refused', /bad_kit/.test(bad ?? ''), bad);
+
+        // Export ([EXP-1]) and recovery from the file alone, without a server ([UNL-4]).
+        const downloads = mkdtempSync(join(tmpdir(), 'rootpass-dl-'));
+        await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads });
+        await evaluate(tab, "document.getElementById('export').click()");
+        let file;
+        for (let i = 0; i < 40 && !file; i++) {
+          await sleep(250);
+          file = readdirSync(downloads).find((n) => n.startsWith('rootpass-export-') && n.endsWith('.json'));
+        }
+        check('the vault downloads an export file', !!file, file ?? 'none');
+        if (file) {
+          await d.evaluate(tabD, `(() => { const f = document.getElementById('signin');
+            f.kit.value = ${JSON.stringify(kit)}; f.server.value = ''; f.label.value = 'From file';
+            f.password.value = ${JSON.stringify(password)}; document.getElementById('status').textContent = ''; })()`);
+          const { root } = await d.send('DOM.getDocument', {}, tabD);
+          const { nodeId } = await d.send('DOM.querySelector', { nodeId: root.nodeId, selector: 'input[name=file]' }, tabD);
+          await d.send('DOM.setFileInputFiles', { nodeId, files: [join(downloads, file)] }, tabD);
+          await d.evaluate(tabD, "document.getElementById('signin').requestSubmit()");
+          const fromFile = await d.waitFor(tabD, "/Recovered|failed/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 60000);
+          check('a new browser recovers from the export file', /Recovered 1 store/.test(fromFile ?? ''), fromFile);
+          await d.send('Page.navigate', { url: `chrome-extension://${idD}/src/vault.html` }, tabD);
+          await sleep(1500);
+          await d.evaluate(tabD, "document.getElementById('unlock').requestSubmit()");
+          const dItems = await d.waitFor(tabD, `!document.getElementById('open').hidden && ${listing}`);
+          check('the browser recovered from the file reads the items', dItems === afterRotation, dItems);
+        }
       } else {
         console.log('skip - sync: set ROOTPASS_TEST_SERVER to a rootpassd origin');
       }

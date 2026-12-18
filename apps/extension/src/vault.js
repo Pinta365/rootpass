@@ -9,6 +9,7 @@ import { TYPES, buildItem, compare, firstUrl, isConflict, matches, noteIsSecret 
 import { itemMatches, originOf } from './autofill.js';
 import { SyncError, finishRevocations, markDirty, rotateStore, server, syncStore } from './sync.js';
 import * as db from './db.js';
+import { canonicalString } from './vendor/rootcard/src/index.js';
 
 const $ = (id) => document.getElementById(id);
 const status = (t) => { $('status').textContent = t; };
@@ -244,6 +245,7 @@ $('unlock').addEventListener('submit', async (ev) => {
     renderDevices();
     touch();
     await showSync();
+    await showBackup();
     scheduleSync(0);
   } catch (e) {
     lock();
@@ -447,6 +449,39 @@ $('enroll-approve').addEventListener('click', async () => {
   } finally {
     t.fill(0);
   }
+});
+
+// Export ([EXP-1], [EXP-2]): every store's head, its known epoch records and its records, already encrypted.
+async function showBackup() {
+  const last = await db.get('meta', 'lastExport');
+  const cfg = await db.get('meta', 'sync');
+  const days = last ? Math.floor((Date.now() / 1000 - last) / 86400) : undefined;
+  $('backup-state').textContent = last ? `last export ${days === 0 ? 'today' : `${days} days ago`}` : 'never exported';
+  // [EXP-2]: without a server the devices and export files are the only copies.
+  if (!cfg?.registered && (days === undefined || days > 30)) {
+    $('backup').open = true;
+    $('backup-state').textContent += ': no server copy, export now';
+  }
+}
+
+$('export').addEventListener('click', async () => {
+  const account = JSON.parse(store.head()).account;
+  const stores = [];
+  for (const head of await db.all('heads')) {
+    const h = JSON.parse(head);
+    const items = (await db.all('records')).map((r) => JSON.parse(r)).filter((r) => r.store === h.store);
+    stores.push({ head: h, epochs: (await db.get('epochs', h.store)) ?? [], items });
+  }
+  const bytes = core.exportBuild(account, now(), canonicalString(stores));
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `rootpass-export-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  await db.put('meta', 'lastExport', now());
+  await showBackup();
+  status('Export file downloaded. Keep it with your other backups; it is encrypted.');
 });
 
 $('lock').addEventListener('click', () => { lock(); status('Locked.'); });

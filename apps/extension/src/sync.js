@@ -169,6 +169,9 @@ export async function syncStore(api, ctx) {
     }
     const remoteHead = canonicalString(remote.head);
     const epochs = canonicalString(remote.epochs);
+    // Epoch records are public; keep them for export files ([EXP-1]).
+    const known = (await db.get('epochs', storeId)) ?? [];
+    if (remote.epochs.length > known.length) await db.put('epochs', storeId, remote.epochs);
     const remoteRecords = new Map(remote.records.map((r) => [r.id, canonicalString(r)]));
     const remoteRevs = new Map(remote.records.map((r) => [r.id, `${r.epoch}/${r.rev}`]));
     if (remoteHead === local) {

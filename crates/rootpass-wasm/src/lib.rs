@@ -383,3 +383,60 @@ pub fn enrollment_open(t: &[u8], account: &str, request: &[u8]) -> Result<String
 pub fn enrollment_mailbox(t: &[u8]) -> Result<Vec<u8>, JsError> {
     Ok(rootpass::enroll::mailbox(&arr(t)?).to_vec())
 }
+
+/// Build an export file ([EXP-1]) from `[{head, epochs, items}]` (a JSON array: each head as JSON, the epoch records
+/// 2 … head epoch − 1 that the device knows, and the item records the head lists). Returns the file's bytes.
+#[wasm_bindgen(js_name = exportBuild)]
+pub fn export_build(account: &str, created: f64, stores: &str) -> Result<Vec<u8>, JsError> {
+    let list = json(stores)?;
+    let mut out = Vec::new();
+    for s in list.as_array().ok_or_else(bad_field)? {
+        let m = s.as_object().ok_or_else(bad_field)?;
+        let get = |k: &str| m.get(k).ok_or_else(bad_field);
+        let head = Head::from_value(get("head")?).map_err(err)?;
+        let epochs = parse_epochs(&to_string(get("epochs")?))?
+            .into_iter()
+            .filter(|e| e.epoch < head.epoch)
+            .collect();
+        let items = get("items")?
+            .as_array()
+            .ok_or_else(bad_field)?
+            .iter()
+            .map(|v| ItemRecord::from_value(v).map_err(err))
+            .collect::<Result<_, _>>()?;
+        out.push(rootpass::export::ExportedStore { head, epochs, items });
+    }
+    Ok(rootpass::export::build(account, created as i64, &out))
+}
+
+/// Parse an export file for `account` ([EXP-1]). Returns `{created, stores: [{head, epochs, items}]}` as canonical
+/// JSON; heads are parsed, not verified: verify each with [`verify_head`] before use ([HED-3]).
+#[wasm_bindgen(js_name = exportParse)]
+pub fn export_parse(bytes: &[u8], account: &str) -> Result<String, JsError> {
+    let (created, stores) = rootpass::export::parse(bytes, account).map_err(err)?;
+    let list: Vec<Value> = stores
+        .iter()
+        .map(|s| {
+            rootcard::json::Map::new()
+                .with("head", s.head.to_map())
+                .with(
+                    "epochs",
+                    s.epochs
+                        .iter()
+                        .map(rootpass::head::EpochRecord::to_value)
+                        .collect::<Vec<_>>(),
+                )
+                .with(
+                    "items",
+                    s.items.iter().map(|i| i.to_map().into()).collect::<Vec<Value>>(),
+                )
+                .into()
+        })
+        .collect();
+    Ok(to_string(
+        &rootcard::json::Map::new()
+            .with("created", created)
+            .with("stores", list)
+            .into(),
+    ))
+}

@@ -73,7 +73,9 @@ The spec comes before the code, and no real passwords go in before an external r
    - [x] Recovery with the kit in the extension ([UNL-4], [KIT-3]): a new browser opens every store on the server with
      `K ‖ R`, enrolls itself ([ENR-4]) and uploads; the kit wrap survives rotations; tested with a third browser and a
      mistyped kit
-   - [ ] Recovery from an export file without a server; replacing the kit ([KIT-4])
+   - [x] Export file from the vault ([EXP-1]) with a reminder when there is no server copy ([EXP-2]); recovery from
+     the file alone ([UNL-4]); wasm `exportBuild`/`exportParse`; tested end to end
+   - [ ] Import of an export file into an existing device ([HED-3]); replacing the kit ([KIT-4])
    - [ ] QR codes for the enrollment code; enrollment without a server (SPEC §17 question 3)
    - [ ] A durable store for many identities (the state file is rewritten whole on every change)
 5. **Android app.** The same core through UniFFI, autofill, enrollment by QR.

@@ -14,8 +14,9 @@ for (const r of document.querySelectorAll('input[name=mode]')) {
   r.addEventListener('change', () => {
     const mode = document.querySelector('input[name=mode]:checked').value;
     $('server-row').hidden = mode === 'new';
-    $('signin').elements.server.required = mode !== 'new';
+    $('signin').elements.server.required = mode === 'join';
     $('kit-row').hidden = mode !== 'recover';
+    $('file-row').hidden = mode !== 'recover';
     $('signin').elements.kit.required = mode === 'recover';
   });
 }
@@ -74,17 +75,16 @@ async function join(core, api, device, account, label) {
 }
 
 /**
- * Recover with the kit ([UNL-4]): open every store on the server with `K ‖ R` ([KIT-3]), enroll this device in it
- * ([ENR-4]) and upload the new head. Returns the number of stores recovered.
+ * Recover with the kit ([UNL-4]): open every store of `copies` (from the server or an export file, [EXP-1]) with
+ * `K ‖ R` ([KIT-3]), enroll this device in it ([ENR-4]) and, with a server, upload the new head. Returns the number of
+ * stores recovered.
  */
-async function recover(core, api, device, account, label, kit, r) {
-  const { stores } = await api.call('GET', '/stores');
+async function recover(core, api, copies, device, account, label, kit, r) {
   let n = 0;
-  for (const { store: sid } of stores) {
-    const remote = await api.call('GET', `/stores/${sid}`);
-    const head = canonicalString(remote.head);
-    const epochs = canonicalString(remote.epochs);
-    core.verifyHead(head, '', epochs, account, unb64(sid)); // first contact ([HED-2])
+  for (const copy of copies) {
+    const head = canonicalString(copy.head);
+    const sid = copy.head.store;
+    core.verifyHead(head, '', canonicalString(copy.epochs), account, unb64(sid)); // first contact ([HED-2])
     let store;
     try {
       store = core.Store.openWithKit(head, kit, r, account);
@@ -94,25 +94,26 @@ async function recover(core, api, device, account, label, kit, r) {
     }
     const listed = JSON.parse(store.body()).items;
     const records = new Map();
-    for (const rec of remote.records) {
+    for (const rec of copy.records) {
       if (!listed[rec.id]) continue;
       const c = canonicalString(rec);
       store.read(c); // [HED-11]
       records.set(rec.id, c);
     }
-    if (records.size !== Object.keys(listed).length) throw new Error('The server copy is incomplete.');
+    if (records.size !== Object.keys(listed).length) throw new Error('The copy is incomplete.');
     // Enroll this device as after an approval, without an approver ([ENR-4]: `by` empty after a kit unlock).
     const t = core.enrollmentCode(random);
     store.addDevice(t, device.enrollmentRequest(t, account, label, false, random), new Uint8Array(), now(), random);
     t.fill(0);
     const next = store.commit(random);
-    await api.call('PUT', `/stores/${sid}`, {
-      head: JSON.parse(next), present: Object.keys(listed), records: [],
-    });
+    if (api) {
+      await api.call('PUT', `/stores/${sid}`, { head: JSON.parse(next), present: Object.keys(listed), records: [] });
+      await db.put('meta', `base:${sid}`, next);
+    }
     store.free();
     for (const [id, c] of records) await db.put('records', `${sid}/${id}`, c);
     await db.put('heads', sid, next);
-    await db.put('meta', `base:${sid}`, next);
+    await db.put('epochs', sid, copy.epochs);
     await db.put('meta', `dirty:${sid}`, {});
     n++;
   }
@@ -145,18 +146,35 @@ $('signin').addEventListener('submit', async (ev) => {
     await db.put('meta', 'identity', { account: session.account, handle: f.get('handle'), home: session.home });
 
     if (f.get('mode') === 'recover') {
-      core.kitBox(f.get('kit').trim(), r, session.account); // [KIT-1]: a mistyped kit fails here, before any write
-      const api = server(f.get('server').trim());
-      await api.register(session, device); // [SRV-3]
-      await db.put('meta', 'sync', { url: api.origin, registered: true });
+      const kit = f.get('kit').trim();
+      core.kitBox(kit, r, session.account); // [KIT-1]: a mistyped kit fails here, before any write
+      const file = f.get('file');
+      let api;
+      let copies;
+      if (file && file.size > 0) {
+        // [EXP-1]: an export file is opened like a server copy.
+        const parsed = JSON.parse(core.exportParse(new Uint8Array(await file.arrayBuffer()), session.account));
+        copies = parsed.stores.map((x) => ({ head: x.head, epochs: x.epochs, records: x.items }));
+      } else {
+        if (!f.get('server').trim()) throw new Error('Choose the sync server or an export file.');
+        api = server(f.get('server').trim());
+        await api.register(session, device); // [SRV-3]
+        await db.put('meta', 'sync', { url: api.origin, registered: true });
+        const { stores } = await api.call('GET', '/stores');
+        copies = [];
+        for (const { store: sid } of stores) {
+          const remote = await api.call('GET', `/stores/${sid}`);
+          copies.push({ head: remote.head, epochs: remote.epochs, records: remote.records });
+        }
+      }
       await session.close(); // [RC-7]
       session = undefined;
       status('Recovering your stores…');
-      const n = await recover(core, api, device, meta.account, meta.label, f.get('kit').trim(), r);
+      const n = await recover(core, api, copies, device, meta.account, meta.label, kit, r);
       ev.target.kit.value = '';
-      await api.logout();
+      await api?.logout();
       device.free();
-      if (n === 0) throw new Error('No store on that server opens with this kit.');
+      if (n === 0) throw new Error('No store in that copy opens with this kit.');
       status(`Recovered ${n} store${n === 1 ? '' : 's'}. Open rootpass and remove the lost devices under Devices.`);
       $('signin').hidden = true;
       return;
