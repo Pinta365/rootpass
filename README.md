@@ -35,10 +35,10 @@ only padded ciphertext, and cannot roll a store back or forge a change without t
 spec/                 SPEC.md, vectors/ (from phase 2)
 docs/                 plan, architecture, threat model
 crates/rootpass       core: format, cryptography, sync logic. No I/O
-crates/rootpass-wasm  binding for the extension (phase 3)
+crates/rootpass-wasm  binding for the extension
 crates/rootpass-ffi   UniFFI binding for Android (phase 5)
 crates/rootpass-server  the sync server, binary rootpassd (phase 4)
-apps/extension        Chrome/Edge, Manifest V3, TypeScript (phase 3)
+apps/extension        Chrome/Edge, Manifest V3, plain ES modules (skeleton)
 apps/android          Kotlin, Jetpack Compose (phase 5)
 ```
 

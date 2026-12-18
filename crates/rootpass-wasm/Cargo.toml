@@ -1,0 +1,24 @@
+[package]
+name = "rootpass-wasm"
+description = "WebAssembly binding of the rootpass core for the browser extension (not published)"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rootpass = { path = "../rootpass" }
+rootcard = { version = "0.3.6", default-features = false, features = ["vault"] }
+zeroize = { version = "1.9.1", default-features = false, features = ["alloc"] }
+# The JS boundary. js-sys only for the caller's randomness callback (crypto.getRandomValues), so the core draws none.
+wasm-bindgen = "=0.2.130"
+js-sys = "0.3.107"
+
+[lints]
+workspace = true

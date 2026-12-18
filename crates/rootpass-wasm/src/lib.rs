@@ -1,0 +1,398 @@
+//! WebAssembly binding of the rootpass core for the extension ([CLI-1]). Structures cross the boundary as canonical
+//! JSON strings and bytes as `Uint8Array`. Randomness comes from a JS callback that fills a `Uint8Array`
+//! (`crypto.getRandomValues`); time is a parameter. Errors are thrown as `Error` whose message is the stable code.
+
+#![forbid(unsafe_code)]
+
+use rootcard::json::{Value, canonical, canonical_map, parse_json};
+use rootpass::device::DeviceKeys;
+use rootpass::head::Head;
+use rootpass::item::ItemRecord;
+use rootpass::store::{NewDevice, OpenStore};
+use wasm_bindgen::prelude::*;
+use zeroize::Zeroizing;
+
+fn err(e: rootpass::Error) -> JsError {
+    JsError::new(e.code())
+}
+
+fn bad_field() -> JsError {
+    err(rootcard::Error::BadField.into())
+}
+
+/// The caller's random source.
+struct JsRandom<'a>(&'a js_sys::Function);
+
+impl rootpass::Random for JsRandom<'_> {
+    fn fill(&mut self, out: &mut [u8]) {
+        let buf = js_sys::Uint8Array::new_with_length(out.len() as u32);
+        // A callback that throws leaves `out` all zero; the result is checked below.
+        let _ = self.0.call1(&JsValue::NULL, &buf);
+        buf.copy_to(out);
+        buf.fill(0, 0, out.len() as u32);
+    }
+}
+
+/// Fails if the callback returned nothing random (all zero for 16 bytes or more), rather than using zero keys.
+fn checked<'a>(f: &'a js_sys::Function) -> Result<JsRandom<'a>, JsError> {
+    let mut probe = [0u8; 32];
+    rootpass::Random::fill(&mut JsRandom(f), &mut probe);
+    if probe.iter().all(|b| *b == 0) {
+        return Err(JsError::new("bad_random"));
+    }
+    Ok(JsRandom(f))
+}
+
+fn arr<const N: usize>(b: &[u8]) -> Result<[u8; N], JsError> {
+    b.try_into().map_err(|_| bad_field())
+}
+
+fn secret32(b: &[u8]) -> Result<Zeroizing<[u8; 32]>, JsError> {
+    Ok(Zeroizing::new(arr::<32>(b)?))
+}
+
+fn json(s: &str) -> Result<Value, JsError> {
+    parse_json(s.as_bytes()).map_err(|e| err(e.into()))
+}
+
+fn to_string(v: &Value) -> String {
+    String::from_utf8(canonical(v)).unwrap_or_default()
+}
+
+fn head_from(s: &str) -> Result<Head, JsError> {
+    Head::parse(s.as_bytes()).map_err(err)
+}
+
+fn record_from(s: &str) -> Result<ItemRecord, JsError> {
+    ItemRecord::from_value(&json(s)?).map_err(err)
+}
+
+/// A device's keys, derived from `R ‖ D` ([DEV-5]). Free it (`free()`) as soon as the store is open.
+#[wasm_bindgen]
+pub struct Device(DeviceKeys);
+
+#[wasm_bindgen]
+impl Device {
+    /// Set up a new device: draws its id ([DEV-5]).
+    pub fn create(r: &[u8], d: &[u8], account: &str, random: &js_sys::Function) -> Result<Device, JsError> {
+        DeviceKeys::new_device(&*secret32(r)?, &*secret32(d)?, account, &mut checked(random)?)
+            .map(Device)
+            .map_err(err)
+    }
+
+    /// Derive the keys of an existing device.
+    pub fn derive(r: &[u8], d: &[u8], account: &str, id: &[u8]) -> Result<Device, JsError> {
+        DeviceKeys::derive(&*secret32(r)?, &*secret32(d)?, account, arr(id)?)
+            .map(Device)
+            .map_err(err)
+    }
+
+    /// The device id.
+    #[wasm_bindgen(getter)]
+    pub fn id(&self) -> Vec<u8> {
+        self.0.id.to_vec()
+    }
+
+    /// The box public key. Confidential ([HED-12]): never send it in the clear.
+    #[wasm_bindgen(getter, js_name = boxPublic)]
+    pub fn box_public(&self) -> Vec<u8> {
+        self.0.box_public.to_vec()
+    }
+
+    /// The auth public key, registered at the server ([SRV-4]).
+    #[wasm_bindgen(getter, js_name = authPublic)]
+    pub fn auth_public(&self) -> Vec<u8> {
+        self.0.auth_public.to_vec()
+    }
+
+    /// Sign a server sign-in challenge ([SRV-5]).
+    #[wasm_bindgen(js_name = signLogin)]
+    pub fn sign_login(&self, account: &str, nonce: &[u8], url: &str) -> Result<Vec<u8>, JsError> {
+        Ok(self
+            .0
+            .sign(&rootpass::server::login_input(account, &self.0.id, &arr(nonce)?, url))
+            .to_vec())
+    }
+
+    /// An enrollment request for this device under code `t` ([ENR-3]).
+    #[wasm_bindgen(js_name = enrollmentRequest)]
+    pub fn enrollment_request(
+        &self,
+        t: &[u8],
+        account: &str,
+        label: &str,
+        weak: bool,
+        random: &js_sys::Function,
+    ) -> Result<Vec<u8>, JsError> {
+        let d = NewDevice {
+            id: self.0.id,
+            box_public: self.0.box_public,
+            auth_public: self.0.auth_public,
+            label: label.into(),
+            weak,
+        };
+        rootpass::enroll::seal_request(&arr(t)?, account, &d, &mut checked(random)?).map_err(err)
+    }
+}
+
+/// An unlocked store. Free it (`free()`) when the store locks ([CLI-3]).
+#[wasm_bindgen]
+pub struct Store(OpenStore);
+
+#[wasm_bindgen]
+impl Store {
+    /// Create a store ([HED-2]). `kit_box` is empty for none.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create(
+        account: &str,
+        name: &str,
+        device: &Device,
+        label: &str,
+        weak: bool,
+        kit_box: &[u8],
+        now: f64,
+        random: &js_sys::Function,
+    ) -> Result<Store, JsError> {
+        let kit = if kit_box.is_empty() {
+            None
+        } else {
+            Some(arr::<32>(kit_box)?)
+        };
+        OpenStore::create(
+            account,
+            name,
+            &device.0,
+            label,
+            weak,
+            kit,
+            now as i64,
+            &mut checked(random)?,
+        )
+        .map(Store)
+        .map_err(err)
+    }
+
+    /// Open a head as an enrolled device ([UNL-1] step 4). The caller has verified the head against what it holds
+    /// ([`verify_head`]).
+    pub fn open(head: &str, device: &Device) -> Result<Store, JsError> {
+        OpenStore::open(head_from(head)?, &device.0).map(Store).map_err(err)
+    }
+
+    /// Open a head with the kit ([UNL-4]): `kit` is the typed code, `r` the rootcard half.
+    #[wasm_bindgen(js_name = openWithKit)]
+    pub fn open_with_kit(head: &str, kit: &str, r: &[u8], account: &str) -> Result<Store, JsError> {
+        let k = rootpass::kit::parse(kit).map_err(err)?;
+        let secret = rootpass::kit::kit_secret(&k, &*secret32(r)?, account);
+        OpenStore::open_with_kit(head_from(head)?, &secret)
+            .map(Store)
+            .map_err(err)
+    }
+
+    /// The newest head, canonical JSON.
+    pub fn head(&self) -> String {
+        String::from_utf8(self.0.head().to_bytes()).unwrap_or_default()
+    }
+
+    /// The body with uncommitted changes, canonical JSON. It holds box keys: keep it inside the extension.
+    pub fn body(&self) -> String {
+        String::from_utf8(canonical_map(&self.0.body().to_map())).unwrap_or_default()
+    }
+
+    /// Adopt a newer head ([HED-3]). `epochs` is a JSON array of epoch records, `[]` if none.
+    pub fn adopt(self, head: &str, device: &Device, epochs: &str) -> Result<Store, JsError> {
+        let epochs = parse_epochs(epochs)?;
+        self.0
+            .adopt(head_from(head)?, &device.0, &epochs)
+            .map(Store)
+            .map_err(err)
+    }
+
+    /// Add or replace an item (`id` empty for a new one). Returns the record, canonical JSON.
+    #[wasm_bindgen(js_name = putItem)]
+    pub fn put_item(&mut self, id: &[u8], item: &str, random: &js_sys::Function) -> Result<String, JsError> {
+        let id = if id.is_empty() { None } else { Some(arr::<16>(id)?) };
+        let rec = self.0.put_item(id, &json(item)?, &mut checked(random)?).map_err(err)?;
+        Ok(String::from_utf8(canonical_map(&rec.to_map())).unwrap_or_default())
+    }
+
+    /// Remove an item.
+    #[wasm_bindgen(js_name = removeItem)]
+    pub fn remove_item(&mut self, id: &[u8]) -> Result<bool, JsError> {
+        Ok(self.0.remove_item(&arr(id)?))
+    }
+
+    /// Decrypt a listed item record ([HED-11]). Returns the item, canonical JSON.
+    pub fn read(&self, record: &str) -> Result<String, JsError> {
+        self.0.read(&record_from(record)?).map(|v| to_string(&v)).map_err(err)
+    }
+
+    /// Enroll a device from a decrypted request ([ENR-4]). `by` is the approving device's id, or empty after a kit
+    /// unlock.
+    #[wasm_bindgen(js_name = addDevice)]
+    pub fn add_device(
+        &mut self,
+        t: &[u8],
+        request: &[u8],
+        by: &[u8],
+        now: f64,
+        random: &js_sys::Function,
+    ) -> Result<String, JsError> {
+        let account = self.0.head().account.clone();
+        let d = rootpass::enroll::open_request(&arr(t)?, &account, request).map_err(err)?;
+        let by = if by.is_empty() { None } else { Some(arr::<16>(by)?) };
+        self.0
+            .add_device(&d, by.as_ref(), now as i64, &mut checked(random)?)
+            .map_err(err)?;
+        Ok(d.label)
+    }
+
+    /// Revoke devices (ids concatenated, 16 bytes each) and rotate the key ([ROT-1]). `records` is a JSON array of
+    /// every listed item record. Returns the new records as a JSON array.
+    pub fn rotate(&mut self, revoke: &[u8], records: &str, random: &js_sys::Function) -> Result<String, JsError> {
+        if !revoke.len().is_multiple_of(16) {
+            return Err(bad_field());
+        }
+        let ids: Vec<[u8; 16]> = revoke.chunks(16).map(arr::<16>).collect::<Result<_, _>>()?;
+        let recs: Vec<ItemRecord> = json(records)?
+            .as_array()
+            .ok_or_else(bad_field)?
+            .iter()
+            .map(|v| ItemRecord::from_value(v).map_err(err))
+            .collect::<Result<_, _>>()?;
+        let new = self.0.rotate(&ids, &recs, &mut checked(random)?).map_err(err)?;
+        Ok(to_string(&Value::Array(
+            new.iter().map(|r| r.to_map().into()).collect(),
+        )))
+    }
+
+    /// Commit pending changes as the next head. Returns it, or `undefined` if nothing changed.
+    pub fn commit(&mut self, random: &js_sys::Function) -> Result<Option<String>, JsError> {
+        let head = self.0.commit(&mut checked(random)?).map_err(err)?;
+        Ok(head.map(|h| String::from_utf8(h.to_bytes()).unwrap_or_default()))
+    }
+}
+
+fn parse_epochs(s: &str) -> Result<Vec<rootpass::head::EpochRecord>, JsError> {
+    // Epoch records travel inside heads and export files; a bare list is parsed through an export-shaped wrapper.
+    let v = json(s)?;
+    let list = v.as_array().ok_or_else(bad_field)?;
+    let mut out = Vec::new();
+    for e in list {
+        let head_like = e.as_object().ok_or_else(bad_field)?;
+        let get = |k: &str| head_like.get(k).and_then(|v| v.as_str()).ok_or_else(bad_field);
+        let key = |k: &str| -> Result<[u8; 32], JsError> {
+            rootcard::keys::parse_key(get(k)?, rootcard::keys::KeyType::Ed25519).map_err(|e| err(e.into()))
+        };
+        let b = |k: &str| -> Result<Vec<u8>, JsError> {
+            rootcard::encoding::base64url_decode(get(k)?).map_err(|_| bad_field())
+        };
+        out.push(rootpass::head::EpochRecord {
+            epoch: head_like
+                .get("epoch")
+                .and_then(|v| v.as_int())
+                .filter(|e| *e > 1)
+                .ok_or_else(bad_field)? as u64,
+            key: key("key")?,
+            rotation: rootpass::head::Rotation {
+                prev_key: key("prev_key")?,
+                from: arr(&b("from")?)?,
+                sig: arr(&b("sig")?)?,
+            },
+        });
+    }
+    Ok(out)
+}
+
+/// Verify a head against the newest one held (`previous` empty for first contact) ([HED-2], [HED-3]).
+#[wasm_bindgen(js_name = verifyHead)]
+pub fn verify_head(head: &str, previous: &str, epochs: &str, account: &str, store: &[u8]) -> Result<(), JsError> {
+    let h = head_from(head)?;
+    let p = if previous.is_empty() {
+        None
+    } else {
+        Some(head_from(previous)?)
+    };
+    h.verify(account, &arr(store)?, p.as_ref(), &parse_epochs(epochs)?)
+        .map_err(err)
+}
+
+/// A new kit code, written form ([KIT-1]).
+#[wasm_bindgen(js_name = kitGenerate)]
+pub fn kit_generate(random: &js_sys::Function) -> Result<String, JsError> {
+    let k = rootpass::kit::generate(&mut checked(random)?);
+    Ok(rootpass::kit::format(&k).to_string())
+}
+
+/// The kit box key for a typed kit code ([KIT-3]). Confidential ([HED-12]).
+#[wasm_bindgen(js_name = kitBox)]
+pub fn kit_box(kit: &str, r: &[u8], account: &str) -> Result<Vec<u8>, JsError> {
+    let k = rootpass::kit::parse(kit).map_err(err)?;
+    Ok(rootpass::kit::kit_box(&k, &*secret32(r)?, account).to_vec())
+}
+
+/// A new rootcard half `R` ([RC-3]).
+#[wasm_bindgen(js_name = seedGenerate)]
+pub fn seed_generate(random: &js_sys::Function) -> Result<Vec<u8>, JsError> {
+    Ok(rootpass::seed::generate(&mut checked(random)?).to_vec())
+}
+
+/// The private data value for `R` ([RC-1]), canonical JSON.
+#[wasm_bindgen(js_name = seedToValue)]
+pub fn seed_to_value(r: &[u8]) -> Result<String, JsError> {
+    Ok(to_string(&rootpass::seed::to_value(&*secret32(r)?)))
+}
+
+/// `R` from the private data value ([RC-1]). → `bad_seed`
+#[wasm_bindgen(js_name = seedFromValue)]
+pub fn seed_from_value(value: &str) -> Result<Vec<u8>, JsError> {
+    let v = json(value).map_err(|_| err(rootpass::Error::BadSeed))?;
+    Ok(rootpass::seed::from_value(&v).map_err(err)?.to_vec())
+}
+
+/// `pin(R)` ([RC-4]).
+#[wasm_bindgen(js_name = seedPin)]
+pub fn seed_pin(r: &[u8]) -> Result<Vec<u8>, JsError> {
+    Ok(rootpass::seed::pin(&*secret32(r)?).to_vec())
+}
+
+/// Check `R` against a pin ([RC-4]). → `seed_changed`
+#[wasm_bindgen(js_name = seedCheckPin)]
+pub fn seed_check_pin(r: &[u8], pin: &[u8]) -> Result<(), JsError> {
+    rootpass::seed::check_pin(&*secret32(r)?, &arr(pin)?).map_err(err)
+}
+
+/// The WebAuthn PRF input for a device ([DEV-2]).
+#[wasm_bindgen(js_name = prfInput)]
+pub fn prf_input(account: &str, device: &[u8]) -> Result<Vec<u8>, JsError> {
+    Ok(rootpass::device::prf_input(account, &arr(device)?).to_vec())
+}
+
+/// The key that caches `R` under `D` ([UNL-1] step 2), for a non-extractable WebCrypto import.
+#[wasm_bindgen(js_name = cacheKey)]
+pub fn cache_key(d: &[u8], account: &str, device: &[u8]) -> Result<Vec<u8>, JsError> {
+    Ok(rootpass::device::cache_key(&*secret32(d)?, account, &arr(device)?).to_vec())
+}
+
+/// A new enrollment code ([ENR-2]), raw bytes; show it with [`enrollment_code_text`].
+#[wasm_bindgen(js_name = enrollmentCode)]
+pub fn enrollment_code(random: &js_sys::Function) -> Result<Vec<u8>, JsError> {
+    Ok(rootpass::enroll::new_code(&mut checked(random)?).to_vec())
+}
+
+/// The typed form of an enrollment code ([ENR-2]).
+#[wasm_bindgen(js_name = enrollmentCodeText)]
+pub fn enrollment_code_text(t: &[u8]) -> Result<String, JsError> {
+    Ok(rootpass::enroll::format_code(&arr(t)?))
+}
+
+/// Parse a typed enrollment code ([ENR-2]). → `bad_enrollment`
+#[wasm_bindgen(js_name = enrollmentCodeParse)]
+pub fn enrollment_code_parse(text: &str) -> Result<Vec<u8>, JsError> {
+    Ok(rootpass::enroll::parse_code(text).map_err(err)?.to_vec())
+}
+
+/// The mailbox name for a code ([SRV-8]).
+#[wasm_bindgen(js_name = enrollmentMailbox)]
+pub fn enrollment_mailbox(t: &[u8]) -> Result<Vec<u8>, JsError> {
+    Ok(rootpass::enroll::mailbox(&arr(t)?).to_vec())
+}

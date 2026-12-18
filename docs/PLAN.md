@@ -22,7 +22,9 @@ The spec comes before the code, and no real passwords go in before an external r
 1. **Spec and threat model.**
    - [x] First draft of `spec/SPEC.md` and `docs/THREAT_MODEL.md`
    - [ ] Owner review of the draft and the open questions (SPEC §17)
-   - [ ] Verify WebAuthn PRF from an extension page in Chrome and Edge ([DEV-2], [DEV-3])
+   - [x] Verify WebAuthn PRF from an extension page ([DEV-2]): works in Chrome 158 (headless, CDP virtual
+     authenticator with PRF), checked in CI by `apps/extension/test/browser.mjs`
+   - [ ] The same in Edge and with real authenticators (Windows Hello, a security key) (owner)
    - [ ] `docs/ITEMS.md`: field schemas per item type ([ITM-3])
 2. **Core.** ← current
    - [x] `crates/rootpass`: seed and pin ([RC-1], [RC-4]), device keys ([DEV-5]), kit ([KIT-1], [KIT-3]), padding
@@ -34,7 +36,11 @@ The spec comes before the code, and no real passwords go in before an external r
    - [ ] Per-rule reject vectors
    - [ ] Run the fuzz target in CI on nightly
    - [ ] Merge rules for concurrent edits (SPEC §17 question 4)
-3. **Extension, local mode.** Unlock against rootcard, device setup, items, generator, autofill.
+3. **Extension, local mode.**
+   - [x] `crates/rootpass-wasm`: the core for the extension; `apps/extension` loads it under a strict CSP
+   - [x] MV3 skeleton: popup, service worker without secrets, IndexedDB storage, passkey PRF module
+   - [ ] Setup and unlock against rootcard (the `rootcard` npm package for the vault fetch and unlock)
+   - [ ] Items UI, generator, autofill
 4. **Sync server.** `rootpassd` with rootcard-proof sign-in, device keys, head chain checks, mailbox.
 5. **Android app.** The same core through UniFFI, autofill, enrollment by QR.
 6. **Rest of v1.** Kit flows, TOTP, passkeys, import, password health.
