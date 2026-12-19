@@ -1,0 +1,221 @@
+package guru.k56.rootpass
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+// The app's look: one brand colour (the launcher's navy), rounded cards, full-width primary buttons, and messages in
+// tinted banners next to what they are about.
+
+private val Navy = Color(0xFF1F3A5F)
+
+private val Light = lightColorScheme(
+    primary = Navy,
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFD5E3FF),
+    onPrimaryContainer = Color(0xFF001B3C),
+    secondaryContainer = Color(0xFFDCE2F9),
+    surface = Color(0xFFFAF9FD),
+    surfaceContainer = Color(0xFFEEEDF4),
+    surfaceContainerHigh = Color(0xFFE8E7EF),
+)
+
+private val Dark = darkColorScheme(
+    primary = Color(0xFFA9C7FF),
+    onPrimary = Color(0xFF003061),
+    primaryContainer = Color(0xFF284777),
+    onPrimaryContainer = Color(0xFFD5E3FF),
+    secondaryContainer = Color(0xFF3E4759),
+    surface = Color(0xFF111318),
+    surfaceContainer = Color(0xFF1D2024),
+    surfaceContainerHigh = Color(0xFF282A2F),
+)
+
+@Composable
+fun Theme(content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) Dark else Light) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) { content() }
+    }
+}
+
+/** The key from the launcher icon on a navy disc. */
+@Composable
+fun BrandMark(size: Dp = 72.dp) {
+    Box(
+        Modifier.size(size).clip(CircleShape).background(Navy),
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            painterResource(R.drawable.ic_launcher_foreground),
+            contentDescription = null,
+            colorFilter = ColorFilter.tint(Color.White),
+            modifier = Modifier.size(size * 1.5f),
+        )
+    }
+}
+
+enum class Tone { INFO, ERROR, WARNING }
+
+/** A message in a tinted box. Errors and warnings stand out; nothing is shown for an empty text. */
+@Composable
+fun Banner(text: String, tone: Tone = Tone.INFO, modifier: Modifier = Modifier) {
+    if (text.isEmpty()) return
+    val c = MaterialTheme.colorScheme
+    val (bg, fg) = when (tone) {
+        Tone.INFO -> c.secondaryContainer to c.onSecondaryContainer
+        Tone.ERROR -> c.errorContainer to c.onErrorContainer
+        Tone.WARNING -> c.tertiaryContainer to c.onTertiaryContainer
+    }
+    Surface(color = bg, contentColor = fg, shape = RoundedCornerShape(12.dp), modifier = modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Text(text, Modifier.padding(horizontal = 14.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+/** An information line; errors go in `Banner(…, Tone.ERROR)`. */
+@Composable
+fun StatusText(text: String) = Banner(text, Tone.INFO)
+
+/** A full-width primary button that shows a spinner while `busy`. */
+@Composable
+fun PrimaryButton(text: String, onClick: () -> Unit, enabled: Boolean = true, busy: Boolean = false) {
+    Button(
+        onClick = onClick,
+        enabled = enabled && !busy,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(52.dp),
+    ) {
+        if (busy) {
+            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+            Spacer(Modifier.width(12.dp))
+        }
+        Text(text, style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+/** A titled group of controls on a card. */
+@Composable
+fun SectionCard(title: String, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Card(
+        modifier = modifier.fillMaxWidth().padding(vertical = 6.dp),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (title.isNotEmpty()) Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            content()
+        }
+    }
+}
+
+/** A screen title with optional actions on the right. */
+@Composable
+fun Header(title: String, actions: @Composable () -> Unit = {}) {
+    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        actions()
+    }
+}
+
+/**
+ * A text field. A secret field has its own Show/Hide toggle when `onReveal` is given; `error` marks the field and
+ * says why below it.
+ */
+@Composable
+fun Field(
+    label: String,
+    value: String,
+    onChange: (String) -> Unit,
+    secret: Boolean = false,
+    reveal: Boolean = false,
+    singleLine: Boolean = true,
+    keyboard: KeyboardType = KeyboardType.Text,
+    placeholder: String = "",
+    error: String = "",
+    hint: String = "",
+    onReveal: (() -> Unit)? = null,
+    last: Boolean = false,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        label = { Text(label) },
+        placeholder = { if (placeholder.isNotEmpty()) Text(placeholder) },
+        singleLine = singleLine,
+        isError = error.isNotEmpty(),
+        supportingText = when {
+            error.isNotEmpty() -> ({ Text(error) })
+            hint.isNotEmpty() -> ({ Text(hint) })
+            else -> null
+        },
+        trailingIcon = if (secret && onReveal != null) ({ TextButton(onClick = onReveal) { Text(if (reveal) "Hide" else "Show") } }) else null,
+        visualTransformation = if (secret && !reveal) PasswordVisualTransformation() else VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(
+            keyboardType = if (secret) KeyboardType.Password else keyboard,
+            autoCorrectEnabled = false,
+            imeAction = if (!singleLine) ImeAction.Default else if (last) ImeAction.Done else ImeAction.Next,
+        ),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+    )
+}
+
+/** A human message for an error code from the core, rootcard or rootpassd; unknown codes are shown as they are. */
+fun friendly(e: Throwable): String = when (val c = e.code()) {
+    "unknown_account" -> "No rootcard account with that handle on this host. Check the handle, including the part after #, and the host."
+    "unlock_failed", "wrong_account_key" -> "Wrong rootcard password."
+    "bad_url" -> "The host must be an https:// address, like https://rootcard.org."
+    "fetch_failed" -> "No connection to the server. Check the address and the network."
+    "rate_limited" -> "Too many attempts. Wait a minute and try again."
+    "bad_handle" -> "That is not a handle. It looks like Name#ABCD."
+    "account_retired" -> "That rootcard account is retired."
+    "no_instance", "not_home", "wrong_host" -> "That host is not the home of this rootcard account."
+    "weak_password" -> "The rootcard password is too weak for this home."
+    "unauthorized" -> "The server did not accept the sign-in. Try again."
+    else -> c
+}
+
+/** The address of a host typed without a scheme ("rootcard.org") means https; trailing slashes are dropped. */
+fun hostUrl(s: String): String {
+    val t = s.trim().trimEnd('/')
+    return if (t.isEmpty() || t.contains("://")) t else "https://$t"
+}

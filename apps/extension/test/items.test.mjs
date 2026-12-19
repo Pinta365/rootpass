@@ -43,7 +43,11 @@ test('[ITM-4] addresses must be http(s) without credentials', () => {
   assert.equal(checkUrl('https://example.com/a'), 'https://example.com/a');
   assert.throws(() => checkUrl('javascript:alert(1)'), /https/);
   assert.throws(() => checkUrl('https://u:p@example.com'), /user name/);
-  assert.throws(() => checkUrl('example.com'), /not a valid/);
+  assert.equal(checkUrl('npmjs.org'), 'https://npmjs.org/');
+  assert.equal(checkUrl(' example.com:8443/login '), 'https://example.com:8443/login');
+  assert.throws(() => checkUrl('mailto:a@example.com'), /https/);
+  assert.throws(() => checkUrl('https://exa mple.com'), /not a valid/);
+  assert.throws(() => checkUrl('  '), /empty/);
 });
 
 test('search matches title, username and host; favorites sort first', () => {

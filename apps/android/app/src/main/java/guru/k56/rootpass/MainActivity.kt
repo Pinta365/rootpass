@@ -11,8 +11,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,25 +24,28 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,16 +53,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -76,18 +79,20 @@ class MainActivity : ComponentActivity() {
         setContent { Theme { Root(this) } }
     }
 
+    override fun onStart() {
+        super.onStart()
+        // Coming back to the app asks for the fingerprint at once, unless the user just pressed Lock here.
+        autoUnlock = true
+    }
+
     override fun onUserInteraction() {
         super.onUserInteraction()
         Vault.touch()
     }
 }
 
-@Composable
-fun Theme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
-        Surface(Modifier.fillMaxSize()) { content() }
-    }
-}
+/** Whether the unlock screen opens the system prompt by itself; false right after the user pressed Lock. */
+internal var autoUnlock by mutableStateOf(true)
 
 @Composable
 private fun Root(activity: MainActivity) {
@@ -103,42 +108,17 @@ private fun Root(activity: MainActivity) {
     }
 }
 
-@Composable
-fun StatusText(text: String) {
-    if (text.isNotEmpty()) Text(text, Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodyMedium)
-}
-
-@Composable
-fun Field(
-    label: String,
-    value: String,
-    onChange: (String) -> Unit,
-    secret: Boolean = false,
-    reveal: Boolean = false,
-    singleLine: Boolean = true,
-    keyboard: KeyboardType = KeyboardType.Text,
-    placeholder: String = "",
-) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onChange,
-        label = { Text(label) },
-        placeholder = { if (placeholder.isNotEmpty()) Text(placeholder) },
-        singleLine = singleLine,
-        visualTransformation = if (secret && !reveal) PasswordVisualTransformation() else VisualTransformation.None,
-        keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else keyboard, autoCorrectEnabled = false),
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-    )
-}
-
 // -- Setup --------------------------------------------------------------------------------------------------------
+
+private const val DEFAULT_HOST = "https://rootcard.org"
 
 @Composable
 private fun SetupScreen(activity: MainActivity, done: () -> Unit) {
     val scope = rememberCoroutineScope()
-    var base by remember { mutableStateOf("") }
+    var base by remember { mutableStateOf(DEFAULT_HOST) }
     var handle by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
     var label by remember { mutableStateOf(android.os.Build.MODEL ?: "Phone") }
     var mode by remember { mutableStateOf(SetupMode.NEW) }
     var strict by remember { mutableStateOf(false) }
@@ -146,7 +126,9 @@ private fun SetupScreen(activity: MainActivity, done: () -> Unit) {
     var kit by remember { mutableStateOf("") }
     var file by remember { mutableStateOf<ByteArray?>(null) }
     var status by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var more by remember { mutableStateOf(false) }
     var code by remember { mutableStateOf<String?>(null) }
     var kitStep by remember { mutableStateOf<KitStep?>(null) }
     var finished by remember { mutableStateOf<String?>(null) }
@@ -154,19 +136,39 @@ private fun SetupScreen(activity: MainActivity, done: () -> Unit) {
         if (uri != null) file = activity.contentResolver.openInputStream(uri)?.use { it.readBytes() }
     }
 
-    Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState())) {
-        Text("Set up rootpass", style = MaterialTheme.typography.headlineSmall)
-        Text("Test build. Do not store real passwords until the external review is done.", color = MaterialTheme.colorScheme.error)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp)) {
+        Column(Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            BrandMark(64.dp)
+            Spacer(Modifier.height(12.dp))
+            Text("rootpass", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
+            Text(
+                "Your passwords, opened by your rootcard and this phone together.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        }
+        Banner("Test build. Do not store real passwords until the external review is done.", Tone.WARNING)
         val k = kitStep
         when {
             finished != null -> {
-                StatusText(finished!!)
-                Button(onClick = done) { Text("Open rootpass") }
+                SectionCard("Done") {
+                    Text(finished!!)
+                    PrimaryButton("Open rootpass", done)
+                }
             }
             code != null -> {
-                Text("Type this code on a device that already has rootpass, under Settings → Add a device:")
-                Text(code!!, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(vertical = 12.dp))
-                StatusText(status)
+                SectionCard("Approve on your other device") {
+                    Text("On a device that already has rootpass, open Settings → Add a device and type this code:")
+                    Text(
+                        code!!,
+                        fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.headlineSmall,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                    )
+                    StatusText(status)
+                }
             }
             k != null -> KitConfirm(k) {
                 Setup(Vault.db).finish(k)
@@ -174,55 +176,88 @@ private fun SetupScreen(activity: MainActivity, done: () -> Unit) {
                 finished = "rootpass is set up."
             }
             else -> {
-                Field("rootcard host", base, { base = it }, keyboard = KeyboardType.Uri, placeholder = "https://id.example.com")
-                Field("Handle", handle, { handle = it }, placeholder = "Astra#3F9C")
-                Field("rootcard password", password, { password = it }, secret = true)
-                Field("Name of this device", label, { label = it })
-                for ((m, text) in listOf(
-                    SetupMode.NEW to "Start a new rootpass",
-                    SetupMode.JOIN to "Add this phone to my rootpass on another device",
-                    SetupMode.RECOVER to "Recover with my emergency kit (every device is lost)",
-                )) {
-                    Row(Modifier.fillMaxWidth().selectable(mode == m) { mode = m }, verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(mode == m, { mode = m })
-                        Text(text)
+                SectionCard("What do you want to do?") {
+                    for ((m, title, sub) in listOf(
+                        Triple(SetupMode.NEW, "Start a new rootpass", "First device. You get an emergency kit to write down."),
+                        Triple(SetupMode.JOIN, "Add this phone", "You already use rootpass on another device."),
+                        Triple(SetupMode.RECOVER, "Recover with the emergency kit", "Every device with rootpass is lost."),
+                    )) {
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).selectable(mode == m) { mode = m }.padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(mode == m, { mode = m })
+                            Column {
+                                Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                                Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                     }
                 }
-                if (mode != SetupMode.NEW) Field("Sync server", server, { server = it }, keyboard = KeyboardType.Uri)
+                SectionCard("Sign in with rootcard") {
+                    Field("Handle", handle, { handle = it; error = "" }, placeholder = "Name#ABCD")
+                    Field("rootcard password", password, { password = it; error = "" }, secret = true, reveal = showPassword,
+                        onReveal = { showPassword = !showPassword }, last = true)
+                    Field("rootcard host", base, { base = it; error = "" }, keyboard = KeyboardType.Uri, placeholder = DEFAULT_HOST,
+                        hint = "Where your rootcard account lives")
+                }
                 if (mode == SetupMode.RECOVER) {
-                    Field("Emergency kit", kit, { kit = it }, placeholder = "RP1-…")
-                    OutlinedButton(onClick = { pick.launch(arrayOf("application/json", "*/*")) }) {
-                        Text(if (file == null) "Use an export file instead of the server" else "Export file chosen (${file!!.size} bytes)")
+                    SectionCard("Emergency kit") {
+                        Field("Kit code", kit, { kit = it }, placeholder = "RP1-…")
+                        OutlinedButton(onClick = { pick.launch(arrayOf("application/json", "*/*")) }, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (file == null) "Use an export file instead of the server" else "Export file chosen (${file!!.size} bytes)")
+                        }
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(strict, { strict = it })
-                    Text("Strict mode: ask for the rootcard password at every unlock")
+                TextButton(onClick = { more = !more }) { Text(if (more) "Fewer options" else "More options") }
+                if (more || mode != SetupMode.NEW) {
+                    SectionCard("Options") {
+                        Field("Name of this device", label, { label = it })
+                        if (mode != SetupMode.NEW) Field("Sync server", server, { server = it }, keyboard = KeyboardType.Uri)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Strict mode")
+                                Text("Ask for the rootcard password at every unlock", style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Switch(strict, { strict = it })
+                        }
+                    }
                 }
-                Button(
-                    enabled = !busy && base.isNotBlank() && handle.isNotBlank() && password.isNotEmpty() && label.isNotBlank() &&
+                Banner(error, Tone.ERROR)
+                StatusText(status)
+                PrimaryButton(
+                    when (mode) {
+                        SetupMode.NEW -> "Create rootpass"
+                        SetupMode.JOIN -> "Continue"
+                        SetupMode.RECOVER -> "Recover"
+                    },
+                    busy = busy,
+                    enabled = base.isNotBlank() && handle.isNotBlank() && password.isNotEmpty() && label.isNotBlank() &&
                         (mode != SetupMode.RECOVER || kit.isNotBlank()) && (mode != SetupMode.JOIN || server.isNotBlank()),
                     onClick = {
                         busy = true
-                        val form = SetupForm(base, handle, password, label, mode, strict, server, kit, file)
-                        password = ""
+                        error = ""
+                        val form = SetupForm(hostUrl(base), handle, password, label, mode, strict, hostUrl(server), kit, file)
                         scope.launch {
                             try {
                                 when (val r = Setup(Vault.db).run(activity, form, { status = it }, { code = it })) {
                                     is KitStep -> kitStep = r
                                     is String -> finished = r
                                 }
+                                password = ""
                                 status = ""
                             } catch (e: Exception) {
-                                status = "Setup failed: ${e.code()}"
+                                status = ""
+                                error = friendly(e)
                             } finally {
                                 kit = ""
                                 busy = false
                             }
                         }
                     },
-                ) { Text("Continue") }
-                StatusText(status)
+                )
+                Spacer(Modifier.height(24.dp))
             }
         }
     }
@@ -232,24 +267,34 @@ private fun SetupScreen(activity: MainActivity, done: () -> Unit) {
 private fun KitConfirm(k: KitStep, confirmed: () -> Unit) {
     var a by remember { mutableStateOf("") }
     var b by remember { mutableStateOf("") }
-    var status by remember { mutableStateOf("") }
-    Text("Your emergency kit", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
-    Text("Write it down on paper and keep it safe. With your rootcard it opens rootpass if every device is lost. It is shown once.")
-    Text(k.kit, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(vertical = 12.dp))
-    Field("Type group ${k.first}", a, { a = it })
-    Field("Type group ${k.second}", b, { b = it })
-    Button(onClick = {
-        if (k.matches(a, b)) {
-            try {
-                confirmed()
-            } catch (e: Exception) {
-                status = "Could not create the store: ${e.code()}"
-            }
-        } else {
-            status = "Those groups do not match. Check what you wrote down."
+    var error by remember { mutableStateOf("") }
+    SectionCard("Your emergency kit") {
+        Text("Write it down on paper and keep it safe. With your rootcard it opens rootpass if every device is lost. It is shown only once.")
+        Surface(
+            color = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+        ) {
+            Text(k.kit, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center,
+                modifier = Modifier.padding(16.dp))
         }
-    }) { Text("I wrote it down") }
-    StatusText(status)
+        Text("Check what you wrote:", fontWeight = FontWeight.Medium)
+        Field("Group ${k.first}", a, { a = it; error = "" })
+        Field("Group ${k.second}", b, { b = it; error = "" }, last = true)
+        Banner(error, Tone.ERROR)
+        PrimaryButton("I wrote it down", onClick = {
+            if (k.matches(a, b)) {
+                try {
+                    confirmed()
+                } catch (e: Exception) {
+                    error = "Could not create the store: ${friendly(e)}"
+                }
+            } else {
+                error = "Those groups do not match. Check what you wrote down."
+            }
+        })
+    }
 }
 
 // -- Unlock -------------------------------------------------------------------------------------------------------
@@ -259,36 +304,66 @@ fun UnlockScreen(activity: android.app.Activity, onUnlocked: () -> Unit = {}) {
     val scope = rememberCoroutineScope()
     val strict = remember { Vault.meta()?.optBoolean("strict") == true }
     var password by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    var info by remember { mutableStateOf("") }
     var lost by remember { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
-    Column(Modifier.padding(16.dp)) {
-        Text("rootpass is locked", style = MaterialTheme.typography.headlineSmall)
-        if (strict) Field("rootcard password", password, { password = it }, secret = true)
-        Button(enabled = !busy && (!strict || password.isNotEmpty()), onClick = {
-            busy = true
-            Vault.status = "Unlocking…"
-            scope.launch {
-                try {
-                    Vault.unlock(activity, password.ifEmpty { null })
-                    Vault.status = ""
-                    onUnlocked()
-                } catch (e: DeviceHalfLost) {
-                    lost = true
-                    Vault.status = "This phone's key was invalidated (new fingerprints or face, or the screen lock was removed). " +
-                        "Set up rootpass again: join from another device or recover with the kit."
-                } catch (e: Exception) {
-                    Vault.lock()
-                    Vault.status = "Unlock failed: ${e.code()}"
-                } finally {
-                    password = ""
-                    busy = false
-                }
+    val unlock = {
+        busy = true
+        error = ""
+        info = ""
+        scope.launch {
+            try {
+                Vault.unlock(activity, password.ifEmpty { null })
+                Vault.status = ""
+                onUnlocked()
+            } catch (e: DeviceHalfLost) {
+                lost = true
+                error = "This phone's key was invalidated (new fingerprints or face, or the screen lock was removed). " +
+                    "Set up rootpass again: join from another device or recover with the kit."
+            } catch (e: AuthCancelled) {
+                // A cancelled system prompt is not an error worth a red box; its own words say why it closed.
+                Vault.lock()
+                info = e.code()
+            } catch (e: Exception) {
+                Vault.lock()
+                error = friendly(e)
+            } finally {
+                password = ""
+                busy = false
             }
-        }) { Text("Unlock") }
-        StatusText(Vault.status)
+        }
+    }
+    LaunchedEffect(Unit) {
+        if (autoUnlock && !strict) unlock()
+    }
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        BrandMark(88.dp)
+        Spacer(Modifier.height(20.dp))
+        Text("rootpass is locked", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+        Text(
+            if (strict) "Type your rootcard password, then confirm with your fingerprint, face or screen lock."
+            else "Unlock with your fingerprint, face or screen lock.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 4.dp, bottom = 20.dp),
+        )
+        if (strict) {
+            Field("rootcard password", password, { password = it; error = "" }, secret = true, reveal = showPassword,
+                onReveal = { showPassword = !showPassword }, last = true)
+        }
+        Banner(error, Tone.ERROR)
+        StatusText(info)
+        if (!lost) PrimaryButton("Unlock", { unlock() }, enabled = !strict || password.isNotEmpty(), busy = busy)
         if (lost) {
-            OutlinedButton(onClick = { if (confirmReset) Vault.reset() else confirmReset = true }) {
+            OutlinedButton(onClick = { if (confirmReset) Vault.reset() else confirmReset = true }, modifier = Modifier.fillMaxWidth()) {
                 Text(if (confirmReset) "Tap again to erase rootpass on this phone" else "Set up this phone again")
             }
         }
@@ -314,61 +389,97 @@ private fun OpenScreen(activity: MainActivity) {
     }
 }
 
+/** A coloured disc with the item's first letter, so the list can be scanned by eye. */
+@Composable
+private fun Avatar(title: String) {
+    val c = MaterialTheme.colorScheme
+    Box(Modifier.size(40.dp).clip(CircleShape).background(c.primaryContainer), contentAlignment = Alignment.Center) {
+        Text(title.trim().take(1).uppercase().ifEmpty { "?" }, color = c.onPrimaryContainer, fontWeight = FontWeight.SemiBold)
+    }
+}
+
 @Composable
 private fun ItemList(onOpen: (String) -> Unit, onNew: (String) -> Unit, onSettings: () -> Unit) {
     val context = LocalContext.current
     var q by remember { mutableStateOf("") }
     var newType by remember { mutableStateOf(false) }
+    var type by remember { mutableStateOf<String?>(null) }
     val shown = Vault.items.entries
         .filter { Items.TYPES.containsKey(it.value.optString("type")) && Items.matches(it.value, q) }
+        .filter { type == null || it.value.optString("type") == type }
         .sortedWith { a, b -> Items.order.compare(a.value, b.value) }
-    Column(Modifier.padding(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(Vault.storeName.ifEmpty { "rootpass" }, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-            TextButton(onClick = onSettings) { Text("Settings") }
-            TextButton(onClick = { Vault.lock() }) { Text("Lock") }
-        }
-        Field("Search", q, { q = it })
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (!newType) {
-                Button(onClick = { newType = true }) { Text("New item") }
-            } else {
-                for ((type, def) in Items.TYPES) AssistChip(onClick = { newType = false; onNew(type) }, label = { Text(def.label) })
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Header(Vault.storeName.ifEmpty { "rootpass" }) {
+                TextButton(onClick = onSettings) { Text("Settings") }
+                TextButton(onClick = { autoUnlock = false; Vault.lock() }) { Text("Lock") }
             }
-        }
-        StatusText(Vault.status)
-        LazyColumn(Modifier.fillMaxWidth()) {
-            if (shown.isEmpty()) item { Text(if (Vault.items.isEmpty()) "No items yet." else "Nothing matches.", Modifier.padding(8.dp)) }
-            items(shown, key = { it.key }) { (id, item) ->
-                val f = Items.fields(item)
-                Row(Modifier.fillMaxWidth().clickable { onOpen(id) }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        if (Items.isConflict(item)) {
-                            // [FLD-6]: a conflict copy carries a visible mark until it is deleted or edited.
-                            Text("Conflict copy", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
-                        }
-                        Text(Items.title(item), style = MaterialTheme.typography.bodyLarge)
-                        val sub = Items.TYPES[item.optString("type")]?.label + (f.optString("username").takeIf { it.isNotEmpty() }?.let { " · $it" } ?: "")
-                        Text(sub, style = MaterialTheme.typography.bodySmall)
-                    }
-                    if (item.optString("type") == "login" && f.optString("totp").isNotEmpty()) {
-                        TextButton(onClick = {
-                            val c = Totp.of(item)
-                            if (c != null) {
-                                Clip.copy(context, c)
-                                Vault.status = "Code copied. The clipboard is cleared in 30 seconds."
-                            }
-                        }) { Text("Code") }
-                    }
-                    if (item.optString("type") == "login" && f.optString("password").isNotEmpty()) {
-                        TextButton(onClick = {
-                            Clip.copy(context, f.optString("password"))
-                            Vault.status = "Copied. The clipboard is cleared in 30 seconds."
-                        }) { Text("Copy password") }
+            Field("Search", q, { q = it }, last = true)
+            Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(type == null, { type = null }, label = { Text("All") })
+                for ((t, def) in Items.TYPES) FilterChip(type == t, { type = if (type == t) null else t }, label = { Text(def.label) })
+            }
+            StatusText(Vault.status)
+            LazyColumn(Modifier.fillMaxWidth()) {
+                if (shown.isEmpty()) {
+                    item {
+                        Text(
+                            if (Vault.items.isEmpty()) "No items yet. Tap New to add your first login." else "Nothing matches.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                            textAlign = TextAlign.Center,
+                        )
                     }
                 }
-                HorizontalDivider()
+                items(shown, key = { it.key }) { (id, item) ->
+                    val f = Items.fields(item)
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { onOpen(id) }.padding(vertical = 8.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Avatar(Items.title(item))
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            if (Items.isConflict(item)) {
+                                // [FLD-6]: a conflict copy carries a visible mark until it is deleted or edited.
+                                Text("Conflict copy", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                            }
+                            Text(Items.title(item), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1)
+                            val sub = f.optString("username").ifEmpty { Items.TYPES[item.optString("type")]?.label ?: "" }
+                            Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        }
+                        if (item.optString("type") == "login" && f.optString("totp").isNotEmpty()) {
+                            TextButton(onClick = {
+                                val c = Totp.of(item)
+                                if (c != null) {
+                                    Clip.copy(context, c)
+                                    Vault.status = "Code copied. The clipboard is cleared in 30 seconds."
+                                }
+                            }) { Text("Code") }
+                        }
+                        if (item.optString("type") == "login" && f.optString("password").isNotEmpty()) {
+                            TextButton(onClick = {
+                                Clip.copy(context, f.optString("password"))
+                                Vault.status = "Password copied. The clipboard is cleared in 30 seconds."
+                            }) { Text("Copy") }
+                        }
+                    }
+                }
+                item { Spacer(Modifier.height(88.dp)) }
             }
+        }
+        Column(Modifier.align(Alignment.BottomEnd).padding(20.dp), horizontalAlignment = Alignment.End) {
+            if (newType) {
+                Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
+                    Column(Modifier.padding(vertical = 6.dp)) {
+                        for ((t, def) in Items.TYPES) {
+                            Text(def.label, Modifier.clickable { newType = false; onNew(t) }.padding(horizontal = 24.dp, vertical = 12.dp))
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+            ExtendedFloatingActionButton(onClick = { newType = !newType }) { Text(if (newType) "Close" else "New") }
         }
     }
 }
@@ -387,22 +498,61 @@ private fun Editor(id: String?, type: String, close: () -> Unit) {
     }
     val revealed = remember(id) { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
     var status by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    var urlError by remember { mutableStateOf("") }
+    val scroll = rememberScrollState()
+    val save = {
+        scope.launch {
+            try {
+                val v = values.toMutableMap()
+                // [TOT-1]: store the normalized URI the core gives.
+                val t = v["totp"]?.trim().orEmpty()
+                if (t.isNotEmpty()) {
+                    v["totp"] = try {
+                        Totp.normalize(t)
+                    } catch (_: Exception) {
+                        throw Items.Invalid("One-time code: not an otpauth://totp URI or a base32 secret.")
+                    }
+                }
+                urlError = ""
+                val u = v["url"]?.trim().orEmpty()
+                if (u.isNotEmpty()) {
+                    try {
+                        v["url"] = Items.checkUrl(u)
+                    } catch (e: Items.Invalid) {
+                        urlError = e.code()
+                        throw e
+                    }
+                }
+                val built = Items.build(type, v, now(), item)
+                Vault.put(id, built)
+                Vault.status = "Saved."
+                close()
+            } catch (e: Exception) {
+                status = ""
+                error = if (e is Items.Invalid) e.code() else "Could not save: ${friendly(e)}"
+                scroll.animateScrollTo(0)
+            }
+        }
+    }
     var confirmDelete by remember { mutableStateOf(false) }
 
-    Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState())) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(if (item != null) "Edit ${def.label.lowercase()}" else "New ${def.label.lowercase()}", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+    Column(Modifier.verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Header(if (item != null) "Edit ${def.label.lowercase()}" else "New ${def.label.lowercase()}") {
             TextButton(onClick = close) { Text("Cancel") }
+            Button(onClick = { save() }, shape = RoundedCornerShape(12.dp)) { Text("Save") }
         }
+        Banner(error, Tone.ERROR)
         if (item != null && Items.isConflict(item)) {
-            Text("Conflict copy: another device changed this item at the same time. This is the version that was replaced. Saving it removes the mark.", color = MaterialTheme.colorScheme.error)
+            Banner("Conflict copy: another device changed this item at the same time. This is the version that was replaced. Saving it removes the mark.", Tone.WARNING)
         }
-        Field("Title", values["title"] ?: "", { values["title"] = it.take(Items.TITLE_MAX) })
+        Field("Title", values["title"] ?: "", { values["title"] = it.take(Items.TITLE_MAX); error = "" })
         for (f in def.fields) {
-            Field(f.label, values[f.name] ?: "", { values[f.name] = it }, secret = f.secret, reveal = revealed[f.name] == true, singleLine = !f.multiline,
-                keyboard = if (f.url) KeyboardType.Uri else KeyboardType.Text)
+            Field(f.label, values[f.name] ?: "", { values[f.name] = it; error = ""; if (f.url) urlError = "" }, secret = f.secret, reveal = revealed[f.name] == true, singleLine = !f.multiline,
+                keyboard = if (f.url) KeyboardType.Uri else KeyboardType.Text,
+                placeholder = if (f.url) "example.com" else "", error = if (f.url) urlError else "",
+                onReveal = if (f.secret) ({ revealed[f.name] = revealed[f.name] != true }) else null)
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (f.secret) TextButton(onClick = { revealed[f.name] = revealed[f.name] != true }) { Text(if (revealed[f.name] == true) "Hide" else "Show") }
                 if (f.generate) TextButton(onClick = { values[f.name] = Generator.password() }) { Text("Generate") }
                 if (f.totp) {
                     // [TOT-3]: a new secret, for a service that lets the user choose one.
@@ -424,31 +574,10 @@ private fun Editor(id: String?, type: String, close: () -> Unit) {
             if (f.totp && !values[f.name].isNullOrBlank()) TotpLive(values[f.name] ?: "")
         }
         val noteSecret = Items.noteIsSecret(type)
-        Field("Note", values["note"] ?: "", { values["note"] = it }, secret = noteSecret, reveal = revealed["note"] == true || !noteSecret, singleLine = false)
-        if (noteSecret) TextButton(onClick = { revealed["note"] = revealed["note"] != true }) { Text(if (revealed["note"] == true) "Hide" else "Show") }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = {
-                scope.launch {
-                    try {
-                        val v = values.toMutableMap()
-                        // [TOT-1]: store the normalized URI the core gives.
-                        val t = v["totp"]?.trim().orEmpty()
-                        if (t.isNotEmpty()) {
-                            v["totp"] = try {
-                                Totp.normalize(t)
-                            } catch (_: Exception) {
-                                throw Items.Invalid("One-time code: not an otpauth://totp URI or a base32 secret.")
-                            }
-                        }
-                        val built = Items.build(type, v, now(), item)
-                        Vault.put(id, built)
-                        Vault.status = "Saved."
-                        close()
-                    } catch (e: Exception) {
-                        status = e.code()
-                    }
-                }
-            }) { Text("Save") }
+        Field("Note", values["note"] ?: "", { values["note"] = it }, secret = noteSecret, reveal = revealed["note"] == true || !noteSecret, singleLine = false,
+            onReveal = if (noteSecret) ({ revealed["note"] = revealed["note"] != true }) else null)
+        PrimaryButton("Save", { save() })
+        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (id != null) {
                 OutlinedButton(onClick = {
                     // Two taps instead of a modal dialog.
@@ -461,7 +590,7 @@ private fun Editor(id: String?, type: String, close: () -> Unit) {
                                 Vault.status = "Deleted."
                                 close()
                             } catch (e: Exception) {
-                                status = "Delete failed: ${e.code()}"
+                                error = "Could not delete: ${friendly(e)}"
                             }
                         }
                     }
@@ -489,7 +618,7 @@ private fun TotpLive(uri: String) {
     }
     val c = code
     if (c == null) {
-        Text("Not a valid one-time code setup.", color = MaterialTheme.colorScheme.error)
+        Text("Not a valid one-time code setup.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
     } else {
         TextButton(onClick = { Clip.copy(context, c.code) }) {
             Text("${c.code.chunked(3).joinToString(" ")}  (${c.remaining} s) · Copy", fontFamily = FontFamily.Monospace)
@@ -503,6 +632,7 @@ private fun TotpLive(uri: String) {
 private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
     val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
     var cfg by remember { mutableStateOf(Vault.syncConfig()) }
     var url by remember { mutableStateOf(cfg?.optString("url")?.ifEmpty { null } ?: Vault.DEFAULT_SERVER) }
     var password by remember { mutableStateOf("") }
@@ -519,123 +649,123 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
                 backup = Vault.backupState()
                 status = "Export file saved. Keep it with your other backups; it is encrypted."
             } catch (e: Exception) {
-                status = "Export failed: ${e.code()}"
+                error = "Could not export: ${friendly(e)}"
             }
         }
     }
     LaunchedEffect(Unit) { Vault.runSync(); cfg = Vault.syncConfig() }
     val registered = cfg?.optBoolean("registered") == true
 
-    Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState())) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Settings", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-            TextButton(onClick = close) { Text("Done") }
-        }
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Header("Settings") { TextButton(onClick = close) { Text("Done") } }
+        Banner(error, Tone.ERROR)
         StatusText(status)
 
-        Section("Sync")
-        Text(if (registered) "With ${cfg?.optString("url")}. ${Vault.syncState}" else "Off. ${Vault.syncState}")
-        if (registered) {
-            OutlinedButton(onClick = { scope.launch { Vault.runSync() } }) { Text("Sync now") }
-        } else {
-            Field("Server", url, { url = it }, keyboard = KeyboardType.Uri)
-            Field("rootcard password (to register this phone)", password, { password = it }, secret = true)
-            Button(enabled = password.isNotEmpty(), onClick = {
-                val pw = password
-                password = ""
-                status = "Registering…"
-                scope.launch {
-                    try {
-                        Vault.connect(url.trim(), pw)
-                        cfg = Vault.syncConfig()
-                        status = ""
-                    } catch (e: Exception) {
-                        status = "Could not connect: ${e.code()}"
-                    }
-                }
-            }) { Text("Connect") }
-        }
-
-        Section("Devices")
-        for (d in Vault.devices) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(d.label + (if (d.self) " · this phone" else ""), fontWeight = FontWeight.Medium)
-                    Text("added ${java.text.DateFormat.getDateInstance().format(java.util.Date(d.added * 1000))}" + (if (d.weak) " · weaker (no user verification)" else ""), style = MaterialTheme.typography.bodySmall)
-                }
-                if (!d.self) {
-                    TextButton(onClick = {
-                        // Two taps instead of a modal dialog.
-                        if (confirmRemove != d.id) {
-                            confirmRemove = d.id
-                        } else {
-                            confirmRemove = null
-                            scope.launch {
-                                try {
-                                    Vault.revoke(d.id)
-                                    status = "${d.label} was removed and the store has a new key."
-                                } catch (e: Exception) {
-                                    status = "Could not remove the device: ${e.code()}"
-                                }
-                            }
-                        }
-                    }) { Text(if (confirmRemove == d.id) "Tap again to remove" else "Remove", color = MaterialTheme.colorScheme.error) }
-                }
-            }
-        }
-
-        if (registered) {
-            Section("Add a device")
-            val p = pending
-            if (p == null) {
-                Field("Code shown on the new device", code, { code = it })
-                OutlinedButton(enabled = code.isNotBlank(), onClick = {
+        SectionCard("Sync") {
+            Text(if (registered) "With ${cfg?.optString("url")}. ${Vault.syncState}" else "Off. ${Vault.syncState}")
+            if (registered) {
+                OutlinedButton(onClick = { scope.launch { Vault.runSync() } }) { Text("Sync now") }
+            } else {
+                Field("Server", url, { url = it }, keyboard = KeyboardType.Uri)
+                Field("rootcard password (to register this phone)", password, { password = it }, secret = true, last = true)
+                Button(enabled = password.isNotEmpty(), onClick = {
+                    val pw = password
+                    password = ""
+                    status = "Registering…"
+                    error = ""
                     scope.launch {
                         try {
-                            pending = Vault.readEnrollment(code)
+                            Vault.connect(hostUrl(url), pw)
+                            cfg = Vault.syncConfig()
+                            status = ""
                         } catch (e: Exception) {
-                            status = "Could not read the request: ${e.code()}"
+                            status = ""
+                            error = "Could not connect: ${friendly(e)}"
                         }
                     }
-                }) { Text("Look up") }
-            } else {
-                Text("Add the device “${p.label}”? Approve only if this is the device you are setting up.")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = {
-                        pending = null
-                        code = ""
-                        scope.launch {
-                            try {
-                                status = "${Vault.approveEnrollment(p)} was added."
-                            } catch (e: Exception) {
-                                status = "Could not add the device: ${e.code()}"
+                }) { Text("Connect") }
+            }
+        }
+
+        SectionCard("Devices") {
+            for (d in Vault.devices) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(d.label + (if (d.self) " · this phone" else ""), fontWeight = FontWeight.Medium)
+                        Text("added ${java.text.DateFormat.getDateInstance().format(java.util.Date(d.added * 1000))}" + (if (d.weak) " · weaker (no user verification)" else ""), style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (!d.self) {
+                        TextButton(onClick = {
+                            // Two taps instead of a modal dialog.
+                            if (confirmRemove != d.id) {
+                                confirmRemove = d.id
+                            } else {
+                                confirmRemove = null
+                                scope.launch {
+                                    try {
+                                        Vault.revoke(d.id)
+                                        status = "${d.label} was removed and the store has a new key."
+                                    } catch (e: Exception) {
+                                        error = "Could not remove the device: ${friendly(e)}"
+                                    }
+                                }
                             }
-                        }
-                    }) { Text("Approve") }
-                    OutlinedButton(onClick = { p.t.wipe(); pending = null }) { Text("Cancel") }
+                        }) { Text(if (confirmRemove == d.id) "Tap again to remove" else "Remove", color = MaterialTheme.colorScheme.error) }
+                    }
                 }
             }
         }
 
-        Section("Backup")
-        Text(backup)
-        OutlinedButton(onClick = { save.launch("rootpass-export-${java.time.LocalDate.now()}.json") }) { Text("Export file") }
+        if (registered) {
+            SectionCard("Add a device") {
+                val p = pending
+                if (p == null) {
+                    Field("Code shown on the new device", code, { code = it })
+                    OutlinedButton(enabled = code.isNotBlank(), onClick = {
+                        scope.launch {
+                            try {
+                                pending = Vault.readEnrollment(code)
+                            } catch (e: Exception) {
+                                error = "Could not read the request: ${friendly(e)}"
+                            }
+                        }
+                    }) { Text("Look up") }
+                } else {
+                    Text("Add the device “${p.label}”? Approve only if this is the device you are setting up.")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = {
+                            pending = null
+                            code = ""
+                            scope.launch {
+                                try {
+                                    status = "${Vault.approveEnrollment(p)} was added."
+                                } catch (e: Exception) {
+                                    error = "Could not add the device: ${friendly(e)}"
+                                }
+                            }
+                        }) { Text("Approve") }
+                        OutlinedButton(onClick = { p.t.wipe(); pending = null }) { Text("Cancel") }
+                    }
+                }
+            }
+        }
 
-        Section("Autofill")
-        val afm = activity.getSystemService(AutofillManager::class.java)
-        Text(if (afm?.hasEnabledAutofillServices() == true) "rootpass is the autofill service." else "Choose rootpass as the autofill service to fill logins in apps and browsers.")
-        if (afm?.hasEnabledAutofillServices() != true) {
-            OutlinedButton(onClick = {
-                activity.startActivity(Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, Uri.fromParts("package", activity.packageName, null)))
-            }) { Text("Turn on autofill") }
+        SectionCard("Backup") {
+            Text(backup)
+            OutlinedButton(onClick = { save.launch("rootpass-export-${java.time.LocalDate.now()}.json") }) { Text("Export file") }
+        }
+
+        SectionCard("Autofill") {
+            val afm = activity.getSystemService(AutofillManager::class.java)
+            Text(if (afm?.hasEnabledAutofillServices() == true) "rootpass is the autofill service." else "Choose rootpass as the autofill service to fill logins in apps and browsers.")
+            if (afm?.hasEnabledAutofillServices() != true) {
+                OutlinedButton(onClick = {
+                    activity.startActivity(Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, Uri.fromParts("package", activity.packageName, null)))
+                }) { Text("Turn on autofill") }
+            }
         }
         Spacer(Modifier.height(24.dp))
-        Text("rootpass ${BuildConfig.VERSION_NAME} · test build", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+        Text("rootpass ${BuildConfig.VERSION_NAME} · test build", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
     }
-}
-
-@Composable
-private fun Section(title: String) {
-    Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 20.dp, bottom = 4.dp))
-    HorizontalDivider()
 }

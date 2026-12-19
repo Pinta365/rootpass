@@ -73,9 +73,15 @@ object Items {
         fields.optJSONArray("urls")?.optJSONObject(0)?.optString("url") ?: ""
 
     /** Check an address for a login ([ITM-4]): absolute https, or http. Returns the normalized URL. */
+    private val SCHEME = Regex("^[A-Za-z][A-Za-z0-9+.-]*:(//|[^0-9])")
+
     fun checkUrl(s: String): String {
+        val t = s.trim()
+        if (t.isEmpty()) throw Invalid("The address is empty.")
+        // [ITM-4]: an address typed without a scheme ("npmjs.org") means https.
+        val full = if (SCHEME.containsMatchIn(t)) t else "https://$t"
         val u = try {
-            URI(s.trim())
+            URI(full)
         } catch (_: Exception) {
             throw Invalid("The address is not a valid URL.")
         }
@@ -107,7 +113,7 @@ object Items {
         val oldUrls = prevFields?.optJSONArray("urls") ?: JSONArray()
         for (f in def.fields) {
             var v = values[f.name] ?: ""
-            if (!f.url && !f.secret && !f.multiline) v = v.trim()
+            if (!f.secret && !f.multiline) v = v.trim()
             if (f.name == "number") v = v.replace(Regex("[\\s-]"), "")
             if (v.isEmpty()) continue
             if (f.pattern != null && !f.pattern.matches(v)) throw Invalid("${f.label}: ${f.hint}.")

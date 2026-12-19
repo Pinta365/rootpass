@@ -375,6 +375,8 @@ A failed tag → `bad_item`. Each encryption uses a fresh nonce.
 - **[ITM-4]** A `login` item's addresses are a list of `{ "url": "<absolute https URL, or http for a saved http site>",
   "match": "origin" | "site" }`. `origin` (the default) matches scheme, host and port exactly; `site` matches the same
   scheme and registrable domain (by the Public Suffix List the client ships). Autofill uses only these rules ([CLI-5]).
+  An address the user types without a scheme (`npmjs.org`, `example.com:8443`) is stored with `https://`; any other
+  scheme is refused with a message, never silently.
 - **[ITM-5]** Values are displayed only as text and never interpreted as HTML, script or a URL to load without the
   user's action (compare rootcard [DAT-8]).
 

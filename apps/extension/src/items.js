@@ -44,9 +44,13 @@ export const firstUrl = (fields) => (Array.isArray(fields.urls) && typeof fields
 
 /** Check an address for a login ([ITM-4]): absolute https, or http. Returns the normalized URL or throws. */
 export function checkUrl(s) {
+  const t = String(s).trim();
+  if (!t) throw new Error('The address is empty.');
+  // [ITM-4]: an address typed without a scheme ("npmjs.org") means https. "host:8080" is a port, not a scheme.
+  const full = /^[a-z][a-z0-9+.-]*:(\/\/|[^0-9])/i.test(t) ? t : `https://${t}`;
   let u;
   try {
-    u = new URL(s);
+    u = new URL(full);
   } catch {
     throw new Error('The address is not a valid URL.');
   }
@@ -73,7 +77,7 @@ export function buildItem(type, values, now, previous) {
   fields.title = title;
   for (const f of def.fields) {
     let v = values[f.name] ?? '';
-    if (f.kind !== 'url' && !f.secret && !f.multiline) v = v.trim();
+    if (!f.secret && !f.multiline) v = v.trim();
     if (f.name === 'number') v = v.replace(/[\s-]/g, '');
     if (v === '') continue;
     if (f.pattern && !f.pattern.test(v)) throw new Error(`${f.label}: ${f.hint}.`);

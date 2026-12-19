@@ -31,6 +31,20 @@ class ItemsTest {
         assertEquals(9, item.getLong("modified"))
     }
 
+    /** Regression: "npmjs.org" was refused, and the message was below the fold. */
+    @Test
+    fun addressWithoutSchemeMeansHttps() {
+        assertEquals("https://npmjs.org/", Items.checkUrl("npmjs.org"))
+        assertEquals("https://example.com:8443/login", Items.checkUrl(" example.com:8443/login "))
+        assertEquals("http://example.com/", Items.checkUrl("http://example.com"))
+        assertThrows(Items.Invalid::class.java) { Items.checkUrl("mailto:a@example.com") }
+        assertThrows(Items.Invalid::class.java) { Items.checkUrl("javascript:alert(1)") }
+        assertThrows(Items.Invalid::class.java) { Items.checkUrl("https://exa mple.com") }
+        assertThrows(Items.Invalid::class.java) { Items.checkUrl("https://u:p@example.com") }
+        val built = Items.build("login", mapOf("title" to "npm", "url" to "npmjs.org"), 1, null)
+        assertEquals("https://npmjs.org/", built.getJSONObject("fields").getJSONArray("urls").getJSONObject(0).getString("url"))
+    }
+
     @Test
     fun rejectsBadInput() {
         assertThrows(Items.Invalid::class.java) { Items.build("login", mapOf("title" to " "), 1, null) }
