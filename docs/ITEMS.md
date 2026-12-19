@@ -30,6 +30,13 @@ the fields below when they write an item and show only fields they know. Rule id
   favorites sort first. Removing a folder leaves its items in place.
 - **[FLD-7]** Clients show an item's `created` and `modified` where the item is opened. Import takes both from the source where it has them ([EXP-5]); a conflict copy keeps the losing version's.
 
+- **[FLD-9]** **Password health.** A login's `password_changed` (a number, seconds) is when its password was last set:
+  a client sets it to the time of the change when it writes a login whose password differs from the previous version,
+  keeps it otherwise and drops it with the password. Without it the password counts from `created`. Clients show, from
+  the items on the device only and without sending anything, which logins have a weak password (an estimate of under 60
+  bits, or a common password with digits or symbols around it), share a password with another login, or have a
+  password older than 365 days.
+
 - **[FLD-6]** A **conflict copy** ([CLI-8]) is a new item with the losing version's type and fields plus the field
   `conflict: { "of": "<id of the item it conflicted with>", "at": <the losing version's modified> }`. Clients show it
   with a visible mark until the user deletes it, and drop `conflict` when the user saves an edit of it.

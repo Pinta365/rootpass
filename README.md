@@ -18,7 +18,7 @@ Chrome/Edge extension, Android app, Rust core and an optional sync server that o
 - **Sync of your choice.** `rootpassd` either keeps an encrypted copy of your stores or only introduces your devices,
   which then sync directly with each other.
 - **Emergency kit.** A printed code, together with rootcard, brings everything back if every device is lost.
-- **Features.** Logins, notes, cards, identities, SSH keys and PKI keys with certificates, autofill, one-time codes (TOTP), a password generator, import from
+- **Features.** Logins, notes, cards, identities, SSH keys and PKI keys with certificates, autofill, one-time codes (TOTP), a password generator, password health (weak, reused and old), import from
   Bitwarden, Proton Pass, KeePassXC, Chrome and Firefox, and encrypted export.
 
 ## Install a test build

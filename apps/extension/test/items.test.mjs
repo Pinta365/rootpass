@@ -8,7 +8,10 @@ test('[FLD-2] a login is built from form values, empty fields omitted', () => {
   const it = buildItem('login', { title: ' Example ', username: 'astra', password: 'p w', url: 'https://example.com', note: '' }, 10);
   assert.deepEqual(it, {
     v: 1, type: 'login', created: 10, modified: 10,
-    fields: { title: 'Example', username: 'astra', password: 'p w', urls: [{ url: 'https://example.com/', match: 'origin' }] },
+    fields: {
+      title: 'Example', username: 'astra', password: 'p w', urls: [{ url: 'https://example.com/', match: 'origin' }],
+      password_changed: 10,
+    },
   });
 });
 

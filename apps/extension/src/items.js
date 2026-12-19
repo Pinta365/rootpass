@@ -126,6 +126,14 @@ export function buildItem(type, values, now, previous, custom, place) {
     if (c.length) fields.custom = c;
   }
   if (values.note) fields.note = values.note;
+  // [FLD-9]: when the password last changed, for password health.
+  delete fields.password_changed;
+  if (type === 'login' && fields.password) {
+    // An unchanged password keeps its date, or has none and counts from `created`.
+    const was = previous?.fields?.password_changed;
+    if (previous?.fields?.password !== fields.password) fields.password_changed = now;
+    else if (Number.isSafeInteger(was)) fields.password_changed = was;
+  }
   const item = { ...(previous ?? {}), v: 1, type, created: previous?.created ?? now, modified: now, fields };
   if (place) {
     delete item.folder;

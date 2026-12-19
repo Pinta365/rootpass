@@ -204,6 +204,9 @@ it still lacks `D` (G-P1).
   through the browser's extension messaging, as strings that cannot be erased. Until it locks (idle time, Lock, screen
   lock, browser exit), malware that can read the browser's memory reads them, as it could while the vault page is
   open.
+- **AR-P23: Password health is an estimate.** [FLD-9] judges strength from length, character classes, repeats,
+  sequences and a short list of common words, on the device; it does not know breached passwords or the user's
+  personal words, so a password it does not mark may still be guessable.
 
 ---
 

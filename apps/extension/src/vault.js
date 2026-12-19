@@ -12,6 +12,7 @@ import {
   TYPES, buildItem, inFilter, compare, datesText, customFields, urlLines, isConflict, matches, noteIsSecret,
 } from './items.js';
 import { totpCode } from './totp.js';
+import { health, healthLabels, inHealthFilter } from './health.js';
 import {
   SyncError, acceptPut, finishKit, finishRevocations, markDirty, rotateStore, server, storeReply, syncStore,
 } from './sync.js';
@@ -149,8 +150,10 @@ function renderFolders(folders) {
   const sorted = Object.entries(folders).sort(([, a], [, b]) => a.name.localeCompare(b.name));
   const option = (value, text) => Object.assign(document.createElement('option'), { value, textContent: text });
   const keep = $('filter').value;
+  // [FLD-9]: password health is a filter of the list, computed here from the decrypted logins.
   $('filter').replaceChildren(option('', 'All items'), option('favorites', '★ Favorites'),
-    ...sorted.map(([id, f]) => option(id, f.name)));
+    ...sorted.map(([id, f]) => option(id, f.name)), option('health:weak', '⚠ Weak passwords'),
+    option('health:reused', '⚠ Reused passwords'), option('health:old', '⚠ Old passwords'));
   $('filter').value = [...$('filter').options].some((o) => o.value === keep) ? keep : '';
   $('editor').elements.folder.replaceChildren(option('', 'No folder'), ...sorted.map(([id, f]) => option(id, f.name)));
   $('folder-list').replaceChildren(...sorted.map(([id, f]) => {
@@ -333,7 +336,9 @@ function render() {
   const list = $('items');
   list.replaceChildren();
   const filter = $('filter').value;
-  const shown = [...items].filter(([, it]) => TYPES[it.type] && matches(it, q) && inFilter(it, filter))
+  const checked = health(items, now());
+  const fits = (id, it) => filter.startsWith('health:') ? inHealthFilter(checked.get(id), filter) : inFilter(it, filter);
+  const shown = [...items].filter(([id, it]) => TYPES[it.type] && matches(it, q) && fits(id, it))
     .sort(([, a], [, b]) => compare(a, b));
   for (const [id, item] of shown) {
     const li = document.createElement('li');
@@ -346,6 +351,12 @@ function render() {
       li.append(star);
     }
     li.append(open, sub);
+    const problems = healthLabels(checked.get(id));
+    if (problems.length) {
+      const mark = Object.assign(document.createElement('span'), { className: 'health', textContent: '⚠', title: problems.join('. ') });
+      mark.setAttribute('aria-label', problems.join('. '));
+      li.append(' ', mark);
+    }
     if (isConflict(item)) {
       // [FLD-6]: a conflict copy carries a visible mark until it is deleted or edited.
       const mark = document.createElement('span');
@@ -570,6 +581,7 @@ function edit(id, type) {
   form.reset();
   $('editor-title').textContent = item ? `Edit ${def.label.toLowerCase()}` : `New ${def.label.toLowerCase()}`;
   $('dates').textContent = datesText(item); // [FLD-7]
+  $('health').textContent = id ? healthLabels(health(items, now()).get(id)).join(' · ') : ''; // [FLD-9]
   form.elements.title.value = item?.fields.title ?? '';
   form.elements.note.value = item?.fields.note ?? '';
   const folders = JSON.parse(store.body()).folders ?? {};

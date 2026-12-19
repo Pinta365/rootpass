@@ -438,6 +438,26 @@ try {
       check('removing a folder keeps its items', gone === 'y', await evaluate(tab, "document.getElementById('status').textContent"));
       await evaluate(tab, "document.getElementById('status').textContent = ''");
 
+      // [FLD-9]: password health. Two logins with the same weak password show in the weak and reused filters.
+      for (const title of ['Health A', 'Health B']) {
+        await evaluate(tab, `(() => { document.getElementById('status').textContent = ''; document.getElementById('new-type').value = 'login';
+          document.getElementById('new').click(); const f = document.getElementById('editor'); f.elements.title.value = '${title}';
+          f.elements.password.value = 'Summer2024!'; f.requestSubmit(); })()`);
+        await waitFor(tab, "document.getElementById('status').textContent === 'Saved.' && 'y'", 10000);
+      }
+      const healthy = await evaluate(tab, `(() => { const s = document.getElementById('filter'); const names = () =>
+        [...document.querySelectorAll('#items li button.link')].map((b) => b.textContent).filter((t) => t.startsWith('Health')).join(',');
+        s.value = 'health:weak'; s.dispatchEvent(new Event('change')); const weak = names();
+        s.value = 'health:reused'; s.dispatchEvent(new Event('change')); const reused = names();
+        s.value = 'health:old'; s.dispatchEvent(new Event('change')); const old = names();
+        s.value = ''; s.dispatchEvent(new Event('change'));
+        [...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === 'Health A').click();
+        const note = document.getElementById('health').textContent; document.getElementById('cancel').click();
+        return [weak, reused, old, note].join(' | '); })()`);
+      check('password health finds weak and reused passwords',
+        healthy === 'Health A,Health B | Health A,Health B |  | Weak password · Reused in 1 other login', healthy);
+      await evaluate(tab, "document.getElementById('status').textContent = ''");
+
       // TOTP in the editor ([TOT-1], [TOT-2]): a setup key is stored as a normalized URI and shows a live code.
       await evaluate(tab, `(() => { document.getElementById('new-type').value = 'login'; document.getElementById('new').click();
         const f = document.getElementById('editor'); f.elements.title.value = 'With code'; f.elements.totp.value = 'jbsw y3dp ehpk 3pxp';
