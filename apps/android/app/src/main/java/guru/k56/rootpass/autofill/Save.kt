@@ -52,7 +52,7 @@ object Save {
                 "title" to f.optString("title"),
                 "username" to f.optString("username"),
                 "password" to c.password,
-                "url" to Items.firstUrl(f),
+                "url" to Items.allUrls(f).joinToString("\n"),
                 "totp" to f.optString("totp"),
                 "note" to f.optString("note"),
             )
