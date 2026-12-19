@@ -13,6 +13,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -439,11 +440,11 @@ private fun ItemList(onOpen: (String) -> Unit, onNew: (String) -> Unit, onSettin
                 TextButton(onClick = { autoUnlock = false; Vault.lock() }) { Text("Lock") }
             }
             Field("Search", q, { q = it }, last = true)
-            Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 FilterChip(type == null, { type = null }, label = { Text("All") })
                 for ((t, def) in Items.TYPES) FilterChip(type == t, { type = if (type == t) null else t }, label = { Text(def.label) })
             }
-            Row(Modifier.padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 // [FLD-7]: sort by name, last changed or last created.
                 for (o in Sort.entries) FilterChip(sort == o, { sort = o }, label = { Text(o.label) })
             }
@@ -473,7 +474,7 @@ private fun ItemList(onOpen: (String) -> Unit, onNew: (String) -> Unit, onSettin
                                 Text("Conflict copy", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
                             }
                             Text(Items.title(item), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1)
-                            val sub = f.optString("username").ifEmpty { Items.TYPES[item.optString("type")]?.label ?: "" }
+                            val sub = f.optString("username").ifEmpty { f.optString("fingerprint") }.ifEmpty { Items.TYPES[item.optString("type")]?.label ?: "" }
                             Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                         }
                         if (item.optString("type") == "login" && f.optString("totp").isNotEmpty()) {

@@ -24,6 +24,9 @@ data class TypeDef(val label: String, val fields: List<FieldDef>)
  * tested on the JVM in `ItemsTest`.
  */
 object Items {
+    private val PRIVATE_KEY = Regex("-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
+    private val CERTIFICATE = Regex("-----BEGIN CERTIFICATE-----")
+
     val TYPES: Map<String, TypeDef> = linkedMapOf(
         "login" to TypeDef(
             "Login",
@@ -53,6 +56,27 @@ object Items {
                 FieldDef("phone", "Phone"),
                 FieldDef("address", "Address", multiline = true),
                 FieldDef("birthdate", "Birth date (YYYY-MM-DD)", pattern = Regex("^\\d{4}-\\d{2}-\\d{2}$"), hint = "YYYY-MM-DD"),
+            ),
+        ),
+        "ssh_key" to TypeDef(
+            "SSH key",
+            listOf(
+                FieldDef("public_key", "Public key", multiline = true, pattern = Regex("^\\s*(ssh|ecdsa|sk)-[\\w@.-]+ [A-Za-z0-9+/=]+"),
+                    hint = "the one-line form, such as ssh-ed25519 AAAA…"),
+                FieldDef("private_key", "Private key", secret = true, multiline = true, pattern = PRIVATE_KEY,
+                    hint = "the whole block from -----BEGIN … PRIVATE KEY-----"),
+                FieldDef("passphrase", "Passphrase", secret = true),
+                FieldDef("fingerprint", "Fingerprint"),
+            ),
+        ),
+        "pki_key" to TypeDef(
+            "PKI key and certificate",
+            listOf(
+                FieldDef("certificate", "Certificate", multiline = true, pattern = CERTIFICATE, hint = "a PEM block from -----BEGIN CERTIFICATE-----"),
+                FieldDef("chain", "Chain", multiline = true, pattern = CERTIFICATE, hint = "PEM certificates"),
+                FieldDef("private_key", "Private key", secret = true, multiline = true, pattern = PRIVATE_KEY,
+                    hint = "the whole block from -----BEGIN … PRIVATE KEY-----"),
+                FieldDef("passphrase", "Passphrase", secret = true),
             ),
         ),
     )
@@ -116,7 +140,7 @@ object Items {
             if (!f.secret && !f.multiline) v = v.trim()
             if (f.name == "number") v = v.replace(Regex("[\\s-]"), "")
             if (v.isEmpty()) continue
-            if (f.pattern != null && !f.pattern.matches(v)) throw Invalid("${f.label}: ${f.hint}.")
+            if (f.pattern != null && !f.pattern.containsMatchIn(v)) throw Invalid("${f.label}: ${f.hint}.")
             if (f.url) {
                 val url = checkUrl(v)
                 val first = oldUrls.optJSONObject(0)

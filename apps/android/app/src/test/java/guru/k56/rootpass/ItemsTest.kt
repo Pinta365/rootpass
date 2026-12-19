@@ -45,6 +45,20 @@ class ItemsTest {
         assertEquals("https://npmjs.org/", built.getJSONObject("fields").getJSONArray("urls").getJSONObject(0).getString("url"))
     }
 
+    /** [FLD-2]: SSH and PKI keys, as in the extension's items.js. */
+    @Test
+    fun keyTypes() {
+        val pk = "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----\n"
+        val ssh = Items.build("ssh_key", mapOf("title" to "server", "public_key" to "ssh-ed25519 AAAAC3Nz me@host", "private_key" to pk,
+            "fingerprint" to "SHA256:abc"), 1, null).getJSONObject("fields")
+        assertEquals(pk, ssh.getString("private_key")) // a secret block is kept byte for byte
+        assertThrows(Items.Invalid::class.java) { Items.build("ssh_key", mapOf("title" to "x", "public_key" to "not a key"), 1, null) }
+        assertThrows(Items.Invalid::class.java) { Items.build("ssh_key", mapOf("title" to "x", "private_key" to "secret"), 1, null) }
+        val cert = "-----BEGIN CERTIFICATE-----\nMII\n-----END CERTIFICATE-----"
+        Items.build("pki_key", mapOf("title" to "tls", "certificate" to cert, "chain" to "$cert\n$cert", "private_key" to "-----BEGIN PRIVATE KEY-----\nx"), 1, null)
+        assertThrows(Items.Invalid::class.java) { Items.build("pki_key", mapOf("title" to "x", "certificate" to "MII"), 1, null) }
+    }
+
     @Test
     fun rejectsBadInput() {
         assertThrows(Items.Invalid::class.java) { Items.build("login", mapOf("title" to " "), 1, null) }
