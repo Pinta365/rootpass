@@ -1,6 +1,7 @@
 import { loadCore, random } from './core.js';
 import { signIn } from './rootcard-client.js';
 import { setUpDevice } from './device.js';
+import { PRF_HELP } from './prf.js';
 import * as db from './db.js';
 import { b64, unb64 } from './device.js';
 import { SyncError, server } from './sync.js';
@@ -310,7 +311,7 @@ $('signin').addEventListener('submit', async (ev) => {
       status('rootpass is set up. Open it from the toolbar.');
     }, { once: false });
   } catch (e) {
-    status(`Setup failed: ${e.message || e.code}`);
+    status(e.message === 'prf_unsupported' ? PRF_HELP : `Setup failed: ${e.message || e.code}`);
   } finally {
     r?.fill(0);
     await session?.close().catch(() => {});

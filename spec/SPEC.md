@@ -853,5 +853,9 @@ the file alone. A second implementation passes both files.
    reintroduces an offline-guessable secret. Undecided.
 7. **A rootcard rule for private keys only the owning application can read** would make `R` unreadable by other
    applications and lower the weight on `D`. To propose to rootcard if wanted.
-8. **WebAuthn PRF from an extension page** works in Chrome with a virtual authenticator ([DEV-2]); Edge and real
-   authenticators are still to be checked, and [DEV-3] stays as the fallback until they are.
+8. **WebAuthn PRF from an extension page** works in Chrome with a virtual authenticator ([DEV-2]). *Decided
+   (2026-12-19):* no fallback in v1. PRF is available from Windows Hello (Windows 11 since the February 2026 update),
+   security keys with `hmac-secret`, and phones with Google Password Manager or iCloud Keychain, so [DEV-3] stays
+   unimplemented: a `D` without user verification would let anyone with the browser profile and the cached `R` open
+   the vault. Clients do not trust `prf.enabled` at creation (Windows Hello reports `false` and still evaluates) and
+   prove PRF with an assertion before using the passkey.
