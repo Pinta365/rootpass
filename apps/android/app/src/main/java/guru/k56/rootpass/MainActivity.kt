@@ -451,11 +451,13 @@ private fun ItemList(onOpen: (String) -> Unit, onNew: (String) -> Unit, onSettin
     var type by remember { mutableStateOf<String?>(null) }
     var place by remember { mutableStateOf<String?>(null) } // [FLD-8]: "favorites" or a folder id
     // A folder removed elsewhere reads as no filter.
-    val active = place?.takeIf { p -> p == "favorites" || Vault.folders.any { it.first == p } }
+    val active = place?.takeIf { p -> p == "favorites" || p == "health" || Vault.folders.any { it.first == p } }
+    // [FLD-9]: weak, reused and old passwords, computed here from the items on this phone.
+    val health = remember(Vault.items) { Health.of(Vault.items, now()) }
     val shown = Vault.items.entries
         .filter { Items.TYPES.containsKey(it.value.optString("type")) && Items.matches(it.value, q) }
         .filter { type == null || it.value.optString("type") == type }
-        .filter { Items.inFilter(it.value, active) }
+        .filter { if (active == "health") health.containsKey(it.key) else Items.inFilter(it.value, active) }
         .sortedWith { a, b -> Items.order.compare(a.value, b.value) }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -467,8 +469,11 @@ private fun ItemList(onOpen: (String) -> Unit, onNew: (String) -> Unit, onSettin
                 TextButton(onClick = { autoUnlock = false; Vault.lock() }) { Text("Lock") }
             }
             Field("Search", q, { q = it }, last = true)
-            if (Vault.folders.isNotEmpty() || Vault.items.values.any { it.optBoolean("favorite") }) {
+            if (Vault.folders.isNotEmpty() || health.isNotEmpty() || Vault.items.values.any { it.optBoolean("favorite") }) {
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (health.isNotEmpty()) {
+                        FilterChip(active == "health", { place = if (active == "health") null else "health" }, label = { Text("Password health (${health.size})") })
+                    }
                     FilterChip(active == "favorites", { place = if (active == "favorites") null else "favorites" }, label = { Text("★ Favorites") })
                     for ((fid, name) in Vault.folders) FilterChip(active == fid, { place = if (active == fid) null else fid }, label = { Text(name) })
                 }
@@ -505,6 +510,9 @@ private fun ItemList(onOpen: (String) -> Unit, onNew: (String) -> Unit, onSettin
                             Text((if (item.optBoolean("favorite")) "★ " else "") + Items.title(item), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1)
                             val sub = f.optString("username").ifEmpty { f.optString("fingerprint") }.ifEmpty { Items.TYPES[item.optString("type")]?.label ?: "" }
                             Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            if (active == "health") {
+                                Text(Health.labels(health[id]).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, maxLines = 1)
+                            }
                         }
                         if (item.optString("type") == "login" && f.optString("totp").isNotEmpty()) {
                             TextButton(onClick = {
@@ -610,6 +618,10 @@ private fun Editor(id: String?, type: String, close: () -> Unit) {
             Button(onClick = { save() }, shape = RoundedCornerShape(12.dp)) { Text("Save") }
         }
         Banner(error, Tone.ERROR)
+        if (id != null && item?.optString("type") == "login") {
+            val problems = Health.labels(Health.of(Vault.items, now())[id])
+            if (problems.isNotEmpty()) Banner(problems.joinToString(" · ") + ". Change it on the site, then here.", Tone.WARNING)
+        }
         if (item != null && Items.isConflict(item)) {
             Banner("Conflict copy: another device changed this item at the same time. This is the version that was replaced. Saving it removes the mark.", Tone.WARNING)
         }
