@@ -9,6 +9,7 @@
       <p class="sub">Your stores are locked. Unlock with the passkey of this browser.</p>
       <label id="strict-pw" hidden>rootcard password <input name="password" type="password" autocomplete="current-password"></label>
       <button>Unlock</button>
+      <p id="last-lock" class="sub" hidden></p>
     </form>
     <div id="seed-missing" class="warn" hidden>
       <p>Your rootcard identity no longer holds the rootpass key. This happens after a new rootcard instance that did not
@@ -38,6 +39,7 @@
           </div>
           <div class="bar">
             <select id="filter" aria-label="Show"></select>
+            <select id="type-filter" aria-label="Type"><option value="">All types</option></select>
             <button type="button" id="codes-toggle" class="chip" aria-pressed="false" title="One-time codes">Codes</button>
             <button type="button" id="select-toggle" class="chip" aria-pressed="false">Select</button>
           </div>

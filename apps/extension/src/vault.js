@@ -54,7 +54,18 @@ let selecting = false; // [FLD-10]: the list is in selection mode
 const selected = new Set(); // selected item ids
 let shownIds = []; // the ids the list shows now
 
-function lock() {
+// [CLI-3]: the locked page says when and why the store last locked (no secrets: the time and this message only).
+function showLastLock(last) {
+  $('last-lock').hidden = !last;
+  if (last) $('last-lock').textContent = `Last locked ${new Date(last.at * 1000).toLocaleString()}: ${last.why}`;
+}
+
+function lock(why) {
+  if (store && why) {
+    const last = { at: now(), why };
+    db.put('meta', 'lastLock', last).catch(() => {});
+    showLastLock(last);
+  }
   store?.free();
   device?.free();
   store = device = storeId = editing = undefined;
@@ -130,7 +141,7 @@ function touch() {
     keeper({ kind: 'touch' });
   }
   clearTimeout(idle);
-  idle = setTimeout(() => { lock(); status('Locked after inactivity.'); }, IDLE_MS);
+  idle = setTimeout(() => { lock('locked after inactivity'); status('Locked after inactivity.'); }, IDLE_MS);
 }
 
 async function copy(value) {
@@ -203,7 +214,7 @@ async function reopenStore(e) {
     renderDevices();
     syncState(`failed: ${e.message}; your saved copy is open, try Sync now later`);
   } catch {
-    lock();
+    lock('sync failed');
     status(`Sync failed (${e.message}); locked. Unlock to try again.`);
   }
 }
@@ -415,7 +426,8 @@ function render() {
   const filter = $('filter').value;
   const checked = health(items, now());
   const fits = (id, it) => filter.startsWith('health:') ? inHealthFilter(checked.get(id), filter) : inFilter(it, filter);
-  const shown = [...items].filter(([id, it]) => TYPES[it.type] && matches(it, q) && fits(id, it))
+  const type = $('type-filter').value;
+  const shown = [...items].filter(([id, it]) => TYPES[it.type] && (!type || it.type === type) && matches(it, q) && fits(id, it))
     .sort(([, a], [, b]) => compare(a, b));
   shownIds = shown.map(([id]) => id);
   for (const id of selected) if (!items.has(id)) selected.delete(id);
@@ -654,7 +666,11 @@ async function tickCodes() {
       b.textContent = `${code.slice(0, Math.ceil(code.length / 2))} ${code.slice(Math.ceil(code.length / 2))}`;
       li.querySelector('.left').textContent = `${remaining} s`;
     } catch {
-      b.textContent = 'invalid';
+      // [TOT-1]: a setup the core does not accept gets a way to its editor instead of a code.
+      if (!li.querySelector('.fix')) {
+        b.hidden = true;
+        li.querySelector('.left').replaceChildren(button('Fix setup', () => edit(b.dataset.id), 'fix danger'));
+      }
     }
   }
 }
@@ -1202,7 +1218,9 @@ for (const [type, def] of Object.entries(TYPES)) {
   o.value = type;
   o.textContent = def.label;
   $('new-type').append(o);
+  $('type-filter').append(Object.assign(document.createElement('option'), { value: type, textContent: def.label }));
 }
+$('type-filter').addEventListener('change', render);
 $('new').addEventListener('click', () => edit(undefined, $('new-type').value));
 $('cancel').addEventListener('click', () => closeEditor());
 $('search').addEventListener('input', render);
@@ -1496,7 +1514,7 @@ async function runSync() {
       await refreshMode();
       scheduleSync(0);
     } else if (e.message === 'not_enrolled') {
-      lock();
+      lock('this device was removed on another device');
       status('This device was removed from the store on another device.');
     } else if (!(e instanceof SyncError)) {
       // A core error in the middle of a sync can leave the open store unusable: open the saved copy again.
@@ -1851,7 +1869,7 @@ $('import-go').addEventListener('click', async () => {
   scheduleSync();
 });
 
-$('lock').addEventListener('click', () => { lock(); keeper({ kind: 'lock' }); status('Locked.'); });
+$('lock').addEventListener('click', () => { lock('locked with the Lock button'); keeper({ kind: 'lock' }); status('Locked.'); });
 window.addEventListener('pagehide', lock);
 
 // Autofill requests from the popup ([CLI-5]). Only this extension's own pages may ask (not content scripts or other
@@ -1859,7 +1877,7 @@ window.addEventListener('pagehide', lock);
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (sender.id !== chrome.runtime.id || sender.origin !== location.origin || sender.tab) return false;
   if (msg?.to === 'all' && msg.kind === 'lock' && store) {
-    lock();
+    lock('locked with the screen');
     status('Locked with the screen.');
     return false;
   }
@@ -1875,3 +1893,4 @@ for (const e of ['click', 'keydown']) document.addEventListener(e, () => store &
 const meta = await db.get('meta', 'device');
 if (!meta) status('Not set up yet.');
 $('strict-pw').hidden = !meta?.strict;
+showLastLock(await db.get('meta', 'lastLock'));

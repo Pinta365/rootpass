@@ -143,6 +143,9 @@ try {
 
       // Lock and unlock again: the item comes back from IndexedDB.
       await evaluate(tab, "document.getElementById('lock').click()");
+      // [CLI-3]: the locked page says when and why it last locked.
+      const lastLock = await evaluate(tab, "(() => { const p = document.getElementById('last-lock'); return !p.hidden && p.textContent; })()");
+      check('the locked page says why it locked', /^Last locked .+: locked with the Lock button$/.test(lastLock), String(lastLock));
       await evaluate(tab, "document.getElementById('unlock').requestSubmit()");
       const again = await waitFor(tab, "!document.getElementById('open').hidden && document.querySelector('#items li button.link')?.textContent");
       check('item survives lock and unlock', again === 'Example', again || await evaluate(tab, "document.getElementById('status').textContent"));
@@ -567,6 +570,11 @@ try {
       check('the code view lists live codes', codes === 'With code',
         String(codes) + ' ' + await evaluate(tab, "document.getElementById('code-list').innerText"));
       await evaluate(tab, "document.getElementById('codes-toggle').click(); document.getElementById('search').value = ''");
+      // The list filtered by item type.
+      const byType = await evaluate(tab, `(() => { const s = document.getElementById('type-filter'); s.value = 'ssh_key'; s.dispatchEvent(new Event('change'));
+        const names = [...document.querySelectorAll('#items li button.link')].map((b) => b.textContent).join(',');
+        s.value = ''; s.dispatchEvent(new Event('change')); return names; })()`);
+      check('the list filters by item type', byType === 'Server key', byType);
       // [FLD-7]: the editor shows the dates.
       const dates = await evaluate(tab, `(() => { [...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === 'With code').click(); document.getElementById('detail-edit').click();
         const d = document.getElementById('dates').textContent; document.getElementById('cancel').click(); return d; })()`);

@@ -42,10 +42,14 @@ Legend: ✓ done · `#n` missing, tracked in that issue · n/a not relevant, wit
 | Created and changed time shown in the editor | [FLD-7] | ✓ | ✓ |
 | Conflict copies marked in the list and the editor until saved or deleted | [FLD-6], [CLI-8] | ✓ | ✓ |
 | Folders: add, remove (items stay), pick in the editor, filter the list | [FLD-8] | ✓ | ✓ |
+| Rename a folder | [FLD-8] | ✓ | #47 |
 | Search over titles, usernames, addresses and other non-secret fields | | ✓ | ✓ |
 | Filter the list by item type | | ✓ | ✓ |
 | Select several items (all shown at once), move to or out of a folder, delete | [FLD-10] | ✓ | ✓ |
 | Copy a login's password and current code straight from the list | [CLI-4] | ✓ | ✓ |
+| Copy a login's username straight from the list | | ✓ | #47 |
+| Open an item read-only before editing it | | ✓ detail view beside the list | n/a (the small screen opens the editor) |
+| Keyboard: `/` to search, `Esc` to close an item | | ✓ | n/a (no keyboard expected) |
 | Password health: weak, reused and old passwords, as a list filter and in the editor | [FLD-9] | ✓ | ✓ |
 | Favorites | | none by decision ([FLD-8]) | none |
 
