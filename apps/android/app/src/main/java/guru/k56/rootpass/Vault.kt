@@ -31,6 +31,7 @@ import guru.k56.rootpass.core.enrollmentCodeParse
 import guru.k56.rootpass.core.enrollmentMailbox
 import guru.k56.rootpass.core.enrollmentOpen
 import guru.k56.rootpass.core.exportBuild
+import guru.k56.rootpass.core.importParse
 import guru.k56.rootpass.core.kitBox
 import guru.k56.rootpass.core.kitGenerate
 import guru.k56.rootpass.core.seedCacheOpen
@@ -336,6 +337,50 @@ object Vault {
         publish()
         scheduleSync()
         return newId
+    }
+
+    // -- Import from other password managers ([EXP-4], [EXP-5]) ------------------------------------------------------
+
+    /** A parsed import, shown as counts before anything is added. Holds plaintext: drop it after use. */
+    class ImportPlan(val format: String, val items: JSONArray, val skipped: Int)
+
+    const val IMPORT_MAX_BYTES = 64 * 1024 * 1024
+    private const val STORE_MAX_ITEMS = 10_000
+
+    /** Parse an export of another manager in the core. → `too_large`, `bad_import` */
+    suspend fun parseImport(bytes: ByteArray): ImportPlan = withContext(Dispatchers.IO) {
+        try {
+            if (bytes.size > IMPORT_MAX_BYTES) throw IllegalStateException("too_large")
+            val o = JSONObject(importParse(bytes, now()))
+            val items = o.getJSONArray("items")
+            if (records.size + items.length() > STORE_MAX_ITEMS) throw IllegalStateException("too_large")
+            ImportPlan(o.getString("format"), items, o.optInt("skipped"))
+        } finally {
+            bytes.wipe()
+        }
+    }
+
+    /** Add the parsed items as new items in one commit. Returns how many were added. */
+    suspend fun importItems(plan: ImportPlan): Int {
+        val added = withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val (s, _, sid) = requireOpen()
+                var n = 0
+                for (i in 0 until plan.items.length()) {
+                    val rec = s.putItem(ByteArray(0), plan.items.getJSONObject(i).toString())
+                    val rid = JSONObject(rec).getString("id")
+                    db.put("records", "$sid/$rid", rec)
+                    records[rid] = rec
+                    sync.markDirty(sid, rid)
+                    n++
+                }
+                commitHead()
+                n
+            }
+        }
+        publish()
+        scheduleSync()
+        return added
     }
 
     suspend fun delete(id: String) {

@@ -384,3 +384,18 @@ fn signals_for_direct_sync() {
             .is_err()
     );
 }
+
+#[test]
+fn import_through_the_binding() {
+    let csv = b"name,url,username,password\nExample,https://example.com/login,me,pw\n".to_vec();
+    let out = import_parse(csv, NOW).unwrap();
+    let v = parse_json(out.as_bytes()).unwrap();
+    let m = v.as_object().unwrap();
+    assert_eq!(m.get("format").unwrap().as_str(), Some("chrome-csv"));
+    assert_eq!(m.get("items").unwrap().as_array().unwrap().len(), 1);
+    assert!(out.contains("https://example.com"));
+    assert_eq!(
+        code(import_parse(b"not an export".to_vec(), NOW).unwrap_err()),
+        "bad_import"
+    );
+}

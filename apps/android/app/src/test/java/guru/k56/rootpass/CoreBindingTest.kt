@@ -11,6 +11,7 @@ import guru.k56.rootpass.core.Store
 import guru.k56.rootpass.core.seedCacheOpen
 import guru.k56.rootpass.core.seedCacheSeal
 import guru.k56.rootpass.core.seedGenerate
+import guru.k56.rootpass.core.importParse
 import java.io.File
 
 /**
@@ -89,5 +90,17 @@ class CoreBindingTest {
         }
         if (bits > 0) out.append(alphabet[(buf shl (5 - bits)) and 31])
         return out.toString()
+    }
+
+    /** [EXP-4]: an import parsed in the core, as the Settings screen uses it. */
+    @Test
+    fun importParsesInTheCore() {
+        assumeTrue(hostLib())
+        val csv = "name,url,username,password\nExample,https://example.com/,me,pw\n".toByteArray()
+        val o = JSONObject(importParse(csv, 1_800_000_000))
+        assertEquals("chrome-csv", o.getString("format"))
+        assertEquals(1, o.getJSONArray("items").length())
+        val e = runCatching { importParse("nope".toByteArray(), 1_800_000_000) }.exceptionOrNull()
+        assertTrue(e is CoreException && e.code() == "bad_import")
     }
 }

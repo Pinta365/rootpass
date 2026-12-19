@@ -786,6 +786,11 @@ private fun TotpLive(uri: String) {
     }
 }
 
+private val IMPORT_FORMATS = mapOf(
+    "bitwarden-json" to "Bitwarden", "bitwarden-csv" to "Bitwarden", "proton-json" to "Proton Pass", "proton-csv" to "Proton Pass",
+    "keepassxc-csv" to "KeePassXC", "keepass2-csv" to "KeePass", "chrome-csv" to "Chrome or Edge", "firefox-csv" to "Firefox",
+)
+
 // -- Settings -----------------------------------------------------------------------------------------------------
 
 @Composable
@@ -804,6 +809,37 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
     var kitBusy by remember { mutableStateOf(false) }
     var newKit by remember { mutableStateOf<Vault.NewKit?>(null) }
     var confirmKey by remember { mutableStateOf(false) }
+    var importPlan by remember { mutableStateOf<Vault.ImportPlan?>(null) }
+    var importing by remember { mutableStateOf(false) }
+    val pickImport = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        importPlan = null
+        error = ""
+        scope.launch {
+            try {
+                val bytes = withContext(Dispatchers.IO) {
+                    activity.contentResolver.openInputStream(uri)?.use { input ->
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            if (out.size() > Vault.IMPORT_MAX_BYTES) throw IllegalStateException("too_large")
+                        }
+                        out.toByteArray()
+                    } ?: throw IllegalStateException("bad_import")
+                }
+                importPlan = Vault.parseImport(bytes)
+            } catch (e: Exception) {
+                error = "Import failed: " + when (e.code()) {
+                    "bad_import" -> "This is not an export Rootpass can read, or it is encrypted. Export again without a password."
+                    "too_large" -> "The file is too large, or has more items than a store holds."
+                    else -> friendly(e)
+                }
+            }
+        }
+    }
     DisposableEffect(Unit) { onDispose { newKit?.wipe() } }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -981,6 +1017,35 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
                         }
                     }
                 }) { Text(if (confirmKey) "Tap again for a new store key" else "New store key") }
+            }
+        }
+
+        SectionCard("Import") {
+            val plan = importPlan
+            if (plan == null) {
+                Text("Bring in logins and more from Bitwarden, Proton Pass, KeePassXC, KeePass, Chrome, Edge or Firefox (their unencrypted export).")
+                OutlinedButton(onClick = { pickImport.launch(arrayOf("*/*")) }) { Text("Choose export file") }
+            } else {
+                val name = IMPORT_FORMATS[plan.format] ?: plan.format
+                val left = if (plan.skipped > 0) ", ${plan.skipped} left out (trash, aliases or empty entries)" else ""
+                Text("$name: ${plan.items.length()} items$left.")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(enabled = plan.items.length() > 0 && !importing, onClick = {
+                        importing = true
+                        scope.launch {
+                            try {
+                                val n = Vault.importItems(plan)
+                                status = "Imported $n items. Delete the export file now: it holds your passwords unencrypted."
+                            } catch (e: Exception) {
+                                error = "Import failed: ${friendly(e)}"
+                            } finally {
+                                importPlan = null
+                                importing = false
+                            }
+                        }
+                    }) { Text("Import") }
+                    OutlinedButton(onClick = { importPlan = null }) { Text("Cancel") }
+                }
             }
         }
 
