@@ -174,6 +174,7 @@ fun Field(
     hint: String = "",
     onReveal: (() -> Unit)? = null,
     last: Boolean = false,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     OutlinedTextField(
         value = value,
@@ -187,7 +188,7 @@ fun Field(
             hint.isNotEmpty() -> ({ Text(hint) })
             else -> null
         },
-        trailingIcon = if (secret && onReveal != null) ({ TextButton(onClick = onReveal) { Text(if (reveal) "Hide" else "Show") } }) else null,
+        trailingIcon = if (secret && onReveal != null) ({ TextButton(onClick = onReveal) { Text(if (reveal) "Hide" else "Show") } }) else trailing,
         visualTransformation = if (secret && !reveal) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions = KeyboardOptions(
             keyboardType = if (secret) KeyboardType.Password else keyboard,
@@ -220,4 +221,14 @@ fun friendly(e: Throwable): String = when (val c = e.code()) {
 fun hostUrl(s: String): String {
     val t = s.trim().trimEnd('/')
     return if (t.isEmpty() || t.contains("://")) t else "https://$t"
+}
+
+/** A filter funnel, drawn here so the app needs no icon library. */
+val FilterIcon: androidx.compose.ui.graphics.vector.ImageVector by lazy {
+    androidx.compose.ui.graphics.vector.ImageVector.Builder("filter", 24.dp, 24.dp, 24f, 24f).apply {
+        addPath(
+            androidx.compose.ui.graphics.vector.PathParser().parsePathString("M3,5h18l-7,8.5v5.5l-4,2v-7.5z").toNodes(),
+            fill = androidx.compose.ui.graphics.SolidColor(androidx.compose.ui.graphics.Color.Black),
+        )
+    }.build()
 }

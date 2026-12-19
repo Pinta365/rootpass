@@ -468,15 +468,36 @@ private fun ItemList(onOpen: (String) -> Unit, onNew: (String) -> Unit, onSettin
                 TextButton(onClick = onSettings) { Text("Settings") }
                 TextButton(onClick = { autoUnlock = false; Vault.lock() }) { Text("Lock") }
             }
-            Field("Search", q, { q = it }, last = true)
-            if (Vault.folders.isNotEmpty() || health.isNotEmpty()) {
-                Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (health.isNotEmpty()) {
-                        FilterChip(active == "health", { place = if (active == "health") null else "health" }, label = { Text("Password health (${health.size})") })
-                    }
-                    for ((fid, name) in Vault.folders) FilterChip(active == fid, { place = if (active == fid) null else fid }, label = { Text(name) })
-                }
+            // [FLD-8], [FLD-9]: folders and password health sit behind a filter button in the search field.
+            val activeName = when (active) {
+                null -> null
+                "health" -> "Password health"
+                else -> Vault.folders.firstOrNull { it.first == active }?.second
             }
+            var filterMenu by remember { mutableStateOf(false) }
+            val filter: (@Composable () -> Unit)? = if (Vault.folders.isEmpty() && health.isEmpty() && active == null) null else ({
+                Box {
+                    androidx.compose.material3.IconButton(onClick = { filterMenu = true }) {
+                        androidx.compose.material3.Icon(
+                            FilterIcon,
+                            contentDescription = "Filter",
+                            tint = if (active != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    androidx.compose.material3.DropdownMenu(filterMenu, { filterMenu = false }) {
+                        fun pick(p: String?) { place = p; filterMenu = false }
+                        androidx.compose.material3.DropdownMenuItem({ Text(if (active == null) "✓ All" else "All") }, { pick(null) })
+                        for ((fid, name) in Vault.folders) {
+                            androidx.compose.material3.DropdownMenuItem({ Text(if (active == fid) "✓ $name" else name) }, { pick(fid) })
+                        }
+                        if (health.isNotEmpty()) {
+                            val label = "Password health (${health.size})"
+                            androidx.compose.material3.DropdownMenuItem({ Text(if (active == "health") "✓ $label" else label) }, { pick("health") })
+                        }
+                    }
+                }
+            })
+            Field(if (activeName != null) "Search in $activeName" else "Search", q, { q = it }, last = true, trailing = filter)
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 FilterChip(type == null, { type = null }, label = { Text("All") })
                 for ((t, def) in Items.TYPES) FilterChip(type == t, { type = if (type == t) null else t }, label = { Text(def.label) })
