@@ -598,7 +598,9 @@ private fun Editor(id: String?, type: String, close: () -> Unit) {
                         }
                     }
                 }
-                TextButton(onClick = { values[f.name] = (values[f.name] ?: "") + "\n" }) { Text("Add address") }
+                if (lines.size < Items.URLS_MAX) {
+                    TextButton(onClick = { values[f.name] = (values[f.name] ?: "") + "\n" }) { Text("Add address") }
+                }
                 continue
             }
             Field(f.label, values[f.name] ?: "", { values[f.name] = it; error = ""; if (f.url) urlError = "" }, secret = f.secret, reveal = revealed[f.name] == true, singleLine = !f.multiline,
