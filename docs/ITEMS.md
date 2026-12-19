@@ -24,6 +24,10 @@ the fields below when they write an item and show only fields they know. Rule id
   written to logs or page titles. Every value is shown as text only ([ITM-5]).
 - **[FLD-5]** A client that writes an item sets `modified` to the time of the change and keeps `created`; the core bumps
   `rev` ([ITM-1]).
+- **[FLD-8]** **Folders and favorites.** A store's folders are in its body (`folders`, SPEC §6.1), at most 256 added by a
+  client, each with a name of 1–64 characters. An item's `folder` names one of them; an item whose folder is not in the
+  body is shown without a folder, and saving it drops the reference. `favorite: true` marks an item the user starred;
+  favorites sort first. Removing a folder leaves its items in place.
 - **[FLD-7]** Clients show an item's `created` and `modified` where the item is opened. Import takes both from the source where it has them ([EXP-5]); a conflict copy keeps the losing version's.
 
 - **[FLD-6]** A **conflict copy** ([CLI-8]) is a new item with the losing version's type and fields plus the field

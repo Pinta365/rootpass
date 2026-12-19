@@ -417,6 +417,27 @@ try {
       await evaluate(tab, "document.getElementById('cancel').click()");
       rmSync(importDir, { recursive: true, force: true });
 
+      // [FLD-8]: a folder, an item in it as a favorite, the list filter, and removing the folder.
+      await evaluate(tab, `(() => { document.getElementById('folders').open = true; const f = document.getElementById('folder-add');
+        f.elements.name.value = 'Work'; f.requestSubmit(); })()`);
+      await waitFor(tab, "[...document.getElementById('filter').options].some((o) => o.textContent === 'Work') && 'y'", 10000);
+      await evaluate(tab, `(() => { document.getElementById('status').textContent = '';
+        [...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === 'Custom test').click();
+        const f = document.getElementById('editor'); f.elements.folder.value = [...f.elements.folder.options].find((o) => o.textContent === 'Work').value;
+        f.elements.favorite.checked = true; f.requestSubmit(); })()`);
+      await waitFor(tab, "document.getElementById('status').textContent === 'Saved.' && 'y'", 10000);
+      const filtered = await evaluate(tab, `(() => { const s = document.getElementById('filter');
+        s.value = [...s.options].find((o) => o.textContent === 'Work').value; s.dispatchEvent(new Event('change'));
+        const work = [...document.querySelectorAll('#items li button.link')].map((b) => b.textContent).join(',');
+        s.value = 'favorites'; s.dispatchEvent(new Event('change'));
+        const fav = [...document.querySelectorAll('#items li button.link')].map((b) => b.textContent).join(',');
+        s.value = ''; s.dispatchEvent(new Event('change')); return work + ' | ' + fav; })()`);
+      check('a folder and a favorite filter the list', filtered === 'Custom test | Custom test,Imported Git', filtered);
+      await evaluate(tab, "(() => { const b = [...document.querySelectorAll('#folder-list button')].find((x) => x.textContent === 'Remove'); b.click(); b.click(); })()");
+      const gone = await waitFor(tab, "/Folder removed/.test(document.getElementById('status').textContent) && document.querySelectorAll('#folder-list li').length === 0 && [...document.querySelectorAll('#items li')].some((l) => l.textContent.startsWith('★ Custom test')) && 'y'", 10000);
+      check('removing a folder keeps its items', gone === 'y', await evaluate(tab, "document.getElementById('status').textContent"));
+      await evaluate(tab, "document.getElementById('status').textContent = ''");
+
       // TOTP in the editor ([TOT-1], [TOT-2]): a setup key is stored as a normalized URI and shows a live code.
       await evaluate(tab, `(() => { document.getElementById('new-type').value = 'login'; document.getElementById('new').click();
         const f = document.getElementById('editor'); f.elements.title.value = 'With code'; f.elements.totp.value = 'jbsw y3dp ehpk 3pxp';

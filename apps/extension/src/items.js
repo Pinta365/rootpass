@@ -84,9 +84,10 @@ export function checkUrl(s) {
 /**
  * Build the item to save from form values. `previous` is the decrypted item when editing: its unknown fields and
  * `created` are kept ([FLD-1], [FLD-5]). `custom`, if given, replaces the custom fields ([FLD-3]); otherwise they are
- * kept. Throws an Error with a user-facing message on invalid input.
+ * kept. `place`, if given, sets `{ folder, favorite }` ([FLD-8]): `folder` a folder id from the body or empty. Throws an
+ * Error with a user-facing message on invalid input.
  */
-export function buildItem(type, values, now, previous, custom) {
+export function buildItem(type, values, now, previous, custom, place) {
   const def = TYPES[type];
   if (!def) throw new Error('Unknown item type.');
   const title = (values.title ?? '').trim();
@@ -126,6 +127,12 @@ export function buildItem(type, values, now, previous, custom) {
   }
   if (values.note) fields.note = values.note;
   const item = { ...(previous ?? {}), v: 1, type, created: previous?.created ?? now, modified: now, fields };
+  if (place) {
+    delete item.folder;
+    delete item.favorite;
+    if (place.folder) item.folder = place.folder;
+    if (place.favorite) item.favorite = true;
+  }
   return item;
 }
 
@@ -146,6 +153,10 @@ export function matches(item, q) {
   }
   return hay.some((s) => typeof s === 'string' && s.toLowerCase().includes(needle));
 }
+
+/** Whether an item is in the list filter `filter`: '' for all, 'favorites', or a folder id ([FLD-8]). */
+export const inFilter = (item, filter) =>
+  !filter || (filter === 'favorites' ? item.favorite === true : item.folder === filter);
 
 /** Sort key: favorites first, then title. */
 export const compare = (a, b) =>

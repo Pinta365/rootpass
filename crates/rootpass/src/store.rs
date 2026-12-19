@@ -11,6 +11,9 @@ use rootcard::crypto::{ed25519_sign, ed25519_verify};
 use rootcard::json::Value;
 use std::collections::BTreeMap;
 
+/// Most folders a client adds to one store ([FLD-8]).
+pub const FOLDERS_MAX: usize = 256;
+
 /// An unlocked store: the newest head it was opened from or committed, its body, and the store key.
 pub struct OpenStore {
     head: Head,
@@ -308,6 +311,28 @@ impl OpenStore {
         self.body.name = name.to_string();
         self.dirty = true;
         Ok(())
+    }
+
+    /// Add a folder (`id` `None`) or rename one in the body ([FLD-8]). Returns its id. → `bad_field` for a bad name or
+    /// more than [`FOLDERS_MAX`] folders
+    pub fn set_folder<R: crate::Random>(&mut self, id: Option<[u8; 16]>, name: &str, rng: &mut R) -> Result<[u8; 16]> {
+        schema::check_label(name)?;
+        let id = id.unwrap_or_else(|| rng.bytes());
+        let key = b64(&id);
+        if !self.body.folders.contains_key(&key) && self.body.folders.len() >= FOLDERS_MAX {
+            return Err(Error::BAD_FIELD);
+        }
+        self.body.folders.insert(key, name.to_string());
+        self.dirty = true;
+        Ok(id)
+    }
+
+    /// Remove a folder. Items in it show without a folder until they are saved again ([FLD-8]). Returns whether it was
+    /// listed.
+    pub fn remove_folder(&mut self, id: &[u8; 16]) -> bool {
+        let removed = self.body.folders.remove(&b64(id)).is_some();
+        self.dirty |= removed;
+        removed
     }
 
     /// Revoke devices and rotate the store key ([ROT-1], [ROT-2]): a new `VK` for `epoch + 1`, fresh wraps for every

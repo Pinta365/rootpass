@@ -288,6 +288,23 @@ impl Store {
         Ok(d.label)
     }
 
+    /// Add a folder (`id` empty) or rename one ([FLD-8]). Returns its id.
+    #[wasm_bindgen(js_name = setFolder)]
+    pub fn set_folder(&mut self, id: &[u8], name: &str, random: &js_sys::Function) -> Result<Vec<u8>, JsError> {
+        let id = if id.is_empty() { None } else { Some(arr::<16>(id)?) };
+        Ok(self
+            .0
+            .set_folder(id, name, &mut checked(random)?)
+            .map_err(err)?
+            .to_vec())
+    }
+
+    /// Remove a folder ([FLD-8]). Returns whether it was listed.
+    #[wasm_bindgen(js_name = removeFolder)]
+    pub fn remove_folder(&mut self, id: &[u8]) -> Result<bool, JsError> {
+        Ok(self.0.remove_folder(&arr(id)?))
+    }
+
     /// Replace the kit entry with the kit box `kit_box` ([KIT-4]); after [`Store::rotate`] it is wrapped for the new
     /// epoch.
     #[wasm_bindgen(js_name = setKit)]

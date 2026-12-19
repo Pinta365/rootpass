@@ -25,6 +25,7 @@
     </div>
     <div class="bar">
       <input id="search" type="search" placeholder="Search" autocomplete="off">
+      <select id="filter" aria-label="Show"></select>
       <button type="button" id="codes-toggle" aria-pressed="false">OTP</button>
       <select id="new-type" aria-label="New item type"></select>
       <button id="new">New</button>
@@ -39,6 +40,10 @@
       <h3 id="editor-title"></h3>
       <p id="dates" class="sub"></p>
       <label>Title <input name="title" required maxlength="256" autocomplete="off"></label>
+      <div class="bar">
+        <label>Folder <select name="folder"></select></label>
+        <label><input name="favorite" type="checkbox"> Favorite</label>
+      </div>
       <div id="fields"></div>
       <fieldset id="custom-fields">
         <legend class="sub">Custom fields</legend>
@@ -52,6 +57,14 @@
         <button type="button" id="delete" class="danger" hidden>Delete</button>
       </div>
     </form>
+    <details id="folders">
+      <summary>Folders</summary>
+      <ul id="folder-list"></ul>
+      <form id="folder-add">
+        <input name="name" required maxlength="64" placeholder="New folder" autocomplete="off">
+        <button>Add folder</button>
+      </form>
+    </details>
     <details id="devices">
       <summary>Devices</summary>
       <ul id="device-list"></ul>

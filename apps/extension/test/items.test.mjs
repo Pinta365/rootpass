@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildItem, checkUrl, compare, conflictCopy, isConflict, matches } from '../src/items.js';
+import { inFilter } from '../src/items.js';
 import { CUSTOM_MAX, URLS_MAX, checkCustom, customFields, datesText, urlLines } from '../src/items.js';
 
 test('[FLD-2] a login is built from form values, empty fields omitted', () => {
@@ -131,4 +132,21 @@ test('[FLD-2] SSH and PKI keys: key blocks are checked, kept whole and secret', 
   const pki = buildItem('pki_key', { title: 'TLS', certificate: cert, private_key: '-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----' }, 5);
   assert.equal(pki.fields.certificate, cert);
   assert.throws(() => buildItem('pki_key', { title: 'x', certificate: 'nope' }, 5), /Certificate/);
+});
+
+test('[FLD-8] folder and favorite are set from the editor, and filter the list', () => {
+  const prev = { v: 1, type: 'note', created: 1, modified: 1, folder: 'AAAAAAAAAAAAAAAAAAAAAA', favorite: true, fields: { title: 'N' } };
+  const moved = buildItem('note', { title: 'N' }, 2, prev, undefined, { folder: 'BBBBBBBBBBBBBBBBBBBBBA', favorite: false });
+  assert.equal(moved.folder, 'BBBBBBBBBBBBBBBBBBBBBA');
+  assert.equal(moved.favorite, undefined);
+  const none = buildItem('note', { title: 'N' }, 2, prev, undefined, { folder: '', favorite: true });
+  assert.equal(none.folder, undefined);
+  assert.equal(none.favorite, true);
+  // Without `place` both are kept.
+  assert.equal(buildItem('note', { title: 'N' }, 2, prev).folder, prev.folder);
+  assert.ok(inFilter(prev, ''));
+  assert.ok(inFilter(prev, 'favorites'));
+  assert.ok(inFilter(prev, prev.folder));
+  assert.ok(!inFilter(moved, 'favorites'));
+  assert.ok(!inFilter(moved, prev.folder));
 });

@@ -297,6 +297,35 @@ fn kit_replacement() {
     assert_eq!(again.rotate(&[], &records, &mut s.rng).err(), Some(Error::Stale));
 }
 
+/// [FLD-8]: folders live in the body; added, renamed, removed, and limited.
+#[test]
+fn folders() {
+    let mut s = setup(b"folders");
+    let mut store = OpenStore::create(&s.account, "S", &s.a, "A", false, None, NOW, &mut s.rng).unwrap();
+    let work = store.set_folder(None, "Work", &mut s.rng).unwrap();
+    let home = store.set_folder(None, "Home", &mut s.rng).unwrap();
+    assert_eq!(store.set_folder(Some(work), "Job", &mut s.rng).unwrap(), work);
+    assert_eq!(
+        store.set_folder(None, "", &mut s.rng).err(),
+        Some(Error::Rootcard(rootcard::Error::BadField))
+    );
+    assert!(store.remove_folder(&home));
+    assert!(!store.remove_folder(&home));
+    let head = store.commit(&mut s.rng).unwrap().unwrap().clone();
+    let again = OpenStore::open(reparse(&head), &s.a).unwrap();
+    let names: Vec<&str> = again.body().folders.values().map(String::as_str).collect();
+    assert_eq!(names, ["Job"]);
+    let mut full = again;
+    for i in full.body().folders.len()..rootpass::store::FOLDERS_MAX {
+        full.set_folder(None, &format!("f{i}"), &mut s.rng).unwrap();
+    }
+    assert_eq!(
+        full.set_folder(None, "one more", &mut s.rng).err(),
+        Some(Error::Rootcard(rootcard::Error::BadField))
+    );
+    assert!(full.set_folder(Some(work), "renamed at the limit", &mut s.rng).is_ok());
+}
+
 /// [EXP-1], [SRV-5], [SRV-9]
 #[test]
 fn export_and_server_messages() {

@@ -24,3 +24,4 @@ ul#items { list-style: none; padding: 0; }
 .custom input:not([type=checkbox]) { display: inline-block; width: auto; flex: 1; margin: 0; }
 .custom label { white-space: nowrap; }
 fieldset#custom-fields { border: 1px solid #ddd; border-radius: 4px; margin: 8px 0; }
+.star { color: #b45309; }

@@ -8,7 +8,7 @@ import { REASONS, passwordReason } from './instance.js';
 import { generatePassword } from './generator.js';
 import { ASKS, IDLE_MS, answer } from './answer.js';
 import {
-  TYPES, buildItem, compare, datesText, customFields, urlLines, isConflict, matches, noteIsSecret,
+  TYPES, buildItem, inFilter, compare, datesText, customFields, urlLines, isConflict, matches, noteIsSecret,
 } from './items.js';
 import { totpCode } from './totp.js';
 import {
@@ -113,6 +113,45 @@ function decryptAll() {
     if (rec) items.set(id, JSON.parse(store.read(rec)));
   }
   $('store-name').textContent = body.name;
+  renderFolders(body.folders ?? {});
+}
+
+// [FLD-8]: folders, in the list filter, the editor and the Folders section.
+function renderFolders(folders) {
+  const sorted = Object.entries(folders).sort(([, a], [, b]) => a.name.localeCompare(b.name));
+  const option = (value, text) => Object.assign(document.createElement('option'), { value, textContent: text });
+  const keep = $('filter').value;
+  $('filter').replaceChildren(option('', 'All items'), option('favorites', '★ Favorites'),
+    ...sorted.map(([id, f]) => option(id, f.name)));
+  $('filter').value = [...$('filter').options].some((o) => o.value === keep) ? keep : '';
+  $('editor').elements.folder.replaceChildren(option('', 'No folder'), ...sorted.map(([id, f]) => option(id, f.name)));
+  $('folder-list').replaceChildren(...sorted.map(([id, f]) => {
+    const li = document.createElement('li');
+    const name = Object.assign(document.createElement('input'), { value: f.name, maxLength: 64, autocomplete: 'off' });
+    name.setAttribute('aria-label', 'Folder name');
+    li.append(name, ' ',
+      button('Rename', () => changeFolders((s) => s.setFolder(unb64(id), name.value.trim(), random), 'Folder renamed.')),
+      ' ',
+      button('Remove', (e) => {
+        // Two clicks instead of a modal dialog. The items stay, without a folder.
+        if (e.target.textContent === 'Remove') { e.target.textContent = 'Click again to remove'; return; }
+        changeFolders((s) => s.removeFolder(unb64(id)), 'Folder removed. Its items are still in the store.');
+      }, 'danger'));
+    return li;
+  }));
+}
+
+async function changeFolders(change, done) {
+  try {
+    change(store);
+    await commit();
+    decryptAll();
+    render();
+    status(done);
+    scheduleSync();
+  } catch (e) {
+    status(`Could not change the folders: ${e.message}`);
+  }
 }
 
 function renderDevices() {
@@ -185,6 +224,13 @@ function hideKit() {
 }
 $('kit-cancel').addEventListener('click', hideKit);
 $('add-custom').addEventListener('click', () => $('custom').append(customRow()));
+$('filter').addEventListener('change', render);
+$('folder-add').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const name = ev.target.elements.name.value.trim();
+  await changeFolders((s) => s.setFolder(new Uint8Array(), name, random), `Folder ${name} added.`);
+  ev.target.reset();
+});
 
 $('kit-confirm').addEventListener('submit', async (ev) => {
   ev.preventDefault();
@@ -258,13 +304,19 @@ function render() {
   const q = $('search').value;
   const list = $('items');
   list.replaceChildren();
-  const shown = [...items].filter(([, it]) => TYPES[it.type] && matches(it, q)).sort(([, a], [, b]) => compare(a, b));
+  const filter = $('filter').value;
+  const shown = [...items].filter(([, it]) => TYPES[it.type] && matches(it, q) && inFilter(it, filter))
+    .sort(([, a], [, b]) => compare(a, b));
   for (const [id, item] of shown) {
     const li = document.createElement('li');
     const open = button(item.fields.title ?? '(untitled)', () => edit(id), 'link');
     const sub = document.createElement('span');
     sub.className = 'sub';
     sub.textContent = ` ${TYPES[item.type].label}${item.fields.username ? ` · ${item.fields.username}` : ''}`;
+    if (item.favorite === true) {
+      const star = Object.assign(document.createElement('span'), { className: 'star', textContent: '★ ', title: 'Favorite' });
+      li.append(star);
+    }
     li.append(open, sub);
     if (isConflict(item)) {
       // [FLD-6]: a conflict copy carries a visible mark until it is deleted or edited.
@@ -492,6 +544,11 @@ function edit(id, type) {
   $('dates').textContent = datesText(item); // [FLD-7]
   form.elements.title.value = item?.fields.title ?? '';
   form.elements.note.value = item?.fields.note ?? '';
+  const folders = JSON.parse(store.body()).folders ?? {};
+  // A new item starts in the folder the list shows; a folder that no longer exists reads as none ([FLD-8]).
+  const folder = item ? item.folder : $('filter').value;
+  form.elements.folder.value = folder && folders[folder] ? folder : '';
+  form.elements.favorite.checked = item ? item.favorite === true : $('filter').value === 'favorites';
   form.elements.note.className = noteIsSecret(editing.type) ? 'secret' : '';
   $('fields').replaceChildren(...def.fields.map((f) => fieldRow(f, f.kind === 'url' ? urlLines(item?.fields ?? {}) : item?.fields[f.name])));
   $('custom').replaceChildren(...customFields(item).map(customRow));
@@ -659,7 +716,8 @@ $('editor').addEventListener('submit', async (ev) => {
         throw new Error('One-time code: paste an otpauth:// link or the setup key the site shows.');
       }
     }
-    item = buildItem(editing.type, values, now(), previous, customValues());
+    item = buildItem(editing.type, values, now(), previous, customValues(),
+      { folder: values.folder, favorite: values.favorite === 'on' });
   } catch (e) {
     status(e.message);
     return;
