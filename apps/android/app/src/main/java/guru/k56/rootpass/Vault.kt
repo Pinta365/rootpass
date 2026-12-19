@@ -29,6 +29,7 @@ import guru.k56.rootpass.core.enrollmentOpen
 import guru.k56.rootpass.core.exportBuild
 import guru.k56.rootpass.core.seedCacheOpen
 import guru.k56.rootpass.core.seedCheckPin
+import guru.k56.rootpass.core.seedToValue
 import guru.k56.rootpass.core.seedFromValue
 
 /** A device entry of the open store's body, for the Devices screen. */
@@ -148,7 +149,11 @@ object Vault {
      * Everyday unlock ([UNL-1]): `D` after the system prompt, `R` from the cache (or, in strict mode, from the rootcard
      * vault with `password`, [UNL-2]), the pin check ([RC-4]), the device keys, then the store.
      */
-    suspend fun unlock(activity: Activity, password: String?) {
+    /**
+     * Unlock. `confirmRestore` is asked, on the main thread, before `R` is written back to a rootcard instance that has
+     * none ([RC-5]).
+     */
+    suspend fun unlock(activity: Activity, password: String?, confirmRestore: suspend () -> Boolean = { false }) {
         val meta = meta() ?: throw IllegalStateException("not_set_up")
         if (unlocked || store != null) lock()
         val strict = meta.optBoolean("strict")
@@ -178,7 +183,12 @@ object Vault {
                     } else {
                         val s = signIn(password ?: throw PasswordNeeded("unconfirmed"))
                         session = s
-                        seedFromValue(s.seedValue() ?: throw CoreException.Failed("bad_seed"))
+                        val value = s.seedValue()
+                        if (value != null) {
+                            seedFromValue(value)
+                        } else {
+                            restoreSeed(s, meta, d, account, id, confirmRestore)
+                        }
                     }
                     seedCheckPin(r, unb64(meta.getString("pin"))) // [RC-4]
                     val dev = Device.derive(r, d, account, id)
@@ -193,6 +203,33 @@ object Vault {
         }
         publish()
         runSync()
+    }
+
+    /**
+     * [RC-5]: the current rootcard instance has no `app.rootpass.seed` (a `fresh` instance carries no private data).
+     * With `R` cached here, and after the user agrees, write it back with a data update ([RC-3]); the pin is checked
+     * first, so only the `R` this phone was set up with is written. Without a cache (strict mode) the stores cannot be
+     * opened (AR-P5).
+     */
+    private suspend fun restoreSeed(
+        s: RootcardSession,
+        meta: JSONObject,
+        d: ByteArray,
+        account: String,
+        id: ByteArray,
+        confirm: suspend () -> Boolean,
+    ): ByteArray {
+        if (!meta.has("cache")) throw SeedMissing(false)
+        val r = seedCacheOpen(d, account, id, unb64(meta.getString("cache")))
+        try {
+            seedCheckPin(r, unb64(meta.getString("pin"))) // [RC-4]
+            if (!withContext(Dispatchers.Main) { confirm() }) throw SeedMissing(true)
+            s.writeSeed(seedToValue(r))
+            return r
+        } catch (e: Exception) {
+            r.wipe()
+            throw e
+        }
     }
 
     /**

@@ -34,3 +34,15 @@ object Instance {
 
 /** Thrown by an unlock that needs the rootcard password first ([RC-6], [UNL-3]); `reason` is one of [Instance.reason]'s. */
 class PasswordNeeded(val reason: String) : Exception(Instance.message(reason))
+
+/**
+ * The rootcard identity's current instance has no rootpass seed ([RC-5]). `canRestore`: this phone holds `R` and can
+ * write it back (the user declined); false: it cannot (strict mode), and the stores stay closed (AR-P5).
+ */
+class SeedMissing(val canRestore: Boolean) : Exception(
+    if (canRestore) {
+        "Your rootcard identity no longer holds the Rootpass key (a fresh instance). Unlock again and allow this phone to write it back."
+    } else {
+        "Your rootcard identity no longer holds the Rootpass key, and this phone keeps no copy (strict mode). Rootpass cannot be opened here."
+    },
+)
