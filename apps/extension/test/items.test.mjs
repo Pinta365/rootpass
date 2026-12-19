@@ -28,7 +28,7 @@ test('[FLD-2] card fields are checked', () => {
   assert.throws(() => buildItem('card', { title: 'Visa', cvc: '12a' }, 1), /CVC/);
 });
 
-test('[FLD-1] [FLD-5] editing keeps unknown fields, created, favorite and further addresses', () => {
+test('[FLD-1] [FLD-5] editing keeps unknown fields, created, the folder and further addresses, and drops an old favorite flag', () => {
   const prev = {
     v: 1, type: 'login', created: 5, modified: 6, favorite: true, folder: 'f1',
     fields: { title: 'A', future: 'x', urls: [{ url: 'https://a.example/', match: 'site' }, { url: 'https://b.example/', match: 'origin' }] },
@@ -36,7 +36,7 @@ test('[FLD-1] [FLD-5] editing keeps unknown fields, created, favorite and furthe
   const it = buildItem('login', { title: 'A2', url: urlLines(prev.fields) }, 9, prev);
   assert.equal(it.created, 5);
   assert.equal(it.modified, 9);
-  assert.equal(it.favorite, true);
+  assert.equal(it.favorite, undefined);
   assert.equal(it.folder, 'f1');
   assert.equal(it.fields.future, 'x');
   assert.deepEqual(it.fields.urls, prev.fields.urls);
@@ -66,14 +66,14 @@ test('[ITM-4] addresses must be http(s) without credentials', () => {
   assert.throws(() => checkUrl('  '), /empty/);
 });
 
-test('search matches title, username and host; favorites sort first', () => {
+test('search matches title, username and host; the list sorts by title', () => {
   const a = { fields: { title: 'Bank', username: 'me', urls: [{ url: 'https://bank.example/' }] } };
   const b = { favorite: true, fields: { title: 'Zed' } };
   assert.ok(matches(a, 'bank.ex'));
   assert.ok(matches(a, 'ME'));
   assert.ok(!matches(a, 'zed'));
   assert.ok(matches(a, ''));
-  assert.deepEqual([a, b].sort(compare), [b, a]);
+  assert.deepEqual([b, a].sort(compare), [a, b]);
 });
 
 test('[FLD-6] a conflict copy is marked, and a saved edit clears the mark', () => {
@@ -137,19 +137,17 @@ test('[FLD-2] SSH and PKI keys: key blocks are checked, kept whole and secret', 
   assert.throws(() => buildItem('pki_key', { title: 'x', certificate: 'nope' }, 5), /Certificate/);
 });
 
-test('[FLD-8] folder and favorite are set from the editor, and filter the list', () => {
+test('[FLD-8] the folder is set from the editor and filters the list', () => {
   const prev = { v: 1, type: 'note', created: 1, modified: 1, folder: 'AAAAAAAAAAAAAAAAAAAAAA', favorite: true, fields: { title: 'N' } };
-  const moved = buildItem('note', { title: 'N' }, 2, prev, undefined, { folder: 'BBBBBBBBBBBBBBBBBBBBBA', favorite: false });
+  const moved = buildItem('note', { title: 'N' }, 2, prev, undefined, { folder: 'BBBBBBBBBBBBBBBBBBBBBA' });
   assert.equal(moved.folder, 'BBBBBBBBBBBBBBBBBBBBBA');
   assert.equal(moved.favorite, undefined);
-  const none = buildItem('note', { title: 'N' }, 2, prev, undefined, { folder: '', favorite: true });
+  const none = buildItem('note', { title: 'N' }, 2, prev, undefined, { folder: '' });
   assert.equal(none.folder, undefined);
-  assert.equal(none.favorite, true);
-  // Without `place` both are kept.
+  assert.equal(none.favorite, undefined);
+  // Without `place` the folder is kept.
   assert.equal(buildItem('note', { title: 'N' }, 2, prev).folder, prev.folder);
   assert.ok(inFilter(prev, ''));
-  assert.ok(inFilter(prev, 'favorites'));
   assert.ok(inFilter(prev, prev.folder));
-  assert.ok(!inFilter(moved, 'favorites'));
   assert.ok(!inFilter(moved, prev.folder));
 });

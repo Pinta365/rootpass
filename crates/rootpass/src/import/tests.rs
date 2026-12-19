@@ -188,7 +188,7 @@ fn bitwarden_csv() {
     assert_eq!(i.items.len(), 2);
     assert_eq!(i.skipped, 1);
     let a = &i.items[0];
-    assert_eq!(top(a, "favorite"), Some(&Value::Bool(true)));
+    assert_eq!(top(a, "favorite"), None); // favorites are not kept
     assert_eq!(urls(a), ["https://git.example/"]);
     assert_eq!(
         custom(a),
@@ -241,7 +241,7 @@ fn bitwarden_json() {
     assert_eq!(i.items.len(), 5);
     assert_eq!(i.skipped, 2);
     let bank = &i.items[0];
-    assert_eq!(top(bank, "favorite"), Some(&Value::Bool(true)));
+    assert_eq!(top(bank, "favorite"), None);
     assert_eq!(top(bank, "modified"), Some(&Value::Int(1_714_550_400)));
     assert_eq!(
         custom(bank),
@@ -305,7 +305,7 @@ fn proton_json() {
     let mail = &i.items[0];
     assert_eq!(f(mail, "username"), "me");
     assert_eq!(f(mail, "totp"), "otpauth://totp/m?secret=X");
-    assert_eq!(top(mail, "favorite"), Some(&Value::Bool(true)));
+    assert_eq!(top(mail, "favorite"), None);
     assert_eq!(
         custom(mail),
         [

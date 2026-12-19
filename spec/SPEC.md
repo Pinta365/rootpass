@@ -377,7 +377,8 @@ A failed tag → `bad_item`. Each encryption uses a fresh nonce.
 ### 7.3 Contents
 
 - **[ITM-3]** The decrypted item has the schema `{ "v": 1, "type": <type>, "created": t, "modified": t, "folder"?:
-  "<folder id>", "favorite"?: true, "fields": { … } }`, with `type` one of `login`, `note`, `card`, `identity`,
+  "<folder id>", "favorite"?: true, "fields": { … } }` (`favorite` is accepted for items of earlier clients and ignored,
+  [FLD-8]), with `type` one of `login`, `note`, `card`, `identity`,
   `ssh_key`, `pki_key`, `passkey`. The fields of each type are defined in [docs/ITEMS.md](../docs/ITEMS.md) (rules [FLD-1]–[FLD-5]), which is
   normative. Unknown types and fields are kept and synced unchanged but not shown. → `bad_item`
   for a schema error.
@@ -671,7 +672,7 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   any other is kept as a secret custom field. A value that does not fit its field's form ([FLD-2]: card number, expiry,
   CVC, PIN, birth date) is kept as a custom field, secret if the field is. Fields the type has no place for, the
   source's folder or vault name (`Folder`) and the source's custom fields become custom fields ([FLD-3]), secret where
-  the source marks them hidden. Favorites stay favorites. `created` and `modified` come from the source when it has
+  the source marks them hidden. Favorites are not kept ([FLD-8]). `created` and `modified` come from the source when it has
   them and they are not in the future, else the import time, with `created ≤ modified`. Trashed entries, Proton Pass
   aliases, other types and entries with nothing to keep are left out and counted. Import never changes existing items
   and never deduplicates; the client shows the counts before it adds anything and reminds the user to delete the

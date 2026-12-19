@@ -84,8 +84,8 @@ export function checkUrl(s) {
 /**
  * Build the item to save from form values. `previous` is the decrypted item when editing: its unknown fields and
  * `created` are kept ([FLD-1], [FLD-5]). `custom`, if given, replaces the custom fields ([FLD-3]); otherwise they are
- * kept. `place`, if given, sets `{ folder, favorite }` ([FLD-8]): `folder` a folder id from the body or empty. Throws an
- * Error with a user-facing message on invalid input.
+ * kept. `place`, if given, sets `{ folder }` ([FLD-8]): a folder id from the body or empty. A `favorite` flag from an
+ * earlier version is dropped. Throws an Error with a user-facing message on invalid input.
  */
 export function buildItem(type, values, now, previous, custom, place) {
   const def = TYPES[type];
@@ -135,11 +135,10 @@ export function buildItem(type, values, now, previous, custom, place) {
     else if (Number.isSafeInteger(was)) fields.password_changed = was;
   }
   const item = { ...(previous ?? {}), v: 1, type, created: previous?.created ?? now, modified: now, fields };
+  delete item.favorite; // [FLD-8]: no favorites; earlier versions' flag is dropped on save
   if (place) {
     delete item.folder;
-    delete item.favorite;
     if (place.folder) item.folder = place.folder;
-    if (place.favorite) item.favorite = true;
   }
   return item;
 }
@@ -162,13 +161,13 @@ export function matches(item, q) {
   return hay.some((s) => typeof s === 'string' && s.toLowerCase().includes(needle));
 }
 
-/** Whether an item is in the list filter `filter`: '' for all, 'favorites', or a folder id ([FLD-8]). */
+/** Whether an item is in the list filter `filter`: '' for all, or a folder id ([FLD-8]). */
 export const inFilter = (item, filter) =>
-  !filter || (filter === 'favorites' ? item.favorite === true : item.folder === filter);
+  !filter || item.folder === filter;
 
-/** Sort key: favorites first, then title. */
+/** Sort key: title. */
 export const compare = (a, b) =>
-  (b.favorite === true) - (a.favorite === true) || (a.fields?.title ?? '').localeCompare(b.fields?.title ?? '');
+  (a.fields?.title ?? '').localeCompare(b.fields?.title ?? '');
 
 /** An item's dates as text ([FLD-7]): `created` and `modified` are seconds. */
 export function datesText(item, locale) {

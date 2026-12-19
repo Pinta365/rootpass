@@ -79,7 +79,7 @@ fn json_round_trip() {
     let m = login.as_object().unwrap();
     assert_eq!(m.get("created").and_then(Value::as_int), Some(1_700_000_000));
     assert_eq!(m.get("modified").and_then(Value::as_int), Some(1_700_000_100));
-    assert_eq!(m.get("favorite"), Some(&Value::Bool(true)));
+    assert_eq!(m.get("favorite"), None);
     assert!(custom(login).contains(&("PIN".into(), "1234".into())));
     assert!(custom(login).contains(&("Folder".into(), "Work".into())));
     let card = &back.items[2];

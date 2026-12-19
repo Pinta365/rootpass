@@ -126,10 +126,6 @@ impl Parts<'_> {
         folders.iter().find(|(f, _)| !id.is_empty() && f == id)
     }
 
-    fn favorite(&self) -> bool {
-        self.item.get("favorite") == Some(&Value::Bool(true))
-    }
-
     fn time(&self, k: &str) -> String {
         iso_time(self.item.get(k).and_then(Value::as_int).unwrap_or(0))
     }
@@ -201,7 +197,7 @@ fn json_item(mut p: Parts, folders: &[(String, String)]) -> Option<Value> {
     let mut m = Map::new()
         .with("type", ty)
         .with("name", p.f("title"))
-        .with("favorite", p.favorite())
+        .with("favorite", false)
         .with("fields", custom)
         .with("creationDate", p.time("created"))
         .with("revisionDate", p.time("modified"));
@@ -283,7 +279,7 @@ pub fn build(items: &[Value], folders: &[(String, String)], format: PlainFormat)
                 let login = p.kind == "login";
                 let row = [
                     p.folder(folders).map(|(_, n)| n.as_str()).unwrap_or(""),
-                    if p.favorite() { "1" } else { "" },
+                    "",
                     p.kind,
                     p.f("title"),
                     p.f("note"),

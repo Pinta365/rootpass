@@ -461,24 +461,23 @@ try {
       await evaluate(tab, "document.getElementById('cancel').click()");
       rmSync(importDir, { recursive: true, force: true });
 
-      // [FLD-8]: a folder, an item in it as a favorite, the list filter, and removing the folder.
+      // [FLD-8]: a folder, an item in it, the list filter, and removing the folder.
       await evaluate(tab, `(() => { document.getElementById('folders').open = true; const f = document.getElementById('folder-add');
         f.elements.name.value = 'Work'; f.requestSubmit(); })()`);
       await waitFor(tab, "[...document.getElementById('filter').options].some((o) => o.textContent === 'Work') && 'y'", 10000);
       await evaluate(tab, `(() => { document.getElementById('status').textContent = '';
         [...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === 'Custom test').click();
         const f = document.getElementById('editor'); f.elements.folder.value = [...f.elements.folder.options].find((o) => o.textContent === 'Work').value;
-        f.elements.favorite.checked = true; f.requestSubmit(); })()`);
+        f.requestSubmit(); })()`);
       await waitFor(tab, "document.getElementById('status').textContent === 'Saved.' && 'y'", 10000);
       const filtered = await evaluate(tab, `(() => { const s = document.getElementById('filter');
         s.value = [...s.options].find((o) => o.textContent === 'Work').value; s.dispatchEvent(new Event('change'));
         const work = [...document.querySelectorAll('#items li button.link')].map((b) => b.textContent).join(',');
-        s.value = 'favorites'; s.dispatchEvent(new Event('change'));
-        const fav = [...document.querySelectorAll('#items li button.link')].map((b) => b.textContent).join(',');
-        s.value = ''; s.dispatchEvent(new Event('change')); return work + ' | ' + fav; })()`);
-      check('a folder and a favorite filter the list', filtered === 'Custom test | Custom test,Imported Git', filtered);
+        const options = [...s.options].map((o) => o.value).filter((v) => !v.startsWith('health:')).length;
+        s.value = ''; s.dispatchEvent(new Event('change')); return work + ' | ' + options; })()`);
+      check('a folder filters the list, with no favorites filter', filtered === 'Custom test | 2', filtered);
       await evaluate(tab, "(() => { const b = [...document.querySelectorAll('#folder-list button')].find((x) => x.textContent === 'Remove'); b.click(); b.click(); })()");
-      const gone = await waitFor(tab, "/Folder removed/.test(document.getElementById('status').textContent) && document.querySelectorAll('#folder-list li').length === 0 && [...document.querySelectorAll('#items li')].some((l) => l.textContent.startsWith('★ Custom test')) && 'y'", 10000);
+      const gone = await waitFor(tab, "/Folder removed/.test(document.getElementById('status').textContent) && document.querySelectorAll('#folder-list li').length === 0 && [...document.querySelectorAll('#items li')].some((l) => l.textContent.startsWith('Custom test')) && 'y'", 10000);
       check('removing a folder keeps its items', gone === 'y', await evaluate(tab, "document.getElementById('status').textContent"));
       await evaluate(tab, "document.getElementById('status').textContent = ''");
 
@@ -657,7 +656,7 @@ try {
       const epoch = () => evaluate(tab, "(async () => { const db = await import('./db.js'); return JSON.parse((await db.all('heads'))[0]).epoch; })()");
       const count = () => evaluate(tab, "document.querySelectorAll('#items li button.link').length");
       const [e0, n0] = [await epoch(), await count()];
-      await evaluate(tab, `(() => { document.getElementById('backup').open = true; const f = document.getElementById('kit-new');
+      await evaluate(tab, `(() => { document.getElementById('keys').open = true; const f = document.getElementById('kit-new');
         f.password.value = ${JSON.stringify(password)}; f.requestSubmit(); })()`);
       const shown = await waitFor(tab, "!document.getElementById('kit-show').hidden && document.getElementById('kit-code').textContent", 30000);
       check('a new kit is shown', /^RP1-/.test(shown ?? ''), shown ? 'RP1-…' : await evaluate(tab, "document.getElementById('status').textContent"));

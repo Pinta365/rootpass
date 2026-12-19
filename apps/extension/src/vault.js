@@ -151,7 +151,7 @@ function renderFolders(folders) {
   const option = (value, text) => Object.assign(document.createElement('option'), { value, textContent: text });
   const keep = $('filter').value;
   // [FLD-9]: password health is a filter of the list, computed here from the decrypted logins.
-  $('filter').replaceChildren(option('', 'All items'), option('favorites', '★ Favorites'),
+  $('filter').replaceChildren(option('', 'All items'),
     ...sorted.map(([id, f]) => option(id, f.name)), option('health:weak', '⚠ Weak passwords'),
     option('health:reused', '⚠ Reused passwords'), option('health:old', '⚠ Old passwords'));
   $('filter').value = [...$('filter').options].some((o) => o.value === keep) ? keep : '';
@@ -346,10 +346,6 @@ function render() {
     const sub = document.createElement('span');
     sub.className = 'sub';
     sub.textContent = ` ${TYPES[item.type].label}${item.fields.username ? ` · ${item.fields.username}` : ''}`;
-    if (item.favorite === true) {
-      const star = Object.assign(document.createElement('span'), { className: 'star', textContent: '★ ', title: 'Favorite' });
-      li.append(star);
-    }
     li.append(open, sub);
     const problems = healthLabels(checked.get(id));
     if (problems.length) {
@@ -588,7 +584,6 @@ function edit(id, type) {
   // A new item starts in the folder the list shows; a folder that no longer exists reads as none ([FLD-8]).
   const folder = item ? item.folder : $('filter').value;
   form.elements.folder.value = folder && folders[folder] ? folder : '';
-  form.elements.favorite.checked = item ? item.favorite === true : $('filter').value === 'favorites';
   form.elements.note.className = noteIsSecret(editing.type) ? 'secret' : '';
   $('fields').replaceChildren(...def.fields.map((f) => fieldRow(f, f.kind === 'url' ? urlLines(item?.fields ?? {}) : item?.fields[f.name])));
   $('custom').replaceChildren(...customFields(item).map(customRow));
@@ -758,7 +753,7 @@ $('editor').addEventListener('submit', async (ev) => {
       }
     }
     item = buildItem(editing.type, values, now(), previous, customValues(),
-      { folder: values.folder, favorite: values.favorite === 'on' });
+      { folder: values.folder });
   } catch (e) {
     status(e.message);
     return;

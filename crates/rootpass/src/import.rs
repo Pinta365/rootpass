@@ -142,7 +142,6 @@ impl Out {
             kind,
             created: None,
             modified: None,
-            favorite: false,
             fields: Map::new(),
             custom: Vec::new(),
             urls: Vec::new(),
@@ -171,7 +170,6 @@ struct Draft {
     kind: &'static str,
     created: Option<i64>,
     modified: Option<i64>,
-    favorite: bool,
     title: String,
     fields: Map,
     custom: Vec<Value>,
@@ -296,9 +294,6 @@ impl Draft {
             .with("created", created)
             .with("modified", modified)
             .with("fields", fields);
-        if self.favorite {
-            m = m.with("favorite", true);
-        }
         let v: Value = m.into();
         crate::item::check_item(&v).ok()?;
         Some(v)
@@ -589,7 +584,6 @@ fn bitwarden_csv(r: &Row, out: &mut Out) {
     let mut d = out.draft(kind);
     d.title(r.get("name"));
     d.set("note", r.get("notes"));
-    d.favorite = r.get("favorite").trim() == "1";
     folder(&mut d, r.get("folder"));
     if kind == "login" {
         d.set("username", r.get("login_username"));
@@ -745,7 +739,6 @@ fn bitwarden_json(top: &Map, out: &mut Out) -> Result<()> {
         let mut d = out.draft(kind);
         d.title(s(it, "name"));
         d.set("note", s(it, "notes"));
-        d.favorite = it.get("favorite").and_then(Value::as_bool) == Some(true);
         let fid = s(it, "folderId");
         if let Some((_, name)) = folders.iter().find(|(id, _)| !fid.is_empty() && *id == fid) {
             folder(&mut d, name);
@@ -882,7 +875,6 @@ fn proton_json(top: &Map, out: &mut Out) -> Result<()> {
                 d.title(s(meta, "name"));
                 d.set("note", s(meta, "note"));
             }
-            d.favorite = it.get("pinned").and_then(Value::as_bool) == Some(true);
             folder(&mut d, vname);
             d.times(
                 it.get("createTime").and_then(Value::as_int),

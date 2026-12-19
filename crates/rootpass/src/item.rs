@@ -137,6 +137,7 @@ pub fn check_item(v: &Value) -> Result<()> {
         if m.get("folder").is_some() {
             schema::id16(schema::string(m, "folder")?)?;
         }
+        // `favorite` was written by earlier clients; it is accepted and ignored ([FLD-8]).
         if let Some(f) = m.get("favorite")
             && f != &Value::Bool(true)
         {
