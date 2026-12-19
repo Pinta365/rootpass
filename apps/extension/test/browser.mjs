@@ -506,6 +506,28 @@ try {
         healthy === 'Health A,Health B | Health A,Health B |  | Weak password · Reused in 1 other login', healthy);
       await evaluate(tab, "document.getElementById('status').textContent = ''");
 
+      // [FLD-10]: search, select every shown item, move them to a folder, then delete them after a second click.
+      await evaluate(tab, `(() => { document.getElementById('folders').open = true; const f = document.getElementById('folder-add');
+        f.elements.name.value = 'Batch'; f.requestSubmit(); })()`);
+      await waitFor(tab, "[...document.getElementById('move-to').options].some((o) => o.textContent === 'Batch') && 'y'", 10000);
+      await evaluate(tab, `(() => { document.getElementById('status').textContent = ''; const q = document.getElementById('search');
+        q.value = 'health'; q.dispatchEvent(new Event('input')); document.getElementById('select-toggle').click();
+        document.getElementById('select-all').click(); const m = document.getElementById('move-to');
+        m.value = [...m.options].find((o) => o.textContent === 'Batch').value; document.getElementById('move').click(); })()`);
+      const movedMsg = await waitFor(tab, "/moved/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 10000);
+      const inBatch = await evaluate(tab, `(() => { const q = document.getElementById('search'); q.value = ''; q.dispatchEvent(new Event('input'));
+        const s = document.getElementById('filter'); s.value = [...s.options].find((o) => o.textContent === 'Batch').value;
+        s.dispatchEvent(new Event('change')); return [...document.querySelectorAll('#items li button.link')].map((b) => b.textContent).join(','); })()`);
+      check('selected items move to a folder in one step', movedMsg === '2 items moved to Batch.' && inBatch === 'Health A,Health B', `${movedMsg} ${inBatch}`);
+      const asked = await evaluate(tab, `(() => { document.getElementById('select-all').click(); const d = document.getElementById('delete-selected');
+        d.click(); return d.textContent + ' | ' + document.querySelectorAll('#items li button.link').length; })()`);
+      check('deleting several items asks first and names how many', asked === 'Click again to delete 2 items | 2', asked);
+      await evaluate(tab, "document.getElementById('delete-selected').click()");
+      const deleted = await waitFor(tab, "document.getElementById('status').textContent === '2 items deleted.' && document.querySelectorAll('#items li button.link').length === 0 && 'y'", 10000);
+      check('the selected items are deleted', deleted === 'y', await evaluate(tab, "document.getElementById('status').textContent"));
+      await evaluate(tab, `(() => { document.getElementById('select-toggle').click(); const s = document.getElementById('filter');
+        s.value = ''; s.dispatchEvent(new Event('change')); document.getElementById('status').textContent = ''; })()`);
+
       // TOTP in the editor ([TOT-1], [TOT-2]): a setup key is stored as a normalized URI and shows a live code.
       await evaluate(tab, `(() => { document.getElementById('new-type').value = 'login'; document.getElementById('new').click();
         const f = document.getElementById('editor'); f.elements.title.value = 'With code'; f.elements.totp.value = 'jbsw y3dp ehpk 3pxp';

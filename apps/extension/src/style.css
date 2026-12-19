@@ -110,6 +110,10 @@ ul#items { background: var(--card); border: 1px solid var(--line-soft); border-r
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 14px; border-top: 1px solid var(--line-soft);
 }
 #items li:first-child { border-top: none; }
+#items li.selected { background: var(--tonal); }
+#items li > input[type=checkbox] { margin: 0; width: auto; }
+#select-bar { background: var(--card); border: 1px solid var(--line-soft); border-radius: var(--radius); padding: 8px 14px; }
+#select-bar > .sub { flex: 1; }
 #items li > .sub { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #items li > button:not(.link), #code-list button, #device-list button, #folder-list button { margin: 0; padding: 4px 12px; font-size: 13px; }
 #code-list li:first-child, #device-list li:first-child, #folder-list li:first-child { border-top: none; }

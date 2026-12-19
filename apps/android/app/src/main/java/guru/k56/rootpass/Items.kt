@@ -168,6 +168,22 @@ object Items {
         return out
     }
 
+    /**
+     * Move an item to `folder` ("" for none) as part of a batch ([FLD-10]); `folders` are the body's folder ids.
+     * Returns the item to write, or null when it is already there. Throws [Invalid] when the folder is not in the body.
+     */
+    fun moveTo(item: JSONObject, folder: String, folders: Set<String>, now: Long): JSONObject? {
+        if (folder.isNotEmpty() && folder !in folders) throw Invalid("That folder no longer exists.")
+        // A folder that is not in the body reads as none ([FLD-8]).
+        val current = item.optString("folder").takeIf { it in folders } ?: ""
+        if (current == folder && (folder.isNotEmpty() || !item.has("folder"))) return null
+        val out = JSONObject(item.toString()).put("modified", now)
+        out.remove("favorite") // [FLD-8]
+        out.remove("folder")
+        if (folder.isNotEmpty()) out.put("folder", folder)
+        return out
+    }
+
     /** Whether an item is in the list filter: null for all, or a folder id ([FLD-8]). */
     fun inFilter(item: JSONObject, filter: String?): Boolean = filter == null || item.optString("folder") == filter
 

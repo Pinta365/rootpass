@@ -28,8 +28,16 @@
       <input id="search" type="search" placeholder="Search" autocomplete="off">
       <select id="filter" aria-label="Show"></select>
       <button type="button" id="codes-toggle" aria-pressed="false">OTP</button>
+      <button type="button" id="select-toggle" aria-pressed="false">Select</button>
       <select id="new-type" aria-label="New item type"></select>
       <button id="new">New</button>
+    </div>
+    <div id="select-bar" class="bar" hidden>
+      <span id="select-count" class="sub" role="status"></span>
+      <button type="button" id="select-all">Select all shown</button>
+      <select id="move-to" aria-label="Move to"></select>
+      <button type="button" id="move">Move</button>
+      <button type="button" id="delete-selected" class="danger">Delete</button>
     </div>
     <ul id="items"></ul>
     <section id="codes" hidden>

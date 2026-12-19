@@ -188,4 +188,36 @@ class ItemsTest {
         val legacy = JSONObject(a.toString()).also { it.getJSONObject("fields").remove("password_changed") }
         assertFalse(Items.build("login", mapOf("title" to "T", "password" to "one"), 500, legacy).getJSONObject("fields").has("password_changed"))
     }
+
+    /** [FLD-10]: a batch move writes only items whose place changes, and keeps their contents. */
+    @Test
+    fun batchMoveWritesOnlyChangedItems() {
+        val folders = setOf("a", "b")
+        val fields = JSONObject().put("title", "X").put("password", "p").put("conflict", JSONObject().put("of", "id").put("at", 2))
+        val item = JSONObject().put("v", 1).put("type", "login").put("created", 1).put("modified", 2)
+            .put("folder", "a").put("favorite", true).put("extra", 7).put("fields", fields)
+        val moved = Items.moveTo(item, "b", folders, 9)!!
+        assertEquals("b", moved.getString("folder"))
+        assertEquals(9L, moved.getLong("modified"))
+        assertEquals(1L, moved.getLong("created"))
+        assertEquals(7, moved.getInt("extra"))
+        assertFalse(moved.has("favorite"))
+        assertEquals(fields.toString(), moved.getJSONObject("fields").toString())
+        assertEquals("a", item.getString("folder")) // the original is not changed
+        assertNull(Items.moveTo(item, "a", folders, 9))
+        assertFalse(Items.moveTo(item, "", folders, 9)!!.has("folder"))
+        val none = JSONObject(item.toString()).also { it.remove("folder") }
+        assertNull(Items.moveTo(none, "", folders, 9))
+        // A reference to a removed folder reads as none; moving out drops it.
+        val stale = JSONObject(item.toString()).put("folder", "gone")
+        assertFalse(Items.moveTo(stale, "", folders, 9)!!.has("folder"))
+        assertEquals("a", Items.moveTo(stale, "a", folders, 9)!!.getString("folder"))
+    }
+
+    /** [FLD-10]: a batch move refuses a folder that is not in the body. */
+    @Test
+    fun batchMoveRefusesUnknownFolder() {
+        val note = JSONObject().put("v", 1).put("type", "note").put("fields", JSONObject().put("title", "n"))
+        assertThrows(Items.Invalid::class.java) { Items.moveTo(note, "gone", setOf("a"), 1) }
+    }
 }

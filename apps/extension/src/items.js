@@ -211,3 +211,19 @@ export function checkCustom(rows) {
   if (out.length > CUSTOM_MAX) throw new Error(`At most ${CUSTOM_MAX} custom fields.`);
   return out;
 }
+
+/**
+ * Move an item to folder `folder` ('' for none) as part of a batch ([FLD-10]). `folders` is the body's folder map.
+ * Returns the item to write, or null when it is already there. Throws when the folder is not in the body.
+ */
+export function moveTo(item, folder, folders, now) {
+  if (folder && !Object.hasOwn(folders ?? {}, folder)) throw new Error('That folder no longer exists.');
+  // A folder that is not in the body reads as none ([FLD-8]).
+  const current = item.folder && Object.hasOwn(folders ?? {}, item.folder) ? item.folder : '';
+  if (current === folder && (folder || item.folder === undefined)) return null;
+  const out = { ...item, modified: now };
+  delete out.favorite; // [FLD-8]
+  delete out.folder;
+  if (folder) out.folder = folder;
+  return out;
+}

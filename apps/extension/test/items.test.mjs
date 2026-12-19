@@ -151,3 +151,27 @@ test('[FLD-8] the folder is set from the editor and filters the list', () => {
   assert.ok(inFilter(prev, prev.folder));
   assert.ok(!inFilter(moved, prev.folder));
 });
+
+test('[FLD-10] a batch move writes only items whose place changes, and keeps their contents', async () => {
+  const { moveTo } = await import('../src/items.js');
+  const folders = { a: { name: 'A' }, b: { name: 'B' } };
+  const item = {
+    v: 1, type: 'login', created: 1, modified: 2, folder: 'a', favorite: true, extra: 7,
+    fields: { title: 'X', password: 'p', conflict: { of: 'id', at: 2 } },
+  };
+  const moved = moveTo(item, 'b', folders, 9);
+  assert.deepEqual(moved, { v: 1, type: 'login', created: 1, modified: 9, folder: 'b', extra: 7, fields: item.fields });
+  assert.equal(item.folder, 'a', 'the original is not changed');
+  assert.equal(moveTo(item, 'a', folders, 9), null);
+  assert.deepEqual(moveTo(item, '', folders, 9).folder, undefined);
+  assert.equal(moveTo({ ...item, folder: undefined }, '', folders, 9), null);
+  // A reference to a removed folder reads as none; moving out drops it.
+  assert.equal(moveTo({ ...item, folder: 'gone' }, '', folders, 9).folder, undefined);
+  assert.equal(moveTo({ ...item, folder: 'gone' }, 'a', folders, 9).folder, 'a');
+});
+
+test('[FLD-10] a batch move refuses a folder that is not in the body', async () => {
+  const { moveTo } = await import('../src/items.js');
+  assert.throws(() => moveTo({ v: 1, type: 'note', fields: { title: 'n' } }, 'gone', { a: { name: 'A' } }, 1), /no longer exists/);
+  assert.throws(() => moveTo({ v: 1, type: 'note', fields: { title: 'n' } }, 'toString', {}, 1), /no longer exists/);
+});

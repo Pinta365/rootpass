@@ -10,7 +10,7 @@ import { generatePassword } from './generator.js';
 import { ASKS, IDLE_MS, answer } from './answer.js';
 import { SAVE_WAIT_MS, savePlan } from './autofill.js';
 import {
-  TYPES, buildItem, inFilter, compare, datesText, customFields, urlLines, isConflict, matches, noteIsSecret,
+  TYPES, buildItem, inFilter, compare, datesText, customFields, urlLines, isConflict, matches, moveTo, noteIsSecret,
 } from './items.js';
 import { totpCode } from './totp.js';
 import { health, healthLabels, inHealthFilter } from './health.js';
@@ -45,6 +45,9 @@ let totpTimer;
 let codesTimer;
 let net; // direct sync ([PER-4]), while unlocked in direct mode
 const links = new Map(); // peer device id → open link
+let selecting = false; // [FLD-10]: the list is in selection mode
+const selected = new Set(); // selected item ids
+let shownIds = []; // the ids the list shows now
 
 function lock() {
   store?.free();
@@ -67,6 +70,7 @@ function lock() {
   $('codes').hidden = true;
   $('code-list').replaceChildren();
   $('codes-toggle').setAttribute('aria-pressed', 'false');
+  setSelecting(false); // [FLD-10]: the selection goes with the lock
   stopDirect();
   api?.logout();
   api = undefined;
@@ -190,6 +194,9 @@ function renderFolders(folders) {
     option('health:reused', '⚠ Reused passwords'), option('health:old', '⚠ Old passwords'));
   $('filter').value = [...$('filter').options].some((o) => o.value === keep) ? keep : '';
   $('editor').elements.folder.replaceChildren(option('', 'No folder'), ...sorted.map(([id, f]) => option(id, f.name)));
+  const target = $('move-to').value;
+  $('move-to').replaceChildren(option('', 'No folder'), ...sorted.map(([id, f]) => option(id, f.name)));
+  $('move-to').value = [...$('move-to').options].some((o) => o.value === target) ? target : '';
   $('folder-list').replaceChildren(...sorted.map(([id, f]) => {
     const li = document.createElement('li');
     const name = Object.assign(document.createElement('input'), { value: f.name, maxLength: 64, autocomplete: 'off' });
@@ -374,9 +381,19 @@ function render() {
   const fits = (id, it) => filter.startsWith('health:') ? inHealthFilter(checked.get(id), filter) : inFilter(it, filter);
   const shown = [...items].filter(([id, it]) => TYPES[it.type] && matches(it, q) && fits(id, it))
     .sort(([, a], [, b]) => compare(a, b));
+  shownIds = shown.map(([id]) => id);
+  for (const id of selected) if (!items.has(id)) selected.delete(id);
   for (const [id, item] of shown) {
     const li = document.createElement('li');
-    const open = button(item.fields.title ?? '(untitled)', () => edit(id), 'link');
+    const open = button(item.fields.title ?? '(untitled)', () => (selecting ? toggle(id) : edit(id)), 'link');
+    if (selecting) {
+      // [FLD-10]: a checkbox per row; the title toggles it too.
+      const box = Object.assign(document.createElement('input'), { type: 'checkbox', checked: selected.has(id) });
+      box.setAttribute('aria-label', `Select ${item.fields.title ?? '(untitled)'}`);
+      box.addEventListener('change', () => toggle(id, box.checked));
+      li.append(box);
+      li.classList.toggle('selected', selected.has(id));
+    }
     const sub = document.createElement('span');
     sub.className = 'sub';
     sub.textContent = ` ${TYPES[item.type].label}${item.fields.username ? ` · ${item.fields.username}` : ''}`;
@@ -412,7 +429,127 @@ function render() {
     list.append(li);
   }
   if (!$('codes').hidden) renderCodes();
+  renderSelection();
 }
+
+// [FLD-10]: select several items and move or delete them at once.
+function setSelecting(on) {
+  selecting = on;
+  selected.clear();
+  $('select-toggle').setAttribute('aria-pressed', String(on));
+  $('select-toggle').textContent = on ? 'Done' : 'Select';
+  $('select-bar').hidden = !on;
+  if (on) {
+    closeEditor();
+    if (!$('codes').hidden) $('codes-toggle').click();
+  }
+  if (store) render();
+}
+
+function toggle(id, on = !selected.has(id)) {
+  if (on) selected.add(id);
+  else selected.delete(id);
+  render();
+}
+
+function renderSelection() {
+  if (!selecting) return;
+  const n = selected.size;
+  $('select-count').textContent = n === 1 ? '1 selected' : `${n} selected`;
+  const all = shownIds.length > 0 && shownIds.every((id) => selected.has(id));
+  $('select-all').textContent = all ? 'Clear shown' : 'Select all shown';
+  $('select-all').disabled = shownIds.length === 0;
+  $('move').disabled = n === 0;
+  $('delete-selected').disabled = n === 0;
+  delete $('delete-selected').dataset.armed; // a changed selection asks again
+  $('delete-selected').textContent = n ? `Delete ${n}` : 'Delete';
+}
+
+$('select-toggle').addEventListener('click', () => setSelecting(!selecting));
+$('select-all').addEventListener('click', () => {
+  const all = shownIds.every((id) => selected.has(id));
+  for (const id of shownIds) {
+    if (all) selected.delete(id);
+    else selected.add(id);
+  }
+  render();
+});
+
+$('move').addEventListener('click', async () => {
+  const folder = $('move-to').value;
+  const folders = JSON.parse(store.body()).folders ?? {};
+  let moved = 0;
+  let failed = false;
+  try {
+    for (const id of selected) {
+      const item = items.get(id);
+      if (!item) continue;
+      const next = moveTo(item, folder, folders, now());
+      if (!next) continue;
+      const rec = store.putItem(unb64(id), JSON.stringify(next), random);
+      await db.put('records', `${storeId}/${id}`, rec);
+      records.set(id, rec);
+      items.set(id, JSON.parse(store.read(rec)));
+      await markDirty(storeId, id);
+      moved++;
+    }
+  } catch (e) {
+    failed = true;
+    status(`Move stopped after ${moved} items: ${e.message}`);
+  }
+  try {
+    await commit(); // one commit for the batch
+  } catch (e) {
+    status(`The move could not be saved: ${e.message}`);
+    return;
+  }
+  const name = folder ? folders[folder]?.name : undefined;
+  if (!failed) {
+    status(`${moved === 1 ? '1 item' : `${moved} items`} moved ${name ? `to ${name}` : 'out of their folders'}.`);
+  }
+  selected.clear();
+  render();
+  if (moved) scheduleSync();
+});
+
+$('delete-selected').addEventListener('click', async (ev) => {
+  const n = selected.size;
+  // Two clicks instead of a modal dialog; the second names how many go.
+  if (!ev.target.dataset.armed) {
+    ev.target.dataset.armed = '1';
+    ev.target.textContent = `Click again to delete ${n === 1 ? '1 item' : `${n} items`}`;
+    return;
+  }
+  delete ev.target.dataset.armed;
+  const gone = [];
+  let failed = false;
+  try {
+    for (const id of selected) {
+      if (!items.has(id)) continue;
+      store.removeItem(unb64(id));
+      gone.push(id);
+    }
+  } catch (e) {
+    failed = true;
+    status(`Delete stopped after ${gone.length} items: ${e.message}`);
+  }
+  try {
+    await commit(); // one commit for the batch, before the records go
+    for (const id of gone) {
+      await db.del('records', `${storeId}/${id}`);
+      records.delete(id);
+      items.delete(id);
+      await markDirty(storeId, id);
+    }
+  } catch (e) {
+    status(`The delete could not be saved: ${e.message}`);
+    return;
+  }
+  if (!failed) status(gone.length === 1 ? '1 item deleted.' : `${gone.length} items deleted.`);
+  selected.clear();
+  render();
+  if (gone.length) scheduleSync();
+});
 
 // The one-time code view ([TOT-2], [CLI-4]): every login with a TOTP that matches the search, its live code and the
 // seconds left; a click copies it. Codes are computed each second while the view is open and dropped when it closes.
@@ -472,6 +609,7 @@ async function tickCodes() {
 
 $('codes-toggle').addEventListener('click', () => {
   const show = $('codes').hidden;
+  if (show && selecting) setSelecting(false);
   $('codes').hidden = !show;
   $('items').hidden = show;
   $('codes-toggle').setAttribute('aria-pressed', String(show));

@@ -13,6 +13,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -453,6 +454,7 @@ private fun Avatar(title: String) {
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun ItemList(onOpen: (String) -> Unit, onNew: (String) -> Unit, onSettings: () -> Unit, onCodes: () -> Unit) {
     val context = LocalContext.current
@@ -460,6 +462,15 @@ private fun ItemList(onOpen: (String) -> Unit, onNew: (String) -> Unit, onSettin
     var newType by remember { mutableStateOf(false) }
     var type by remember { mutableStateOf<String?>(null) }
     var place by remember { mutableStateOf<String?>(null) } // [FLD-8]: "health" or a folder id
+    // [FLD-10]: selection mode. Kept only while this list is on screen, so it goes when an item opens or the app locks.
+    var selecting by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var moveMenu by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    fun endSelection() { selecting = false; selected = emptySet(); confirmDelete = false; moveMenu = false }
+    fun toggle(id: String) { selected = if (id in selected) selected - id else selected + id; confirmDelete = false }
+    BackHandler(enabled = selecting) { endSelection() }
     // A folder removed elsewhere reads as no filter.
     val active = place?.takeIf { p -> p == "health" || Vault.folders.any { it.first == p } }
     // [FLD-9]: weak, reused and old passwords, computed here from the items on this phone.
@@ -469,9 +480,55 @@ private fun ItemList(onOpen: (String) -> Unit, onNew: (String) -> Unit, onSettin
         .filter { type == null || it.value.optString("type") == type }
         .filter { if (active == "health") health.containsKey(it.key) else Items.inFilter(it.value, active) }
         .sortedWith { a, b -> Items.order.compare(a.value, b.value) }
+    // Items deleted elsewhere leave the selection.
+    LaunchedEffect(Vault.items) { selected = selected.filter { it in Vault.items }.toSet() }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-            Header(Vault.storeName.ifEmpty { "Rootpass" }) {
+            if (selecting) SelectionBar(
+                count = selected.size,
+                allShown = shown.isNotEmpty() && shown.all { it.key in selected },
+                onAll = {
+                    val ids = shown.map { it.key }.toSet()
+                    selected = if (ids.all { it in selected }) selected - ids else selected + ids
+                    confirmDelete = false
+                },
+                moveMenu = moveMenu,
+                onMoveMenu = { moveMenu = it },
+                onMove = { folder, name ->
+                    moveMenu = false
+                    val ids = selected.toList()
+                    scope.launch {
+                        Vault.status = try {
+                            val n = Vault.moveItems(ids, folder)
+                            selected = emptySet()
+                            "${if (n == 1) "1 item" else "$n items"} moved ${if (name != null) "to $name" else "out of their folders"}."
+                        } catch (e: Exception) {
+                            "Could not move: ${if (e is Items.Invalid) e.message else friendly(e)}"
+                        }
+                    }
+                },
+                confirmDelete = confirmDelete,
+                onDelete = {
+                    // Two taps instead of a modal dialog; the second names how many go.
+                    if (!confirmDelete) {
+                        confirmDelete = true
+                    } else {
+                        confirmDelete = false
+                        val ids = selected.toList()
+                        scope.launch {
+                            Vault.status = try {
+                                val n = Vault.deleteItems(ids)
+                                selected = emptySet()
+                                if (n == 1) "1 item deleted." else "$n items deleted."
+                            } catch (e: Exception) {
+                                "Could not delete: ${friendly(e)}"
+                            }
+                        }
+                    }
+                },
+                onDone = { endSelection() },
+            ) else Header(Vault.storeName.ifEmpty { "Rootpass" }) {
+                if (Vault.items.isNotEmpty()) TextButton(onClick = { selecting = true }) { Text("Select") }
                 if (Vault.items.values.any { it.optString("type") == "login" && Items.fields(it).optString("totp").isNotEmpty() }) {
                     TextButton(onClick = onCodes) { Text("OTP") }
                 }
@@ -526,11 +583,23 @@ private fun ItemList(onOpen: (String) -> Unit, onNew: (String) -> Unit, onSettin
                 }
                 items(shown, key = { it.key }) { (id, item) ->
                     val f = Items.fields(item)
+                    val isSelected = selecting && id in selected
                     Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { onOpen(id) }.padding(vertical = 8.dp, horizontal = 4.dp),
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                            .background(if (isSelected) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
+                            .combinedClickable(
+                                onClick = { if (selecting) toggle(id) else onOpen(id) },
+                                // [FLD-10]: a long press starts selecting with this item.
+                                onLongClick = { if (!selecting) { selecting = true; selected = setOf(id) } else toggle(id) },
+                            )
+                            .padding(vertical = 8.dp, horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Avatar(Items.title(item))
+                        if (selecting) {
+                            androidx.compose.material3.Checkbox(id in selected, { toggle(id) })
+                        } else {
+                            Avatar(Items.title(item))
+                        }
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             if (Items.isConflict(item)) {
@@ -544,7 +613,7 @@ private fun ItemList(onOpen: (String) -> Unit, onNew: (String) -> Unit, onSettin
                                 Text(Health.labels(health[id]).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, maxLines = 1)
                             }
                         }
-                        if (item.optString("type") == "login" && f.optString("totp").isNotEmpty()) {
+                        if (!selecting && item.optString("type") == "login" && f.optString("totp").isNotEmpty()) {
                             TextButton(onClick = {
                                 val c = Totp.of(item)
                                 if (c != null) {
@@ -553,7 +622,7 @@ private fun ItemList(onOpen: (String) -> Unit, onNew: (String) -> Unit, onSettin
                                 }
                             }) { Text("Code") }
                         }
-                        if (item.optString("type") == "login" && f.optString("password").isNotEmpty()) {
+                        if (!selecting && item.optString("type") == "login" && f.optString("password").isNotEmpty()) {
                             TextButton(onClick = {
                                 Clip.copy(context, f.optString("password"))
                                 Vault.status = "Password copied. The clipboard is cleared in 30 seconds."
@@ -564,7 +633,7 @@ private fun ItemList(onOpen: (String) -> Unit, onNew: (String) -> Unit, onSettin
                 item { Spacer(Modifier.height(88.dp)) }
             }
         }
-        Column(Modifier.align(Alignment.BottomEnd).padding(20.dp), horizontalAlignment = Alignment.End) {
+        if (!selecting) Column(Modifier.align(Alignment.BottomEnd).padding(20.dp), horizontalAlignment = Alignment.End) {
             if (newType) {
                 Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
                     Column(Modifier.padding(vertical = 6.dp)) {
@@ -576,6 +645,50 @@ private fun ItemList(onOpen: (String) -> Unit, onNew: (String) -> Unit, onSettin
                 Spacer(Modifier.height(8.dp))
             }
             ExtendedFloatingActionButton(onClick = { newType = !newType }) { Text(if (newType) "Close" else "New") }
+        }
+    }
+}
+
+/** [FLD-10]: the list's header while items are selected: how many, select all shown, move, delete and done. */
+@Composable
+private fun SelectionBar(
+    count: Int,
+    allShown: Boolean,
+    onAll: () -> Unit,
+    moveMenu: Boolean,
+    onMoveMenu: (Boolean) -> Unit,
+    onMove: (folder: String, name: String?) -> Unit,
+    confirmDelete: Boolean,
+    onDelete: () -> Unit,
+    onDone: () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (count == 1) "1 selected" else "$count selected",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onDone) { Text("Done") }
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onAll) { Text(if (allShown) "Clear shown" else "Select all shown") }
+            Box {
+                OutlinedButton(onClick = { onMoveMenu(true) }, enabled = count > 0) { Text("Move to…") }
+                androidx.compose.material3.DropdownMenu(moveMenu, { onMoveMenu(false) }) {
+                    androidx.compose.material3.DropdownMenuItem({ Text("No folder") }, { onMove("", null) })
+                    for ((fid, name) in Vault.folders) {
+                        androidx.compose.material3.DropdownMenuItem({ Text(name) }, { onMove(fid, name) })
+                    }
+                }
+            }
+            OutlinedButton(onClick = onDelete, enabled = count > 0) {
+                Text(
+                    if (confirmDelete) "Tap again to delete ${if (count == 1) "1 item" else "$count items"}" else "Delete",
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
         }
     }
 }

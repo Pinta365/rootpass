@@ -29,6 +29,12 @@ the fields below when they write an item and show only fields they know. Rule id
   body is shown without a folder, and saving it drops the reference. Removing a folder leaves its items in place. There
   are no favorites (owner, 2026-12-19): an item's `favorite` member, written by earlier clients, is accepted, ignored
   and dropped when the item is saved; import and export do not carry favorites.
+- **[FLD-10]** **Several items at once.** In the list, the user can select several items, all shown ones at once (for
+  example after a search), and move them to a folder or out of every folder, or delete them. A move writes each item
+  whose place changes as an edit would ([FLD-1], [FLD-5]): unknown fields kept, `modified` set, an old `favorite`
+  dropped; its contents, and a conflict mark ([FLD-6]), stay. An item already in the target is not written, and a
+  folder not in the body is refused. Deleting asks first and names how many items go. The batch is one commit, and the
+  selection is dropped when the list closes or the store locks ([CLI-3]).
 - **[FLD-7]** Clients show an item's `created` and `modified` where the item is opened. Import takes both from the source where it has them ([EXP-5]); a conflict copy keeps the losing version's.
 
 - **[FLD-9]** **Password health.** A login's `password_changed` (a number, seconds) is when its password was last set:

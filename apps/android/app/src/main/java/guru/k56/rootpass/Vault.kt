@@ -566,6 +566,68 @@ object Vault {
         return added
     }
 
+    /**
+     * Move several items to `folder` ("" for none) in one commit ([FLD-10]). Items already there are not written.
+     * Returns how many moved. → [Items.Invalid] when the folder is gone.
+     */
+    suspend fun moveItems(ids: Collection<String>, folder: String): Int {
+        val moved = withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val (s, _, sid) = requireOpen()
+                val folders = (JSONObject(s.body()).optJSONObject("folders") ?: JSONObject()).keyList().toSet()
+                val at = now()
+                var n = 0
+                try {
+                    for (id in ids) {
+                        val rec = records[id] ?: continue
+                        val next = Items.moveTo(JSONObject(s.read(rec)), folder, folders, at) ?: continue
+                        val out = s.putItem(unb64(id), next.toString())
+                        db.put("records", "$sid/$id", out)
+                        records[id] = out
+                        sync.markDirty(sid, id)
+                        n++
+                    }
+                } finally {
+                    if (n > 0) commitHead() // one commit for the batch, also for what was written before an error
+                }
+                n
+            }
+        }
+        publish()
+        if (moved > 0) scheduleSync()
+        return moved
+    }
+
+    /** Delete several items in one commit ([FLD-10]); the caller has asked first. Returns how many went. */
+    suspend fun deleteItems(ids: Collection<String>): Int {
+        val gone = withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val (s, _, sid) = requireOpen()
+                val removed = mutableListOf<String>()
+                try {
+                    for (id in ids) {
+                        if (records[id] == null) continue
+                        s.removeItem(unb64(id))
+                        removed.add(id)
+                    }
+                } finally {
+                    if (removed.isNotEmpty()) {
+                        commitHead()
+                        for (id in removed) {
+                            db.del("records", "$sid/$id")
+                            records.remove(id)
+                            sync.markDirty(sid, id)
+                        }
+                    }
+                }
+                removed.size
+            }
+        }
+        publish()
+        if (gone > 0) scheduleSync()
+        return gone
+    }
+
     suspend fun delete(id: String) {
         withContext(Dispatchers.IO) {
             mutex.withLock {
