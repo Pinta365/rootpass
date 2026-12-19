@@ -402,6 +402,13 @@ private fun OpenScreen(activity: MainActivity) {
     }
 }
 
+/** The list's orders ([FLD-7]): by name, or newest first by date with the name order as tie-break. */
+private enum class Sort(val label: String, val comparator: Comparator<Map.Entry<String, org.json.JSONObject>>) {
+    NAME("Name", Comparator { a, b -> Items.order.compare(a.value, b.value) }),
+    MODIFIED("Last changed", compareByDescending<Map.Entry<String, org.json.JSONObject>> { it.value.optLong("modified") }.thenComparator { a, b -> Items.order.compare(a.value, b.value) }),
+    CREATED("Last created", compareByDescending<Map.Entry<String, org.json.JSONObject>> { it.value.optLong("created") }.thenComparator { a, b -> Items.order.compare(a.value, b.value) }),
+}
+
 /** A coloured disc with the item's first letter, so the list can be scanned by eye. */
 @Composable
 private fun Avatar(title: String) {
@@ -417,15 +424,16 @@ private fun ItemList(onOpen: (String) -> Unit, onNew: (String) -> Unit, onSettin
     var q by remember { mutableStateOf("") }
     var newType by remember { mutableStateOf(false) }
     var type by remember { mutableStateOf<String?>(null) }
+    var sort by remember { mutableStateOf(Sort.NAME) }
     val shown = Vault.items.entries
         .filter { Items.TYPES.containsKey(it.value.optString("type")) && Items.matches(it.value, q) }
         .filter { type == null || it.value.optString("type") == type }
-        .sortedWith { a, b -> Items.order.compare(a.value, b.value) }
+        .sortedWith(sort.comparator)
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Header(Vault.storeName.ifEmpty { "Rootpass" }) {
                 if (Vault.items.values.any { it.optString("type") == "login" && Items.fields(it).optString("totp").isNotEmpty() }) {
-                    TextButton(onClick = onCodes) { Text("Codes") }
+                    TextButton(onClick = onCodes) { Text("OTP") }
                 }
                 TextButton(onClick = onSettings) { Text("Settings") }
                 TextButton(onClick = { autoUnlock = false; Vault.lock() }) { Text("Lock") }
@@ -434,6 +442,10 @@ private fun ItemList(onOpen: (String) -> Unit, onNew: (String) -> Unit, onSettin
             Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 FilterChip(type == null, { type = null }, label = { Text("All") })
                 for ((t, def) in Items.TYPES) FilterChip(type == t, { type = if (type == t) null else t }, label = { Text(def.label) })
+            }
+            Row(Modifier.padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                // [FLD-7]: sort by name, last changed or last created.
+                for (o in Sort.entries) FilterChip(sort == o, { sort = o }, label = { Text(o.label) })
             }
             StatusText(Vault.status)
             LazyColumn(Modifier.fillMaxWidth()) {
@@ -578,8 +590,8 @@ private fun Editor(id: String?, type: String, close: () -> Unit) {
                 onReveal = if (f.secret) ({ revealed[f.name] = revealed[f.name] != true }) else null)
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (f.generate) TextButton(onClick = { values[f.name] = Generator.password() }) { Text("Generate") }
-                if (f.totp) {
-                    // [TOT-3]: a new secret, for a service that lets the user choose one.
+                if (f.totp && values[f.name].isNullOrBlank()) {
+                    // [TOT-3]: a new secret, for a service that lets the user choose one; only while there is none.
                     TextButton(onClick = {
                         try {
                             values[f.name] = totpGenerate(values["title"] ?: "", values["username"] ?: "")
@@ -648,7 +660,7 @@ private fun CodesScreen(onOpen: (String) -> Unit, close: () -> Unit) {
         .filter { it.value.optString("type") == "login" && Items.fields(it.value).optString("totp").isNotEmpty() && Items.matches(it.value, q) }
         .sortedWith { a, b -> Items.order.compare(a.value, b.value) }
     Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Header("One-time codes") { TextButton(onClick = close) { Text("Done") } }
+        Header("OTP") { TextButton(onClick = close) { Text("Done") } }
         Field("Search", q, { q = it }, last = true)
         StatusText(copied)
         LazyColumn(Modifier.fillMaxWidth()) {
@@ -760,12 +772,19 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
         StatusText(status)
 
         SectionCard("Sync") {
-            Text(if (registered) "With ${cfg?.optString("url")}. ${Vault.syncState}" else "Off. ${Vault.syncState}")
+            if (registered) {
+                Text("On. Your devices keep each other up to date through ${cfg?.optString("url")?.removePrefix("https://")}, which only sees encrypted data.")
+                if (Vault.syncState.isNotEmpty()) {
+                    Text(Vault.syncState, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else {
+                Text("Off. Your passwords are only on this phone. Turn sync on to use them on your other devices and to keep an encrypted copy on a server.")
+            }
             if (registered) {
                 OutlinedButton(onClick = { scope.launch { Vault.runSync() } }) { Text("Sync now") }
             } else {
-                Field("Server", url, { url = it }, keyboard = KeyboardType.Uri)
-                Field("rootcard password (to register this phone)", password, { password = it }, secret = true, last = true)
+                Field("Sync server", url, { url = it }, keyboard = KeyboardType.Uri)
+                Field("rootcard password", password, { password = it }, secret = true, last = true, hint = "Proves to the server that this phone is yours")
                 Button(enabled = password.isNotEmpty(), onClick = {
                     val pw = password
                     password = ""
@@ -781,7 +800,7 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
                             error = "Could not connect: ${friendly(e)}"
                         }
                     }
-                }) { Text("Connect") }
+                }) { Text("Turn on sync") }
             }
         }
 
