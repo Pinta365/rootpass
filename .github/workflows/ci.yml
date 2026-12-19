@@ -166,6 +166,9 @@ jobs:
             echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/rootpass.jks"
             echo "ROOTPASS_KEYSTORE=$RUNNER_TEMP/rootpass.jks" >> "$GITHUB_ENV"
           fi
+      - name: Resolve the Gradle plugins (retried; the plugin portal fails now and then)
+        working-directory: apps/android
+        run: for i in 1 2 3; do ./gradlew --no-daemon -q help && exit 0; sleep 20; done; exit 1
       - name: Unit tests, lint and the debug APK
         working-directory: apps/android
         env:
@@ -227,6 +230,9 @@ jobs:
       - name: Build the core for Android and its Kotlin binding
         working-directory: apps/android
         run: sh scripts/build-rust.sh
+      - name: Resolve the Gradle plugins (retried; the plugin portal fails now and then)
+        working-directory: apps/android
+        run: for i in 1 2 3; do ./gradlew --no-daemon -q help && exit 0; sleep 20; done; exit 1
       - name: Build the app and the test APK
         working-directory: apps/android
         run: ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest
