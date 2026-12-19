@@ -134,6 +134,36 @@ const button = (text, onClick, cls) => {
   return b;
 };
 
+/**
+ * After a core error in the middle of a sync the open store may have been handed over and be unusable. Open it again
+ * from what this device saved, as at unlock ([UNL-1] step 4), instead of locking: a lock here would happen again at
+ * every unlock, since unlock syncs at once. Locks only if the saved copy does not open either.
+ */
+async function reopenStore(e) {
+  try {
+    store?.free();
+  } catch {
+    // Already consumed by the failed step.
+  }
+  store = undefined;
+  try {
+    const head = await db.get('heads', storeId);
+    store = core.Store.open(head, device);
+    records = new Map();
+    for (const r of await db.all('records')) {
+      const rec = JSON.parse(r);
+      if (rec.store === storeId) records.set(rec.id, r);
+    }
+    decryptAll();
+    render();
+    renderDevices();
+    $('sync-state').textContent = `failed: ${e.message}; your saved copy is open, try Sync now later`;
+  } catch {
+    lock();
+    status(`Sync failed (${e.message}); locked. Unlock to try again.`);
+  }
+}
+
 function decryptAll() {
   const body = JSON.parse(store.body());
   items = new Map();
@@ -909,8 +939,8 @@ async function serve(peer, req) {
     return { outcome: r.outcome };
   } catch (e) {
     if (!(e instanceof SyncError)) {
-      // A core error after the store was handed over leaves it unusable: lock, and unlock to retry.
-      setTimeout(() => { lock(); status(`Sync failed (${e.message}); locked. Unlock to try again.`); }, 0);
+      // A core error after the store was handed over may leave it unusable: open the saved copy again.
+      setTimeout(() => { reopenStore(e); }, 0);
     }
     throw e;
   } finally {
@@ -1058,9 +1088,8 @@ async function runSync() {
       lock();
       status('This device was removed from the store on another device.');
     } else if (!(e instanceof SyncError)) {
-      // A core error in the middle of a sync can leave the open store unusable: lock, and unlock to retry.
-      lock();
-      status(`Sync failed (${e.message}); locked. Unlock to try again.`);
+      // A core error in the middle of a sync can leave the open store unusable: open the saved copy again.
+      await reopenStore(e);
     } else {
       $('sync-state').textContent = `failed: ${e.code ?? e.message}`;
     }
