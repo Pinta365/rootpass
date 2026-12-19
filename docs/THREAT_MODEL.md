@@ -123,6 +123,7 @@ it still lacks `D` (G-P1).
 | T-P19 | A hostile import file (from another manager, or planted) | Y9 | The parser is pure, in the core, size and item limited and fuzzed; every item it returns passes the item schema; only http(s) addresses without user info become autofill addresses, others stay inert text; values are shown as text only; nothing is added before the user sees the counts | EXP-4, EXP-5, ITM-4, ITM-5 | A planted file can still add misleading items (for example a login for a look-alike site) that the user then trusts |
 | T-P20 | A page harvests card or identity data, or a one-time code | Y9 | Filled only after the user picks the item for the shown origin; cards and identities only in an https top frame and only into visible fields marked for that purpose; number and CVC only into fields identified as such; a code only into a page the login matches | CLI-10, TOT-2, CLI-5 | A page can label a visible field as a card field; the user's pick is the guard |
 | T-P21 | A malicious Android app asks for another site's login through autofill | Y9 | Web origins are trusted only from listed browsers signed by their pinned certificates; elsewhere nothing is matched and the user picks the item in rootpass's screen, which names the app; values leave only after that tap; FLAG_SECURE, no backup of app data | CLI-9, CLI-4, DEV-1 | A user who picks a login for a look-alike app gives it away (AR-P15); a browser that changes its signing key is not trusted until the app updates its list (AR-P16) |
+| T-P22 | A home or recovery-key thief moves the identity to a new instance and waits for devices to follow it | Y2, Y4 | At unlock the extension fetches the identity's log from its home and, on a new instance or a fork, asks for the rootcard password before it opens anything; the server drops registrations at a new instance; everyday mode asks for the password every 30 days anyway | RC-6, UNL-3, SRV-4 | A home that withholds the log looks like being offline, so the check then waits for the interval (AR-P18) |
 | T-P18 | A stolen session token, or a flood of sign-in attempts | Y5, Y9 | Tokens are random, stored only as SHA-256, end after 12 h, at device removal and at a new rootcard instance; challenges are single use for 60 s; sign-in endpoints are rate limited per identity and address | SRV-10, SRV-12 | A token thief can delete or withhold data until the token ends, but cannot write a head (T-P4); an attacker with many addresses can still slow sign-ins down |
 
 ---
@@ -170,6 +171,9 @@ it still lacks `D` (G-P1).
 - **AR-P17: The UniFFI binding allows `unsafe_code`.** UniFFI's generated scaffolding exports C functions, so
   `crates/rootpass-ffi` cannot forbid the lint like the rest of the workspace; CI checks that its own sources have no
   `unsafe`. The generated Kotlin calls the library through JNA.
+- **AR-P18: The instance check needs the home.** [RC-6] runs only when the identity's log can be fetched at unlock;
+  offline, or with a home that withholds it, a device keeps unlocking from its cached `R` until the re-entry interval
+  ([UNL-3], 30 days by default) asks for the password. Strict mode ([UNL-2]) avoids the gap.
 
 ---
 

@@ -701,7 +701,7 @@ does not open, `bad_field`, `bad_key`, `bad_signature`, `account_mismatch`, `too
 derivations of §3–§5, padding, a store's first two heads with an item and its record, and an enrollment request. The
 test suite checks that they are current and that they verify and open. `spec/vectors/reject.json` holds accept and
 reject vectors per rule in the shape rootcard uses (`name`, `op`, `rules`, `input`, and `error` for a rejection) for
-head verification (chain, forks, rollback, rotation, schema), opening a store with a device or the kit, reading items,
+head verification (chain, forks, rollback, rotation, schema), opening a store with a device or the kit, reading items, TOTP,
 the seed value and pin, padding, enrollment requests and codes, export files and import; the suite runs each one from
 the file alone. A second implementation passes both files.
 
@@ -710,7 +710,8 @@ the file alone. A second implementation passes both files.
 ## 17. Open questions *(informative)*
 
 1. **Strict mode as default?** In strict mode a stolen device yields nothing without the rootcard password; everyday mode is what most users expect. The draft makes everyday mode the default (§8).
-2. **Re-entry interval** for the rootcard password in everyday mode: a default and a range.
+2. **Re-entry interval** for the rootcard password in everyday mode: a default and a range. The extension uses 30 days
+   until this is decided.
 3. **Enrollment without a server** in local-only mode: a request in a QR code shown by the applicant and scanned by the
    approver works only when the approver has a camera.
 4. **Concurrent edits.** *Decided (owner, 2026-12-18):* the later edit wins and the other is kept as a visibly marked

@@ -48,9 +48,10 @@ export async function setUpDevice({ account, r, label, strict }) {
 
 /**
  * Everyday unlock ([UNL-1] steps 1, 2 and 5): D with user verification, R from the cache (or from `readR` in strict
- * mode), then the device keys. Returns `{ device, meta }`; the caller frees `device`.
+ * mode, or when `forceR` because the rootcard password is due, [RC-6], [UNL-3]), then the device keys. Returns
+ * `{ device, meta }`; the caller frees `device`.
  */
-export async function unlockDevice(readR) {
+export async function unlockDevice(readR, { forceR = false } = {}) {
   const core = await loadCore();
   const meta = await db.get('meta', 'device');
   if (!meta) throw new Error('not_set_up');
@@ -58,7 +59,7 @@ export async function unlockDevice(readR) {
   const d = await deviceHalf(unb64(meta.credentialId), core.prfInput(meta.account, id));
   let r;
   try {
-    if (meta.cache && !meta.strict) {
+    if (meta.cache && !meta.strict && !forceR) {
       const key = await cacheCipherKey(core, d, meta.account, id);
       r = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(meta.cache.iv) }, key, unb64(meta.cache.ct)));
     } else {

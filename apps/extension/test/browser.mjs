@@ -144,6 +144,23 @@ try {
       const again = await waitFor(tab, "!document.getElementById('open').hidden && document.querySelector('#items li button.link')?.textContent");
       check('item survives lock and unlock', again === 'Example', again || await evaluate(tab, "document.getElementById('status').textContent"));
 
+      // [UNL-3], [RC-6]: the rootcard password is asked again after the interval and after a new instance.
+      for (const [why, change, text] of [
+        ['interval', 'c.at -= 31 * 86400', /asked every 30 days/],
+        ['instance', "c.instance = 'another'", /moved to a new home/],
+      ]) {
+        await evaluate(tab, `(async () => { document.getElementById('lock').click(); const db = await import('./db.js');
+          const c = await db.get('meta', 'rootcard'); ${change}; await db.put('meta', 'rootcard', c); })()`);
+        await evaluate(tab, "document.getElementById('unlock').requestSubmit()");
+        const asked = await waitFor(tab, "!document.getElementById('strict-pw').hidden && document.getElementById('status').textContent", 15000);
+        check(`unlock asks for the rootcard password (${why})`, text.test(asked ?? '') && await evaluate(tab, "document.getElementById('open').hidden"), asked);
+        await evaluate(tab, `(() => { const f = document.getElementById('unlock'); f.password.value = ${JSON.stringify(password)}; f.requestSubmit(); })()`);
+        const reopened = await waitFor(tab, "!document.getElementById('open').hidden && document.getElementById('strict-pw').hidden && 'open'", 30000);
+        const fixed = await evaluate(tab, `(async () => { const db = await import('./db.js'); const c = await db.get('meta', 'rootcard');
+          return c.instance !== 'another' && Math.floor(Date.now() / 1000) - c.at < 120; })()`);
+        check(`the password confirms the device again (${why})`, reopened === 'open' && fixed, await evaluate(tab, "document.getElementById('status').textContent"));
+      }
+
       // Sync with a rootpassd at ROOTPASS_TEST_SERVER: register with a rootcard proof, upload, then push a change.
       const syncUrl = process.env.ROOTPASS_TEST_SERVER;
       if (syncUrl) {
@@ -344,6 +361,20 @@ try {
       const refused = await waitFor(tab, "/One-time code/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 5000);
       check('an invalid TOTP is refused', !!refused, String(refused));
       await evaluate(tab, "document.getElementById('cancel').click()");
+
+      // [ITM-5] values are text only; [FLD-4] secrets are hidden until revealed.
+      await evaluate(tab, `(() => { document.getElementById('new').click(); const f = document.getElementById('editor');
+        f.elements.title.value = '<img src=x onerror="window.pwned=1">'; f.elements.username.value = '<b>bold</b>';
+        f.elements.password.value = 'hunter2'; f.requestSubmit(); })()`);
+      await waitFor(tab, "document.getElementById('status').textContent === 'Saved.' && 'y'");
+      await sleep(500);
+      const inert = await evaluate(tab, `(() => { const b = [...document.querySelectorAll('#items button.link')].find((x) => x.textContent.startsWith('<img'));
+        return !!b && !document.querySelector('#items img, #items b') && window.pwned === undefined; })()`);
+      check('markup in an item is shown as text', inert);
+      const hidden = await evaluate(tab, `(() => { [...document.querySelectorAll('#items button.link')].find((x) => x.textContent.startsWith('<img')).click();
+        const f = document.getElementById('editor'); const r = [f.elements.password.type, f.elements.totp.type].join(' ');
+        document.getElementById('cancel').click(); return r; })()`);
+      check('secrets are hidden in the editor', hidden === 'password password', hidden);
 
       // The fill function on a login form ([CLI-5]): checks the origin, fills the visible fields.
       const { fillPage } = await import('../src/autofill.js');

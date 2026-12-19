@@ -33,10 +33,14 @@ unnoticed. The goals, attackers and accepted risks are in [THREAT_MODEL.md](THRE
 | Enrollment | `crates/rootpass/src/enroll.rs`, `store.rs` | ENR-1…ENR-4, SRV-8 | 128-bit code, sealed request through a mailbox |
 | Export and import | `crates/rootpass/src/export.rs`, `import.rs` | EXP-1…EXP-5 | Import parses other managers' plaintext exports; fuzzed |
 | Server | `crates/rootpass-server/` | SRV-1…SRV-15 | Untrusted by design; check that the clients do not need to trust it |
+| TOTP | `crates/rootpass/src/totp.rs`, `apps/extension/src/totp.js` | TOT-1…TOT-3 | URI parsing and truncation in the core; HMAC from the platform, the one primitive outside rootcard CRY-1 |
 | WASM binding | `crates/rootpass-wasm/src/lib.rs` | CLI-1 | Randomness from WebCrypto through a callback, checked non-zero |
-| Extension | `apps/extension/src/` | CLI-2…CLI-8, UNL-1, UNL-2 | `device.js` (unlock), `prf.js` (PRF), `sync.js` (merge, rollback checks), `vault.js` (UI, autofill messaging), `autofill.js`, `rootcard-client.js` |
+| UniFFI binding | `crates/rootpass-ffi/` | CLI-1 | Generated `unsafe` scaffolding (AR-P17) |
+| Extension | `apps/extension/src/` | CLI-2…CLI-8, UNL-1, UNL-2 | `device.js` (unlock), `prf.js` (PRF), `sync.js` (merge, rollback checks), `vault.js` (UI, autofill messaging, instance check), `autofill.js` (login, code, card and identity fill), `instance.js` (RC-6, UNL-3), `rootcard-client.js` |
+| Android app | `apps/android/` | CLI-9, DEV-4 | Keystore unlock, Autofill Service; see [ANDROID.md](ANDROID.md) |
 
-Out of scope for now: the Android app (phase 5, in progress), passkeys and TOTP codes (phase 6), sharing (v2).
+Out of scope for now: passkeys (phase 6), kit replacement ([KIT-4]), plaintext export ([EXP-3]), sharing (v2). The
+Android app is new and less tested than the extension.
 
 ## Build and test
 
@@ -62,8 +66,19 @@ against a local rootcard host and rootpassd; the variables it needs are at the t
 6. **Parsers.** Heads, bodies, records, export files, import files and server requests from an attacker. (LIM-1,
    CJ-*, EXP-4)
 7. **The extension.** CSP and the absence of remote code, what web pages and content scripts can reach (autofill
-   messaging in `vault.js`), the clipboard clear, idle lock, and where secrets live in memory (AR-P10).
-8. **The open questions** in SPEC §17, especially strict mode as default and the re-entry interval.
+   messaging in `vault.js`, the fill functions in `autofill.js`), the clipboard clear, idle lock, the instance check at
+   unlock ([RC-6]), and where secrets live in memory (AR-P10).
+8. **Android.** Keystore use for `D` ([DEV-4]), the Autofill Service's trust in browsers and apps ([CLI-9], AR-P15,
+   AR-P16), and the FFI boundary (AR-P17).
+9. **Import and TOTP.** The import parser against hostile files (T-P19) and the otpauth parser.
+10. **The open questions** in SPEC §17, especially strict mode as default and the re-entry interval.
+
+## Rules not covered by a test
+
+Most rules have accept and reject tests or vectors; a test checks that every rule id referenced in the repository is
+defined once. These are left to review instead: [CLI-4] (clipboard timer), [CRY-3] (key use counts), [IMP-1] (erasure,
+AR-P10), [EXP-2] (backup reminder UI), [CNV-4], [SRV-2] (operational). [EXP-3], [RC-5], [ROT-3] and [KIT-4] are not
+built yet (PLAN.md).
 
 ## Known weaknesses
 
