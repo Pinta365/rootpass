@@ -75,6 +75,10 @@ class ItemsTest {
         assertTrue(Items.fillsOrigin(next, "https://www.npmjs.com"))
         assertEquals(listOf("https://www.npmjs.com/", "https://npmjs.com/"), Items.allUrls(next.getJSONObject("fields")))
         assertThrows(Items.Invalid::class.java) { Items.build("login", mapOf("title" to "x", "url" to "npmjs.com\nmailto:a@b"), 1, null) }
+        val many = (1..Items.URLS_MAX + 1).joinToString("\n") { "a$it.example.com" }
+        assertThrows(Items.Invalid::class.java) { Items.build("login", mapOf("title" to "x", "url" to many), 1, null) }
+        val max = (1..Items.URLS_MAX).joinToString("\n") { "a$it.example.com" }
+        assertEquals(Items.URLS_MAX, Items.build("login", mapOf("title" to "x", "url" to max), 1, null).getJSONObject("fields").getJSONArray("urls").length())
         // Removing every address removes the list.
         assertFalse(Items.build("login", mapOf("title" to "npm", "url" to "\n"), 3, next).getJSONObject("fields").has("urls"))
     }
