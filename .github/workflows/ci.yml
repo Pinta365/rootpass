@@ -8,11 +8,42 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request cancels its older run. Runs on main are never cancelled: a tag needs a green run on
+# its own commit (github-release.yml).
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
 
 jobs:
+  changes:
+    name: What changed (the emulator job is skipped when only the extension or the docs changed)
+    runs-on: ubuntu-latest
+    outputs:
+      android: ${{ steps.diff.outputs.android }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # An allow-list of paths that cannot change the app; anything else, or an unknown base, runs the emulator.
+      - id: diff
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          android=true
+          if [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            files="$(git diff --name-only "$BASE" HEAD)"
+            printf '%s\n' "$files"
+            if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qvE '^(apps/extension/|docs/|packages/|fuzz/|LICENSE|[^/]+\.md$)'; then
+              android=false
+            fi
+          fi
+          echo "android=$android" | tee -a "$GITHUB_OUTPUT"
+
   rust:
     name: Rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -140,6 +171,13 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+      # Gradle's dependencies and wrapper (no build cache is on), keyed on the build files.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-android-${{ hashFiles('apps/android/**/*.gradle.kts', 'apps/android/gradle/libs.versions.toml', 'apps/android/gradle/wrapper/gradle-wrapper.properties') }}
       - name: No hand-written unsafe in the binding (the crate allows the lint only for UniFFI's scaffolding)
         run: "! grep -rnE 'unsafe *(\\{|fn|impl|extern|trait)' crates/rootpass-ffi/src"
       - name: Android SDK packages and cargo-ndk
@@ -168,14 +206,14 @@ jobs:
           fi
       - name: Resolve the Gradle plugins (retried; the plugin portal fails now and then)
         working-directory: apps/android
-        run: for i in 1 2 3; do ./gradlew --no-daemon -q help && exit 0; sleep 20; done; exit 1
+        run: for i in 1 2 3; do ./gradlew -q help && exit 0; sleep 20; done; exit 1
       - name: Unit tests, lint and the debug APK
         working-directory: apps/android
         env:
           ROOTPASS_KEYSTORE_PASSWORD: ${{ secrets.ROOTPASS_ANDROID_KEYSTORE_PASSWORD }}
           ROOTPASS_KEY_ALIAS: ${{ secrets.ROOTPASS_ANDROID_KEY_ALIAS }}
           ROOTPASS_VERSION_CODE: ${{ github.run_number }}
-        run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
+        run: ./gradlew testDebugUnitTest lintDebug assembleDebug
       - name: Signed release bundle for Play (only with the signing key)
         if: env.ROOTPASS_KEYSTORE != ''
         working-directory: apps/android
@@ -184,7 +222,7 @@ jobs:
           ROOTPASS_KEY_ALIAS: ${{ secrets.ROOTPASS_ANDROID_KEY_ALIAS }}
           ROOTPASS_VERSION_CODE: ${{ github.run_number }}
         run: |
-          ./gradlew --no-daemon lintRelease bundleRelease assembleRelease
+          ./gradlew lintRelease bundleRelease assembleRelease
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk
           jarsigner -verify app/build/outputs/bundle/release/app-release.aab | grep -q "jar verified"
       - name: Remove the signing key
@@ -206,6 +244,8 @@ jobs:
 
   android-device:
     name: Android on an emulator (instrumented tests, Keystore and the screen-lock prompt)
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -232,6 +272,13 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+      # Gradle's dependencies and wrapper (no build cache is on), keyed on the build files.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-device-${{ hashFiles('apps/android/**/*.gradle.kts', 'apps/android/gradle/libs.versions.toml', 'apps/android/gradle/wrapper/gradle-wrapper.properties') }}
       - name: Android SDK packages and cargo-ndk
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
@@ -241,12 +288,13 @@ jobs:
       - name: Build the core for Android and its Kotlin binding
         working-directory: apps/android
         run: sh scripts/build-rust.sh
+      # One Gradle daemon serves this job's builds and the instrumented run, so the project is configured once.
       - name: Resolve the Gradle plugins (retried; the plugin portal fails now and then)
         working-directory: apps/android
-        run: for i in 1 2 3; do ./gradlew --no-daemon -q help && exit 0; sleep 20; done; exit 1
+        run: for i in 1 2 3; do ./gradlew -q help && exit 0; sleep 20; done; exit 1
       - name: Build the e2e app and the test APK (the e2e build type allows http to 127.0.0.1 only; never shipped)
         working-directory: apps/android
-        run: ./gradlew --no-daemon -Pe2e assembleE2e assembleE2eAndroidTest
+        run: ./gradlew -Pe2e assembleE2e assembleE2eAndroidTest
       - name: Start the rootcard dev host and rootpassd, and create a test identity
         run: |
           cargo build --manifest-path rootcard/Cargo.toml -p rootcard-host --example host
@@ -296,7 +344,7 @@ jobs:
             adb shell input keyevent 66
             adb reverse tcp:8787 tcp:8787
             adb reverse tcp:8799 tcp:8799
-            ./gradlew --no-daemon -Pe2e connectedE2eAndroidTest -Pandroid.testInstrumentationRunnerArguments.rootcardHost=http://127.0.0.1:8787 -Pandroid.testInstrumentationRunnerArguments.rootpassServer=http://127.0.0.1:8799 "-Pandroid.testInstrumentationRunnerArguments.rootcardHandle=$E2E_HANDLE" "-Pandroid.testInstrumentationRunnerArguments.rootcardPassword=$E2E_PASSWORD"
+            ./gradlew -Pe2e connectedE2eAndroidTest -Pandroid.testInstrumentationRunnerArguments.rootcardHost=http://127.0.0.1:8787 -Pandroid.testInstrumentationRunnerArguments.rootpassServer=http://127.0.0.1:8799 "-Pandroid.testInstrumentationRunnerArguments.rootcardHandle=$E2E_HANDLE" "-Pandroid.testInstrumentationRunnerArguments.rootcardPassword=$E2E_PASSWORD"
       - name: Host logs
         if: failure()
         run: tail -n 50 "$RUNNER_TEMP/host.log" "$RUNNER_TEMP/rootpassd.log"
