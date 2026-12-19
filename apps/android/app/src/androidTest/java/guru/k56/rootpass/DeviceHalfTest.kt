@@ -39,6 +39,9 @@ class DeviceHalfTest {
 
     private val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
 
+    @get:org.junit.Rule
+    val unlocked = UnlockedScreen()
+
     @After
     fun cleanUp() = DeviceHalf.delete()
 

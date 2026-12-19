@@ -12,7 +12,10 @@ import org.junit.runner.RunWith
 /** A fresh install opens on the setup screen, and its modes switch the form ([KIT-2], [ENR-1], [UNL-4]). */
 @RunWith(AndroidJUnit4::class)
 class SetupScreenTest {
-    @get:Rule
+    @get:Rule(order = 0)
+    val unlocked = UnlockedScreen()
+
+    @get:Rule(order = 1)
     val rule = createAndroidComposeRule<MainActivity>()
 
     @Test
