@@ -1,5 +1,5 @@
 // The toolbar popup. It holds no store: the unlocked vault page, or the keeper after it closes, answers which logins
-// match the current tab, and a fill runs only when the user picks one here ([CLI-5], [CLI-10], [TOT-2]), through activeTab in the tab's top frame.
+// match the current tab, and a fill runs only when the user picks one here ([CLI-5], [CLI-10], [TOT-2]), through activeTab in the tab's top frame or a frame of its origin.
 import { loadCore } from './core.js';
 import { get } from './db.js';
 import { capturePage, fillCode, fillFields, fillPage, originOf } from './autofill.js';
@@ -28,9 +28,15 @@ try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     const origin = originOf(tab?.url ?? '');
     const found = origin ? await ask({ kind: 'matches', url: tab.url }) : undefined;
+    // [CLI-5]: the top frame first; if it has no field, the frames of the same origin (the functions refuse others,
+    // and activeTab reaches only the tab's own origin). The first frame that filled wins.
+    const done = (r) => r === 'ok' || (typeof r === 'object' && r !== null) || (typeof r === 'number' && r > 0);
     const run = async (func, args) => {
-      const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [0] }, func, args });
-      return res?.result;
+      const [top] = await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [0] }, func, args });
+      if (done(top?.result) || top?.result === 'origin') return top?.result;
+      const all = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func, args })
+        .catch(() => []);
+      return all.find((f) => f.frameId !== 0 && done(f.result))?.result ?? top?.result;
     };
     if (origin) {
       // [CLI-11]: read the login typed on this page once, and confirm it in the vault's editor.

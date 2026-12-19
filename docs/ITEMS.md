@@ -15,7 +15,7 @@ the fields below when they write an item and show only fields they know. Rule id
 | `identity` | `name`, `email`, `phone`, `address`, `birthdate` (`YYYY-MM-DD`) | none |
 | `ssh_key` | `public_key` (OpenSSH one-line form), `private_key` (OpenSSH or PEM block), `passphrase`, `fingerprint` | `private_key`, `passphrase` |
 | `pki_key` | `certificate` (PEM), `chain` (PEM certificates), `private_key` (PEM block), `passphrase` | `private_key`, `passphrase` |
-| `passkey` | reserved for phase 6 | all |
+| `passkey` | reserved for v2 (#24); kept and synced unchanged, not shown | all |
 
 - **[FLD-3]** `custom` is an optional list of `{ "name": <string>, "value": <string>, "secret"?: true }` on every type,
   at most 64 entries with a non-empty name of at most 256 characters. Clients let the user add, edit, mark as secret

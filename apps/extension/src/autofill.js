@@ -25,10 +25,12 @@ export function itemMatches(item, pageUrl) {
 
 /**
  * Runs in the page's isolated world through chrome.scripting, so it must be self-contained. Fills the first visible
- * password field and the visible text or email field before it, and returns 'ok', 'origin' or 'no_field'.
+ * password field and the visible text or email field before it, and returns 'ok', 'origin' or 'no_field'. Like every
+ * fill here it acts only in a frame of `expectedOrigin` whose ancestors are all of that origin too: the top frame or a
+ * same-origin frame in it, never a frame inside another site's frame ([CLI-5]).
  */
 export function fillPage(expectedOrigin, username, password) {
-  if (window.top !== window || location.origin !== expectedOrigin) return 'origin';
+  if (location.origin !== expectedOrigin || [...location.ancestorOrigins].some((o) => o !== expectedOrigin)) return 'origin';
   const visible = (el) => {
     const r = el.getBoundingClientRect();
     const cs = getComputedStyle(el);
@@ -59,7 +61,7 @@ export function fillPage(expectedOrigin, username, password) {
  * frame of `expectedOrigin` only. Returns `{ username, password }`, 'origin' or 'no_field'.
  */
 export function capturePage(expectedOrigin) {
-  if (window.top !== window || location.origin !== expectedOrigin) return 'origin';
+  if (location.origin !== expectedOrigin || [...location.ancestorOrigins].some((o) => o !== expectedOrigin)) return 'origin';
   const visible = (el) => {
     const r = el.getBoundingClientRect();
     const cs = getComputedStyle(el);
@@ -128,7 +130,7 @@ export function fieldValues(item) {
  * one-character fields. Self-contained. Returns 'ok', 'origin' or 'no_field'.
  */
 export function fillCode(expectedOrigin, code) {
-  if (window.top !== window || location.origin !== expectedOrigin) return 'origin';
+  if (location.origin !== expectedOrigin || [...location.ancestorOrigins].some((o) => o !== expectedOrigin)) return 'origin';
   const visible = (el) => {
     const r = el.getBoundingClientRect();
     const cs = getComputedStyle(el);
@@ -166,7 +168,7 @@ export function fillCode(expectedOrigin, code) {
  * fields filled, or 'origin'.
  */
 export function fillFields(expectedOrigin, values) {
-  if (window.top !== window || location.origin !== expectedOrigin || location.protocol !== 'https:') return 'origin';
+  if (location.origin !== expectedOrigin || [...location.ancestorOrigins].some((o) => o !== expectedOrigin) || location.protocol !== 'https:') return 'origin';
   const visible = (el) => {
     const r = el.getBoundingClientRect();
     const cs = getComputedStyle(el);
