@@ -87,6 +87,8 @@ class Setup(private val db: Kv) {
             progress("Confirm with your fingerprint, face or screen lock…")
             val device = setUpDevice(activity, rcs.account, seed, f.label.trim(), f.strict)
             db.put("meta", "identity", JSONObject().put("account", rcs.account).put("handle", f.handle.trim()).put("home", rcs.home).toString())
+            // [RC-6]: the sign-in confirms this phone in the identity's current instance.
+            db.put("meta", "rootcard", JSONObject().put("events", canon(rcs.log())).put("instance", rcs.instance).put("at", now()).toString())
             val account = rcs.account
 
             when (f.mode) {

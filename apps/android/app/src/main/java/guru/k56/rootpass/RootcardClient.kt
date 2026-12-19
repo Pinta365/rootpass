@@ -17,6 +17,8 @@ class RootcardSession private constructor(
     override val account: String,
     val home: String,
     private val token: String,
+    /** The hash of the identity's current rootcard instance ([RC-6]). */
+    val instance: String,
 ) : AccountProver {
     companion object {
         /** The API version segment comes from the rootcard crate the core is built with (rootcard binding). */
@@ -37,7 +39,9 @@ class RootcardSession private constructor(
             val log = JSONObject(Http.call("${api(origin)}/id/$account/log", "GET")).getJSONArray("events")
             val rc = Rootcard(realm)
             try {
-                rc.verify(canon(log), now())
+                val state = JSONObject(rc.verify(canon(log), now()))
+                val instance = state.optJSONObject("instance")?.optString("hash").orEmpty()
+                if (instance.isEmpty()) throw HttpError("no_instance", 0)
                 val home = rc.home()
                 val a = api(home)
                 val locks = JSONObject(Http.call("$a/id/$account/locks", "GET")).getJSONArray("locks")
@@ -51,14 +55,38 @@ class RootcardSession private constructor(
                 val lch = Http.call("$a/id/$account/challenge", "POST", JSONObject().put("purpose", "login").toString())
                 val login = rc.loginRequest(canon(lch), home)
                 val session = JSONObject(Http.call("$a/id/$account/login", "POST", login))
-                return RootcardSession(rc, account, home, session.getString("token"))
+                return RootcardSession(rc, account, home, session.getString("token"), instance)
             } catch (e: Exception) {
                 rc.erase()
                 rc.destroy()
                 throw e
             }
         }
+
+        /**
+         * The identity's log from its home, verified by the core, for the instance check at unlock ([RC-6], [UNL-3]).
+         * `events` is canonical JSON, to store and to compare later with [compareLogs].
+         */
+        fun fetchLog(home: String, account: String, realm: String = "global"): Log {
+            val origin = Http.origin(home) ?: throw HttpError("bad_url", 0)
+            val events = JSONObject(Http.call("${api(origin)}/id/$account/log", "GET")).getJSONArray("events")
+            val rc = Rootcard(realm)
+            try {
+                val text = canon(events)
+                val state = JSONObject(rc.verify(text, now()))
+                if (rc.account() != account) throw HttpError("account_mismatch", 0)
+                val instance = state.optJSONObject("instance")?.optString("hash").orEmpty()
+                if (instance.isEmpty()) throw HttpError("no_instance", 0)
+                return Log(text, instance)
+            } finally {
+                rc.erase()
+                rc.destroy()
+            }
+        }
     }
+
+    /** A verified log and its current instance hash, fetched without signing in. */
+    class Log(val events: String, val instance: String)
 
     /** The private data value under `app.rootpass.seed`, JSON, or null ([RC-1]). */
     fun seedValue(): String? = rc.seedValue()

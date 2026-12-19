@@ -303,7 +303,10 @@ private fun KitConfirm(k: KitStep, confirmed: () -> Unit) {
 @Composable
 fun UnlockScreen(activity: android.app.Activity, onUnlocked: () -> Unit = {}) {
     val scope = rememberCoroutineScope()
-    val strict = remember { Vault.meta()?.optBoolean("strict") == true }
+    val strictMode = remember { Vault.meta()?.optBoolean("strict") == true }
+    // [RC-6], [UNL-3]: set when this unlock needs the rootcard password although the phone is in everyday mode.
+    var needed by remember { mutableStateOf<String?>(null) }
+    val strict = strictMode || needed != null
     var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -324,6 +327,8 @@ fun UnlockScreen(activity: android.app.Activity, onUnlocked: () -> Unit = {}) {
                 lost = true
                 error = "This phone's key was invalidated (new fingerprints or face, or the screen lock was removed). " +
                     "Set up Rootpass again: join from another device or recover with the kit."
+            } catch (e: PasswordNeeded) {
+                needed = e.reason
             } catch (e: AuthCancelled) {
                 // A cancelled system prompt is not an error worth a red box; its own words say why it closed.
                 Vault.lock()
@@ -349,7 +354,7 @@ fun UnlockScreen(activity: android.app.Activity, onUnlocked: () -> Unit = {}) {
         Spacer(Modifier.height(20.dp))
         Text("Rootpass is locked", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
         Text(
-            if (strict) "Type your rootcard password, then confirm with your fingerprint, face or screen lock."
+            needed?.let { Instance.message(it) } ?: if (strict) "Type your rootcard password, then confirm with your fingerprint, face or screen lock."
             else "Unlock with your fingerprint, face or screen lock.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -122,6 +122,8 @@ The spec comes before the code, and no real passwords go in before an external r
      against a rootcard dev host
    - [x] Trusted browsers pinned to their signing certificates ([CLI-9], AR-P16)
    - [ ] Digital Asset Links for apps (AR-P15)
+   - [x] Instance changes and re-entry in the app ([RC-6], [UNL-3]), as in the extension: the confirmed log is kept from
+     setup, checked at unlock (a slow home counts as offline after 4 s), and a new instance re-registers at the server
    - [x] Save a typed login after the system's save prompt, confirmed in rootpass's own screen; a login with a one-time
      code puts the code on the clipboard when it is filled ([CLI-9])
    - [ ] Enrollment by QR code; import ([EXP-4]) in the app

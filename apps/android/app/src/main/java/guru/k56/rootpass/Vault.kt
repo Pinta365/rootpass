@@ -11,6 +11,8 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -18,6 +20,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import guru.k56.rootpass.core.CoreException
+import guru.k56.rootpass.core.compareLogs
 import guru.k56.rootpass.core.Device
 import guru.k56.rootpass.core.Store
 import guru.k56.rootpass.core.enrollmentCodeParse
@@ -39,6 +42,7 @@ data class DeviceEntry(val id: String, val label: String, val added: Long, val w
  */
 object Vault {
     const val IDLE_MS = 5 * 60 * 1000L
+    private const val CHECK_MS = 4_000L
     const val DEFAULT_SERVER = "https://pass.56k.guru"
 
     lateinit var db: Db
@@ -147,22 +151,41 @@ object Vault {
     suspend fun unlock(activity: Activity, password: String?) {
         val meta = meta() ?: throw IllegalStateException("not_set_up")
         if (unlocked || store != null) lock()
+        val strict = meta.optBoolean("strict")
+        // [RC-6], [UNL-3]: a new instance, a fork, an unconfirmed phone or the interval needs the password.
+        // A slow home must not hold the unlock: after a few seconds it counts as offline (only the interval applies).
+        val reason = if (strict) {
+            null
+        } else {
+            val check = scope.async(Dispatchers.IO) { passwordDue() ?: "" }
+            when (val got = withTimeoutOrNull(CHECK_MS) { check.await() }) {
+                null -> Instance.reason(db.get("meta", "rootcard")?.let(::JSONObject), null, null, now())
+                "" -> null
+                else -> got
+            }
+        }
+        if (reason != null && password.isNullOrEmpty()) throw PasswordNeeded(reason)
         val d = DeviceHalf.open(activity, meta.getString("d"), activity.getString(R.string.prompt_unlock))
         withContext(Dispatchers.IO) {
             mutex.withLock {
                 var r: ByteArray? = null
+                var session: RootcardSession? = null
                 try {
                     val id = unb64(meta.getString("id"))
                     val account = meta.getString("account")
-                    r = if (!meta.optBoolean("strict") && meta.has("cache")) {
+                    r = if (!strict && reason == null && meta.has("cache")) {
                         seedCacheOpen(d, account, id, unb64(meta.getString("cache")))
                     } else {
-                        readR(password ?: throw IllegalStateException("The rootcard password is needed (strict mode)."))
+                        val s = signIn(password ?: throw PasswordNeeded("unconfirmed"))
+                        session = s
+                        seedFromValue(s.seedValue() ?: throw CoreException.Failed("bad_seed"))
                     }
                     seedCheckPin(r, unb64(meta.getString("pin"))) // [RC-4]
                     val dev = Device.derive(r, d, account, id)
                     openStore(dev)
+                    session?.let { confirm(it, reason, dev) }
                 } finally {
+                    session?.close()
                     d.wipe()
                     r?.wipe()
                 }
@@ -172,14 +195,53 @@ object Vault {
         runSync()
     }
 
-    private fun readR(password: String): ByteArray {
-        val identity = JSONObject(db.get("meta", "identity") ?: throw IllegalStateException("not_set_up"))
-        val s = RootcardSession.signIn(identity.getString("home"), identity.getString("handle"), password)
+    /**
+     * Whether this unlock needs the rootcard password ([RC-6], [UNL-3]). Online, the identity's log is fetched from its
+     * home and compared with the one this phone confirmed; offline, only the interval applies.
+     */
+    private fun passwordDue(): String? {
+        val confirmed = db.get("meta", "rootcard")?.let(::JSONObject)
+        var relation: String? = null
+        var instance: String? = null
         try {
-            return seedFromValue(s.seedValue() ?: throw CoreException.Failed("bad_seed"))
-        } finally {
-            s.close()
+            val identity = JSONObject(db.get("meta", "identity") ?: return "unconfirmed")
+            val fresh = RootcardSession.fetchLog(identity.getString("home"), identity.getString("account"))
+            instance = fresh.instance
+            relation = confirmed?.optString("events")?.takeIf { it.isNotEmpty() }?.let { compareLogs(it, fresh.events) }
+        } catch (_: Exception) {
+            // Offline or the home is unreachable: only the interval applies.
         }
+        return Instance.reason(confirmed, relation, instance, now())
+    }
+
+    /** Record that the password confirmed this phone in the current instance ([RC-6]). */
+    internal fun recordConfirmation(s: RootcardSession) {
+        db.put("meta", "rootcard", JSONObject().put("events", canon(s.log())).put("instance", s.instance).put("at", now()).toString())
+    }
+
+    /**
+     * After the password: record the confirmation, follow the identity to its new home, and after a new instance or a
+     * fork register this phone at the sync server again with a rootcard proof ([SRV-4]).
+     */
+    private fun confirm(s: RootcardSession, reason: String?, dev: Device) {
+        recordConfirmation(s)
+        val identity = JSONObject(db.get("meta", "identity") ?: return)
+        if (identity.optString("home") != s.home) db.put("meta", "identity", identity.put("home", s.home).toString())
+        val cfg = syncConfig()
+        if (cfg?.optBoolean("registered") == true && (reason == "instance" || reason == "fork")) {
+            try {
+                val reg = SyncServer(cfg.getString("url"))
+                reg.register(s, dev)
+                api = reg
+            } catch (_: Exception) {
+                // The next sync reports the server's answer; the unlock itself stands.
+            }
+        }
+    }
+
+    private fun signIn(password: String): RootcardSession {
+        val identity = JSONObject(db.get("meta", "identity") ?: throw IllegalStateException("not_set_up"))
+        return RootcardSession.signIn(identity.getString("home"), identity.getString("handle"), password)
     }
 
     private fun openStore(dev: Device) {
