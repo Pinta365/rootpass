@@ -728,3 +728,34 @@ fn per_identity_files() {
     assert!(t.server.take_touched().contains(&one.account));
     assert!(t.server.state.identity_value(&one.account).is_none());
 }
+
+/// [SRV-10] [SRV-15]: the operator's quotas on stores and bytes are answered with 507 `quota`.
+#[test]
+fn quotas() {
+    let mut t = T::new(b"server-quotas");
+    t.server.config.max_stores = 1;
+    let who = identity(&mut t.rng);
+    let (dev, _) = device(&mut t.rng, &who.account);
+    let (_, v) = t.register(&who, &dev);
+    let token = str_of(&v, "token").to_string();
+    let put = |t: &mut T, store: &OpenStore, records: &[ItemRecord]| {
+        let path = format!("/v0/stores/{}", base64url_encode(&store.head().store));
+        t.call("PUT", &path, Some(&token), Some(put_body(store, records)))
+    };
+    let mut first = OpenStore::create(&who.account, "One", &dev, "Laptop", false, None, T0, &mut t.rng).unwrap();
+    assert_eq!(put(&mut t, &first, &[]).0, 200);
+    let second = OpenStore::create(&who.account, "Two", &dev, "Laptop", false, None, T0, &mut t.rng).unwrap();
+    let (s, v) = put(&mut t, &second, &[]);
+    assert_eq!((s, code(&v)), (507, "quota"));
+
+    // Bytes: a head with an item that does not fit is refused, and the stored head stays.
+    t.server.config.max_bytes = 4096;
+    let stored = parse_json(&first.head().to_bytes()).unwrap();
+    let big = first.put_item(None, &item(&"x".repeat(8000)), &mut t.rng).unwrap();
+    first.commit(&mut t.rng).unwrap();
+    let (s, v) = put(&mut t, &first, &[big]);
+    assert_eq!((s, code(&v)), (507, "quota"));
+    let path = format!("/v0/stores/{}", base64url_encode(&first.head().store));
+    let (_, v) = t.call("GET", &path, Some(&token), None);
+    assert_eq!(v.as_object().unwrap().get("head").unwrap(), &stored);
+}

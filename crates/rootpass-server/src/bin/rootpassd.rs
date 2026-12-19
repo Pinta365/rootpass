@@ -10,6 +10,8 @@
 //! - `ROOTPASSD_ICE`: STUN and TURN servers for direct sync, a JSON array of WebRTC `RTCIceServer` objects such as
 //!   `[{"urls":"stun:turn.example.com:3478"},{"urls":"turn:turn.example.com:3478","username":"u","credential":"p"}]`
 //!   ([SRV-18]); without it devices find each other only on the same network
+//! - `ROOTPASSD_MAX_STORES`, `ROOTPASSD_MAX_MIB`: the quotas per identity, stores and MiB of heads and records
+//!   (default 16 and 64) ([SRV-10])
 //! - `ROOTPASSD_TRUST_PROXY=1`: take the client address from `X-Forwarded-For` (only behind your own proxy)
 //!
 //! Request bodies are never logged ([SRV-10]).
@@ -194,6 +196,15 @@ fn write_response(mut stream: &TcpStream, res: &Response) {
     let _ = stream.write_all(body);
 }
 
+/// A positive whole number from the environment, if set.
+fn limit(name: &str) -> Option<usize> {
+    let v = std::env::var(name).ok()?;
+    match v.trim().parse::<usize>() {
+        Ok(n) if n > 0 => Some(n),
+        _ => fail(&format!("{name} must be a positive whole number")),
+    }
+}
+
 fn parse_ice(text: &str) -> Option<Vec<rootcard::json::Value>> {
     let v = rootcard::json::parse_json(text.as_bytes()).ok()?;
     let list = v.as_array()?;
@@ -241,6 +252,14 @@ fn main() {
     if let Ok(ice) = std::env::var("ROOTPASSD_ICE") {
         config.ice =
             parse_ice(&ice).unwrap_or_else(|| fail("ROOTPASSD_ICE must be a JSON array of objects with \"urls\""));
+    }
+    if let Some(n) = limit("ROOTPASSD_MAX_STORES") {
+        config.max_stores = n;
+    }
+    if let Some(n) = limit("ROOTPASSD_MAX_MIB") {
+        config.max_bytes = n
+            .checked_mul(1024 * 1024)
+            .unwrap_or_else(|| fail("ROOTPASSD_MAX_MIB is too large"));
     }
     let trust_proxy = std::env::var("ROOTPASSD_TRUST_PROXY").is_ok_and(|v| v == "1");
     let data = std::env::var_os("ROOTPASSD_DATA").map(|p| Store::open(PathBuf::from(p)));

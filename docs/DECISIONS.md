@@ -24,6 +24,7 @@ Settled design decisions. The roadmap and open work are the [GitHub issues](http
 | Concurrent edits | The later edit wins; the other is kept as a visibly marked conflict copy ([CLI-8], [FLD-6], 2026-12-18) |
 | Site matching | No implicit www rule: `www.example.com` and `example.com` are different origins; `site` is `origin` until a Public Suffix List ships; at most 32 addresses per login ([ITM-4], 2026-12-19) |
 | Extension autofill without the vault tab | An offscreen keeper holds the device keys after unlock and locks on idle, Lock and screen lock ([CLI-3], AR-P22, 2026-12-19) |
+| Server data | One durable file per identity ([SRV-19]); quotas set by the operator, by default 16 stores and 64 MiB per identity; no old heads and no expiry, recovery is the export (SPEC §17 question 5, [SRV-10], 2026-12-19) |
 | Android package | `guru.k56.rootpass`, own RSA 4096 signing key (docs/ANDROID.md) |
 
 ## Known gaps

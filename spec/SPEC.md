@@ -528,7 +528,8 @@ THREAT_MODEL.md AR-P2.
   canonical({ "account": …, "rev": <current rev>, "store": … })))`. Deleting the identity's data at the server needs a
   session and a fresh rootcard proof.
 - **[SRV-10]** The server rate limits challenges and sign-ins per identity and per address, enforces quotas per identity
-  (open question §17) and never logs request bodies.
+  on stores and on bytes of heads and records, set by the operator (by default 16 stores and 64 MiB) → 507 `quota`,
+  and never logs request bodies. It keeps no replaced head and no dropped record ([SRV-7], §17 question 5).
 
 ### 11.4 HTTP binding
 
@@ -822,7 +823,12 @@ the file alone. A second implementation passes both files.
    approver works only when the approver has a camera.
 4. **Concurrent edits.** *Decided (owner, 2026-12-18):* the later edit wins and the other is kept as a visibly marked
    conflict copy ([CLI-8], [FLD-6]).
-5. **Quotas and retention** at the server, and whether it keeps old heads for recovery from a mistaken delete.
+5. **Quotas and retention.** *Decided (2026-12-19):* quotas are the operator's setting, by default 16 stores and
+   64 MiB per identity ([SRV-10]). The server keeps only the current head and the records it lists: replaced heads,
+   dropped records and deleted stores are gone at once, and data stays until the owner deletes it or forgets the
+   identity ([SRV-9]), with no expiry. Recovery from a mistaken delete is the export ([EXP-1]) and the copies on the
+   other devices, not the server: old heads kept there would keep items the user removed, such as a leaked password,
+   readable to every key that could read them before.
 6. **Password-protected export** (`rootpass/export/v1`): useful as a backup that needs neither `R` nor a device, but it
    reintroduces an offline-guessable secret. Undecided.
 7. **A rootcard rule for private keys only the owning application can read** would make `R` unreadable by other

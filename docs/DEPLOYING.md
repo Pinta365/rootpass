@@ -27,6 +27,9 @@ Environment=ROOTPASSD_URL=https://pass.56k.guru
 Environment=ROOTPASSD_PORT=8788
 Environment=ROOTPASSD_DATA=/var/lib/rootpassd/
 Environment=ROOTPASSD_TRUST_PROXY=1
+# Quotas per identity ([SRV-10]); these are the defaults.
+#Environment=ROOTPASSD_MAX_STORES=16
+#Environment=ROOTPASSD_MAX_MIB=64
 # Optional, for direct sync between networks ([SRV-18]): STUN and TURN servers as a JSON array.
 #Environment=ROOTPASSD_ICE=[{"urls":"stun:turn.example.com:3478"},{"urls":"turn:turn.example.com:3478","username":"rootpass","credential":"…"}]
 ExecStart=/usr/local/bin/rootpassd
@@ -46,7 +49,9 @@ WantedBy=multi-user.target
 change rewrites only that identity's file, atomically and synced to disk, and forgetting an identity deletes its file
 ([SRV-19]). Any other path is a single state file rewritten whole on every change, which suits only small servers. To
 move from a single file, stop rootpassd, run `rootpassd split <state file> <new empty directory>`, point
-`ROOTPASSD_DATA` at the directory (with a trailing `/`) and start it again. Back the directory up like any database.
+`ROOTPASSD_DATA` at the directory (with a trailing `/`) and start it again. Back the directory up like any database. The server keeps only each store's current head and its records: a deleted
+item or store is gone from it at once (SPEC §17 question 5), so users restore mistakes from an export or another
+device, not from the server.
 It holds rootcard logs, device public keys and ciphertext, no secrets. Sessions live in memory: a restart signs devices out, and they sign
 in again with their device key on the next sync.
 
