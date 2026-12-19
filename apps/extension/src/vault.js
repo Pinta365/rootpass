@@ -6,7 +6,8 @@ import { b64, unlockDevice, unb64 } from './device.js';
 import { signIn } from './rootcard-client.js';
 import { generatePassword } from './generator.js';
 import { TYPES, buildItem, compare, extraFields, firstUrl, isConflict, matches, noteIsSecret } from './items.js';
-import { itemMatches, originOf } from './autofill.js';
+import { fieldValues, itemMatches, originOf } from './autofill.js';
+import { totpCode } from './totp.js';
 import { SyncError, finishRevocations, markDirty, rotateStore, server, syncStore } from './sync.js';
 import * as db from './db.js';
 import { canonicalString } from './vendor/rootcard/src/index.js';
@@ -29,6 +30,7 @@ let clipboardTimer;
 let syncing;
 let api; // the sync server session, kept while unlocked and ended on lock
 let syncTimer;
+let totpTimer;
 
 function lock() {
   store?.free();
@@ -46,6 +48,7 @@ function lock() {
   $('locked').hidden = false;
   clearTimeout(idle);
   clearTimeout(syncTimer);
+  clearInterval(totpTimer);
   api?.logout();
   api = undefined;
 }
@@ -147,6 +150,13 @@ function render() {
       li.prepend(mark, ' ');
     }
     if (item.type === 'login' && item.fields.password) li.append(' ', button('Copy password', () => copy(item.fields.password)));
+    if (item.type === 'login' && item.fields.totp) li.append(' ', button('Copy code', async () => {
+      try {
+        await copy((await totpCode(core, item.fields.totp, now())).code);
+      } catch (e) {
+        status(`No code: ${e.message}`);
+      }
+    }));
     list.append(li);
   }
   if (shown.length === 0) {
@@ -179,6 +189,19 @@ function fieldRow(f, value) {
     e.target.textContent = input.type === 'password' ? 'Show' : 'Hide';
   }));
   if (f.generate) tools.append(button('Generate', () => { input.value = generatePassword(); }));
+  if (f.kind === 'totp') {
+    // [TOT-3]: a new key, for a service that lets the user set one up; the form's title and username label it.
+    tools.append(button('New key', () => {
+      const form = $('editor');
+      input.value = core.totpGenerate(form.elements.title.value, form.elements.username?.value ?? '', random);
+      input.dispatchEvent(new Event('input'));
+    }));
+    const shown = document.createElement('span');
+    shown.id = 'totp-now';
+    shown.className = 'secret';
+    tools.append(' ', shown);
+    input.addEventListener('input', () => showCode(input.value));
+  }
   tools.append(button('Copy', () => copy(input.value)));
   label.append(tools);
   return label;
@@ -204,6 +227,25 @@ function extraRow({ label, value, secret }) {
   return row;
 }
 
+// The live code under the TOTP field while the editor is open ([TOT-2]).
+function showCode(value) {
+  clearInterval(totpTimer);
+  const tick = async () => {
+    const el = $('totp-now');
+    if (!el) return clearInterval(totpTimer);
+    if (!value.trim()) { el.textContent = ''; return; }
+    try {
+      const uri = JSON.parse(core.totpParse(value)).uri;
+      const { code, remaining } = await totpCode(core, uri, now());
+      el.textContent = `${code} (${remaining} s)`;
+    } catch {
+      el.textContent = 'not a valid key';
+    }
+  };
+  tick();
+  totpTimer = setInterval(tick, 1000);
+}
+
 function edit(id, type) {
   const item = id ? items.get(id) : undefined;
   editing = { id, type: item?.type ?? type };
@@ -216,6 +258,7 @@ function edit(id, type) {
   form.elements.note.className = noteIsSecret(editing.type) ? 'secret' : '';
   $('fields').replaceChildren(...def.fields.map((f) => fieldRow(f, f.kind === 'url' ? firstUrl(item?.fields ?? {}) : item?.fields[f.name])));
   $('extra').replaceChildren(...extraFields(item).map(extraRow));
+  if (editing.type === 'login') showCode(item?.fields.totp ?? '');
   $('delete').hidden = !item;
   $('delete').textContent = 'Delete';
   form.hidden = false;
@@ -224,6 +267,7 @@ function edit(id, type) {
 
 function closeEditor() {
   editing = undefined;
+  clearInterval(totpTimer);
   $('editor').reset();
   $('fields').replaceChildren();
   $('extra').replaceChildren();
@@ -283,6 +327,13 @@ $('editor').addEventListener('submit', async (ev) => {
   const previous = editing.id ? items.get(editing.id) : undefined;
   let item;
   try {
+    if (values.totp?.trim()) {
+      try {
+        values.totp = JSON.parse(core.totpParse(values.totp)).uri; // [TOT-1]: stored normalized
+      } catch {
+        throw new Error('One-time code: paste an otpauth:// link or the setup key the site shows.');
+      }
+    }
     item = buildItem(editing.type, values, now(), previous);
   } catch (e) {
     status(e.message);
@@ -591,11 +642,27 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (!store) return false;
   if (msg?.kind === 'matches' && originOf(msg.url)) {
     reply([...items].filter(([, it]) => itemMatches(it, msg.url)).sort(([, a], [, b]) => compare(a, b))
-      .map(([id, it]) => ({ id, title: it.fields.title, username: it.fields.username ?? '' })));
+      .map(([id, it]) => ({ id, title: it.fields.title, username: it.fields.username ?? '', totp: !!it.fields.totp })));
   } else if (msg?.kind === 'secret') {
     const it = items.get(msg.id);
     if (!it || !itemMatches(it, msg.url)) return false;
     reply({ username: it.fields.username ?? '', password: it.fields.password ?? '' });
+    touch();
+  } else if (msg?.kind === 'code') {
+    // [TOT-2]: a code only for a login that matches the page.
+    const it = items.get(msg.id);
+    if (!it?.fields.totp || !itemMatches(it, msg.url)) return false;
+    totpCode(core, it.fields.totp, now()).then((c) => reply({ code: c.code }), () => reply(undefined));
+    touch();
+    return true;
+  } else if (msg?.kind === 'others' && originOf(msg.url)?.startsWith('https:')) {
+    // [CLI-10]: cards and identities, for https pages only; titles only until the user picks one.
+    reply([...items].filter(([, it]) => it.type === 'card' || it.type === 'identity').sort(([, a], [, b]) => compare(a, b))
+      .map(([id, it]) => ({ id, type: it.type, title: it.fields.title })));
+  } else if (msg?.kind === 'fields' && originOf(msg.url)?.startsWith('https:')) {
+    const it = items.get(msg.id);
+    if (!it || (it.type !== 'card' && it.type !== 'identity')) return false;
+    reply(fieldValues(it));
     touch();
   }
   return false;

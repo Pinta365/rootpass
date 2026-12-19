@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { itemMatches, originOf } from '../src/autofill.js';
+import { fieldValues, itemMatches, originOf } from '../src/autofill.js';
 
 const login = (url, match = 'origin') => ({ type: 'login', fields: { title: 't', urls: [{ url, match }] } });
 
@@ -27,4 +27,16 @@ test('only logins with addresses, only http(s) pages', () => {
   assert.ok(!itemMatches(login('https://example.com'), 'chrome://settings'));
   assert.equal(originOf('javascript:alert(1)'), undefined);
   assert.equal(originOf('file:///etc/passwd'), undefined);
+});
+
+test('[CLI-10] card and identity values by autofill token', () => {
+  assert.deepEqual(fieldValues({ type: 'card', fields: { holder: 'Ada L', number: '4111111111111111', expiry: '03/29', cvc: '123' } }), {
+    'cc-name': 'Ada L', 'cc-number': '4111111111111111', 'cc-csc': '123', 'cc-exp': '03/29', 'cc-exp-month': '03', 'cc-exp-year': '2029',
+  });
+  assert.deepEqual(fieldValues({ type: 'card', fields: { expiry: '3/29' } }), {});
+  assert.deepEqual(fieldValues({ type: 'identity', fields: { name: 'Ada King Lovelace', email: 'a@example.com', address: '1 Road\nTown' } }), {
+    name: 'Ada King Lovelace', 'given-name': 'Ada', 'family-name': 'King Lovelace', email: 'a@example.com',
+    'street-address': '1 Road\nTown', 'address-line1': '1 Road',
+  });
+  assert.deepEqual(fieldValues({ type: 'login', fields: { password: 'x' } }), {});
 });

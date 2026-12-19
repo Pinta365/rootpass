@@ -121,6 +121,7 @@ it still lacks `D` (G-P1).
 | T-P16 | Cross-protocol reuse of rootcard and rootpass signatures | all | Separate `rootpass/` labels, never a `rootcard/` label; server login binds origin and device | DS-1, DS-2, SRV-5 | – |
 | T-P17 | Padding or parser differentials in imports and heads | Y5, Y9 | rootcard's strict canonical JSON, fixed padding with zero check, fuzzed parsers, size limits | PAD-1, EXP-4, LIM-1 | – |
 | T-P19 | A hostile import file (from another manager, or planted) | Y9 | The parser is pure, in the core, size and item limited and fuzzed; every item it returns passes the item schema; only http(s) addresses without user info become autofill addresses, others stay inert text; values are shown as text only; nothing is added before the user sees the counts | EXP-4, EXP-5, ITM-4, ITM-5 | A planted file can still add misleading items (for example a login for a look-alike site) that the user then trusts |
+| T-P20 | A page harvests card or identity data, or a one-time code | Y9 | Filled only after the user picks the item for the shown origin; cards and identities only in an https top frame and only into visible fields marked for that purpose; number and CVC only into fields identified as such; a code only into a page the login matches | CLI-10, TOT-2, CLI-5 | A page can label a visible field as a card field; the user's pick is the guard |
 | T-P18 | A stolen session token, or a flood of sign-in attempts | Y5, Y9 | Tokens are random, stored only as SHA-256, end after 12 h, at device removal and at a new rootcard instance; challenges are single use for 60 s; sign-in endpoints are rate limited per identity and address | SRV-10, SRV-12 | A token thief can delete or withhold data until the token ends, but cannot write a head (T-P4); an attacker with many addresses can still slow sign-ins down |
 
 ---
@@ -155,6 +156,11 @@ it still lacks `D` (G-P1).
 - **AR-P12: Plaintext import files.** An import reads another manager's unencrypted export, which the user created
   and must delete; rootpass cannot erase it from the disk, downloads history or backups. The parsed items are
   JavaScript strings in the vault page until it locks (as AR-P10). The vault reminds the user to delete the file.
+- **AR-P13: Payment frames.** Card fields inside a frame of another origin (a payment provider) are not filled, so
+  the user copies those values by hand; filling across origins would let any embedded frame ask for cards.
+- **AR-P14: A TOTP kept with the password.** A store holding both a password and its TOTP secret turns two factors into
+  one for whoever opens the store; the user decides per login. TOTP HMACs use SHA-1 where the service requires it,
+  outside rootcard [CRY-1] but never for rootpass's own protection ([TOT-2]).
 
 ---
 

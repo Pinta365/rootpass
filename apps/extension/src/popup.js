@@ -1,11 +1,12 @@
 // The toolbar popup. It holds no store: the unlocked vault page answers which logins match the current tab, and a
-// fill runs only when the user picks one here ([CLI-5]), through activeTab in the tab's top frame.
+// fill runs only when the user picks one here ([CLI-5], [CLI-10], [TOT-2]), through activeTab in the tab's top frame.
 import { loadCore } from './core.js';
 import { get } from './db.js';
-import { fillPage, originOf } from './autofill.js';
+import { fillCode, fillFields, fillPage, originOf } from './autofill.js';
 
 const status = document.getElementById('status');
 const list = document.getElementById('matches');
+const others = document.getElementById('others');
 const openPage = (page) => chrome.tabs.create({ url: chrome.runtime.getURL(`src/${page}`) });
 const ask = (msg) => chrome.runtime.sendMessage(msg).catch(() => undefined);
 
@@ -27,32 +28,63 @@ try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     const origin = originOf(tab?.url ?? '');
     const found = origin ? await ask({ kind: 'matches', url: tab.url }) : undefined;
+    const run = async (func, args) => {
+      const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [0] }, func, args });
+      return res?.result;
+    };
+    const entry = (target, label, sub, onClick) => {
+      const li = document.createElement('li');
+      const b = document.createElement('button');
+      const s = document.createElement('span');
+      s.className = 'sub';
+      s.textContent = sub ? ` ${sub}` : '';
+      b.append(label, s);
+      b.addEventListener('click', onClick);
+      li.append(b);
+      target.append(li);
+      return li;
+    };
     if (found === undefined) {
       status.textContent = origin ? 'Locked. Open rootpass and unlock it to fill this page.' : 'Locked.';
-    } else if (found.length === 0) {
-      status.textContent = `No login for ${origin}.`;
     } else {
-      status.textContent = `Fill on ${origin}:`;
+      status.textContent = found.length === 0 ? `No login for ${origin}.` : `Fill on ${origin}:`;
       for (const m of found) {
-        const li = document.createElement('li');
-        const b = document.createElement('button');
-        const sub = document.createElement('span');
-        sub.className = 'sub';
-        sub.textContent = m.username ? ` ${m.username}` : '';
-        b.append(m.title, sub);
-        b.addEventListener('click', async () => {
+        const li = entry(list, m.title, m.username, async () => {
           const secret = await ask({ kind: 'secret', id: m.id, url: tab.url });
           if (!secret) { status.textContent = 'rootpass is locked, or the page changed.'; return; }
-          const [res] = await chrome.scripting.executeScript({
-            target: { tabId: tab.id, frameIds: [0] },
-            func: fillPage,
-            args: [origin, secret.username, secret.password],
-          });
-          if (res?.result === 'ok') window.close();
-          else status.textContent = res?.result === 'no_field' ? 'No password field on this page.' : 'The page changed. Try again.';
+          const r = await run(fillPage, [origin, secret.username, secret.password]);
+          if (r === 'ok') window.close();
+          else status.textContent = r === 'no_field' ? 'No password field on this page.' : 'The page changed. Try again.';
         });
-        li.append(b);
-        list.append(li);
+        if (m.totp) {
+          const c = document.createElement('button');
+          c.className = 'code';
+          c.textContent = 'Fill code';
+          c.title = 'Fill the one-time code (TOTP)';
+          c.addEventListener('click', async () => {
+            const got = await ask({ kind: 'code', id: m.id, url: tab.url });
+            if (!got) { status.textContent = 'rootpass is locked, or the page changed.'; return; }
+            const r = await run(fillCode, [origin, got.code]);
+            if (r === 'ok') window.close();
+            // No field found: show the code to type, nothing is copied.
+            else status.textContent = r === 'no_field' ? `No code field found. The code is ${got.code}.` : 'The page changed. Try again.';
+          });
+          li.append(c);
+        }
+      }
+      // Cards and identities ([CLI-10]): https pages only, after the user picks one.
+      const rest = origin?.startsWith('https:') ? await ask({ kind: 'others', url: tab.url }) : undefined;
+      if (rest?.length) {
+        document.getElementById('others-title').hidden = false;
+        for (const o of rest) {
+          entry(others, o.title, o.type === 'card' ? 'card' : 'identity', async () => {
+            const values = await ask({ kind: 'fields', id: o.id, url: tab.url });
+            if (!values) { status.textContent = 'rootpass is locked.'; return; }
+            const r = await run(fillFields, [origin, values]);
+            if (typeof r === 'number' && r > 0) window.close();
+            else status.textContent = r === 'origin' ? 'The page changed. Try again.' : 'No matching fields on this page. Payment forms in a frame of another site cannot be filled.';
+          });
+        }
       }
     }
   }

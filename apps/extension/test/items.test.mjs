@@ -66,7 +66,7 @@ test('[FLD-6] a conflict copy is marked, and a saved edit clears the mark', () =
   assert.ok(!isConflict(edited));
 });
 
-test('extra fields: further addresses, totp and custom fields, read-only', () => {
+test('extra fields: further addresses and custom fields, read-only', () => {
   const item = {
     type: 'login',
     fields: {
@@ -78,13 +78,12 @@ test('extra fields: further addresses, totp and custom fields, read-only', () =>
   };
   assert.deepEqual(extraFields(item), [
     { label: 'Address', value: 'https://b.example/', secret: false },
-    { label: 'TOTP', value: 'otpauth://totp/x?secret=A', secret: true },
     { label: 'Folder', value: 'Work', secret: false },
     { label: 'PIN', value: '1', secret: true },
   ]);
   assert.deepEqual(extraFields(undefined), []);
   // An edit keeps them.
-  const saved = buildItem('login', { title: 'y', url: 'https://a.example/' }, 5, { ...item, created: 1, modified: 1, v: 1 });
+  const saved = buildItem('login', { title: 'y', url: 'https://a.example/', totp: item.fields.totp }, 5, { ...item, created: 1, modified: 1, v: 1 });
   assert.deepEqual(saved.fields.custom, item.fields.custom);
   assert.equal(saved.fields.totp, item.fields.totp);
   assert.equal(saved.fields.urls.length, 3);

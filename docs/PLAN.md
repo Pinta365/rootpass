@@ -79,6 +79,10 @@ The spec comes before the code, and no real passwords go in before an external r
      KeePassXC and KeePass 2 CSV, Chrome/Edge and Firefox CSV; a pure parser in the core with tests and a fuzz
      target, wasm `importParse`, counts shown before adding, the editor shows custom fields, TOTP and further
      addresses read-only; tested end to end. KDBX is not read (needs primitives outside rootcard [CRY-1])
+   - [x] TOTP ([TOT-1]–[TOT-3]): `rootpass::totp` parses and normalizes otpauth URIs and truncates the platform's
+     HMAC; the extension adds a key or link, makes a new key, shows the live code, copies it and fills it from the
+     popup into a code field of a matching page; RFC 6238 vectors through WebCrypto
+   - [x] Card and identity fill from the popup ([CLI-10]): https top frames only, by autofill token or field name
    - [x] Kit recovery recovers the stores the kit opens and counts the others instead of failing
    - [x] Per-rule accept and reject vectors (SPEC §16, `spec/vectors/reject.json`); they found that opening a store
      reported a changed body as `unlock_failed` instead of `bad_body` ([HED-10]), now fixed
@@ -86,7 +90,7 @@ The spec comes before the code, and no real passwords go in before an external r
    - [ ] QR codes for the enrollment code; enrollment without a server (SPEC §17 question 3)
    - [ ] A durable store for many identities (the state file is rewritten whole on every change)
 5. **Android app.** The same core through UniFFI, autofill, enrollment by QR.
-6. **Rest of v1.** Kit flows, TOTP, passkeys, editing custom fields, password health.
+6. **Rest of v1.** Kit flows, passkeys, editing custom fields, save-on-submit, password health.
 7. **External review** of spec and core. Then first real use.
 8. **v2.** Sharing, secure links, attachments, breach check, SSH and CLI.
 

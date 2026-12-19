@@ -321,10 +321,29 @@ try {
       check('the list holds the imported items', countAfter === countBefore + 2, `${countBefore} → ${countAfter}`);
       await evaluate(tab, "[...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === 'Imported Git').click()");
       const extra = await evaluate(tab, "[...document.querySelectorAll('#extra .extra')].map((r) => r.textContent).join(' | ')");
-      check('the editor shows imported extra fields, secrets hidden',
-        extra === 'Address https://git2.example/ Copy | TOTP •••••••• ShowCopy | Folder Work Copy | pin 1234 Copy', extra);
+      check('the editor shows imported extra fields read-only',
+        extra === 'Address https://git2.example/ Copy | Folder Work Copy | pin 1234 Copy', extra);
       await evaluate(tab, "document.getElementById('cancel').click()");
       rmSync(importDir, { recursive: true, force: true });
+
+      // TOTP in the editor ([TOT-1], [TOT-2]): a setup key is stored as a normalized URI and shows a live code.
+      await evaluate(tab, `(() => { document.getElementById('new-type').value = 'login'; document.getElementById('new').click();
+        const f = document.getElementById('editor'); f.elements.title.value = 'With code'; f.elements.totp.value = 'jbsw y3dp ehpk 3pxp';
+        f.elements.totp.dispatchEvent(new Event('input')); })()`);
+      const live = await waitFor(tab, "/^\\d{6} \\(\\d+ s\\)$/.test(document.getElementById('totp-now').textContent) && document.getElementById('totp-now').textContent", 5000);
+      check('the editor shows the live code', !!live, String(live));
+      await evaluate(tab, "document.getElementById('editor').requestSubmit()");
+      await waitFor(tab, "document.getElementById('status').textContent === 'Saved.' && 'y'");
+      const stored = await evaluate(tab, `(() => { const li = [...document.querySelectorAll('#items li')].find((l) => l.querySelector('button.link')?.textContent === 'With code');
+        const copyCode = !![...li.querySelectorAll('button')].find((b) => b.textContent === 'Copy code');
+        li.querySelector('button.link').click(); const v = document.getElementById('editor').elements.totp.value;
+        document.getElementById('cancel').click(); return copyCode + ' ' + v; })()`);
+      check('a login with a TOTP is stored normalized and offers Copy code', stored === 'true otpauth://totp/?secret=JBSWY3DPEHPK3PXP', stored);
+      await evaluate(tab, `(() => { document.getElementById('new').click(); const f = document.getElementById('editor');
+        f.elements.title.value = 'Bad code'; f.elements.totp.value = 'otpauth://hotp/x?secret=JBSWY3DP'; f.requestSubmit(); })()`);
+      const refused = await waitFor(tab, "/One-time code/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 5000);
+      check('an invalid TOTP is refused', !!refused, String(refused));
+      await evaluate(tab, "document.getElementById('cancel').click()");
 
       // The fill function on a login form ([CLI-5]): checks the origin, fills the visible fields.
       const { fillPage } = await import('../src/autofill.js');
@@ -333,6 +352,27 @@ try {
       check('fill refuses another origin', await run('https://example.com') === 'origin');
       const filled = await evaluate(form, `(${fillPage.toString()})(location.origin, 'astra', 's3cret') + ' ' + u.value + ' ' + p.value + ' ' + h.value`);
       check('fill fills the visible fields', filled === 'ok astra s3cret ', filled);
+
+      // One-time codes ([TOT-2]): a single code field, or a row of one-character boxes.
+      const { fillCode, fillFields } = await import('../src/autofill.js');
+      const otp = await page(`data:text/html,<input id=c autocomplete=one-time-code>`);
+      const one = await evaluate(otp, `(${fillCode.toString()})(location.origin, '123456') + ' ' + c.value`);
+      check('fill puts a code into the one-time-code field', one === 'ok 123456', one);
+      const boxes = await page(`data:text/html,${[...'abcdef'].map((x) => `<input id=${x} maxlength=1>`).join('')}`);
+      const six = await evaluate(boxes, `(${fillCode.toString()})(location.origin, '987654') + ' ' + [a,b,c,d,e,f].map((x) => x.value).join('')`);
+      check('fill spreads a code over one-character boxes', six === 'ok 987654', six);
+      check('code fill refuses another origin', await evaluate(otp, `(${fillCode.toString()})('https://example.com', '1')`) === 'origin');
+
+      // Cards ([CLI-10]): only https; by autofill token or by name; number and CVC only into their own fields.
+      const shop = await page(`data:text/html,<form><input id=num autocomplete="cc-number"><input id=hid autocomplete="cc-number" style=display:none>
+        <input id=holder name=cardholder><select id=mm name=exp-month>${Array.from({ length: 12 }, (_, i) => `<option>${String(i + 1).padStart(2, '0')}</option>`).join('')}</select>
+        <input id=yy name=exp-year maxlength=2><input id=cvc name=cvc><input id=mail autocomplete=email><input id=note name=comment></form>`);
+      const values = { 'cc-name': 'Ada L', 'cc-number': '4111111111111111', 'cc-csc': '123', 'cc-exp': '03/29', 'cc-exp-month': '03', 'cc-exp-year': '2029' };
+      check('card fill refuses a page that is not https', await evaluate(shop, `(${fillFields.toString()})(location.origin, ${JSON.stringify(values)})`) === 'origin');
+      // The https check is the first line; drop it to exercise the rest on this data: page.
+      const body = fillFields.toString().replace("|| location.protocol !== 'https:'", '');
+      const card = await evaluate(shop, `(${body})(location.origin, ${JSON.stringify(values)}) + ' ' + [num, hid, holder, mm, yy, cvc, mail, note].map((x) => x.value).join('|')`);
+      check('card fill fills by token and name, not hidden or other fields', card === '5 4111111111111111||Ada L|03|29|123||', card);
     }
   }
 } catch (e) {
