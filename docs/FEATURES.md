@@ -50,6 +50,8 @@ Legend: ✓ done · `#n` missing, tracked in that issue · n/a not relevant, wit
 | Copy a login's username straight from the list | | ✓ | #47 |
 | Open an item read-only before editing it | | ✓ detail view beside the list | n/a (the small screen opens the editor) |
 | Keyboard: `/` to search, `Esc` to close an item | | ✓ | n/a (no keyboard expected) |
+| A letter tile per item in the list, drawn locally; no favicons are fetched | [ITM-5] | ✓ (type icons for other types) | ✓ |
+| The vault in a window of its own, not a tab | | ✓ popup window | n/a (an app) |
 | Password health: weak, reused and old passwords, as a list filter and in the editor | [FLD-9] | ✓ | ✓ |
 | Favorites | | none by decision ([FLD-8]) | none |
 
