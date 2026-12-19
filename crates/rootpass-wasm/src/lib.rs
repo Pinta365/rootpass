@@ -553,6 +553,39 @@ pub fn import_parse(bytes: &[u8], now: f64) -> Result<js_sys::JsString, JsError>
     )))
 }
 
+/// Write decrypted items as a plaintext file for another password manager ([EXP-3], [EXP-7]). `items` is a JSON array
+/// of items, `folders` a JSON object of folder id to `{name}` ([FLD-8]), `format` `bitwarden-json` or `bitwarden-csv`.
+/// Returns `{bytes, items, skipped}`; the Rust copy is wiped. Ask for the rootcard password first ([EXP-3]).
+/// → `bad_field`
+#[wasm_bindgen(js_name = exportPlain)]
+pub fn export_plain(items: &str, folders: &str, format: &str) -> Result<js_sys::Object, JsError> {
+    let format = rootpass::plain_export::PlainFormat::from_name(format).map_err(err)?;
+    let list = rootpass::plain::Plain::new(json(items)?);
+    let fs: Vec<(String, String)> = json(folders)?
+        .as_object()
+        .ok_or_else(bad_field)?
+        .iter()
+        .map(|(id, f)| {
+            let name = f
+                .as_object()
+                .and_then(|f| f.get("name"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            (id.to_string(), name.to_string())
+        })
+        .collect();
+    let out = match &*list {
+        Value::Array(a) => rootpass::plain_export::build(a, &fs, format),
+        _ => return Err(bad_field()),
+    };
+    let o = js_sys::Object::new();
+    let set = |k: &str, v: wasm_bindgen::JsValue| js_sys::Reflect::set(&o, &k.into(), &v).map(|_| ());
+    set("bytes", js_sys::Uint8Array::from(&out.bytes[..]).into()).map_err(|_| bad_field())?;
+    set("items", (out.items as f64).into()).map_err(|_| bad_field())?;
+    set("skipped", (out.skipped as f64).into()).map_err(|_| bad_field())?;
+    Ok(o)
+}
+
 /// Parse a TOTP URI or bare base32 secret ([TOT-1]). Returns `{uri, issuer, label, algorithm, digits, period}` as
 /// canonical JSON, `uri` normalized for the login's `totp` field. → `bad_totp`
 #[wasm_bindgen(js_name = totpParse)]

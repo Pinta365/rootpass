@@ -17,6 +17,7 @@ pub mod kit;
 pub mod pad;
 pub mod peer;
 pub mod plain;
+pub mod plain_export;
 mod random;
 mod schema;
 pub mod seed;

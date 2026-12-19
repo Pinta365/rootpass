@@ -648,6 +648,10 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   export was made, since the devices and the export files are the only copies.
 - **[EXP-3]** **Plaintext export** (CSV or JSON for another password manager) is allowed only after the rootcard password
   is entered again, and the client warns that the file is unprotected.
+- **[EXP-7]** **Plaintext formats.** The core writes Bitwarden's unencrypted JSON export (every item type; a `pki_key`
+  becomes a secure note, and values without a place, such as a card's PIN, become custom fields) and Bitwarden's CSV
+  export (logins and notes only; other items are left out and counted). Folders keep their names, and `created` and
+  `modified` become ISO 8601 times. rootpass's own import ([EXP-4]) reads both back.
 - **[EXP-4]** **Import** reads the unencrypted export of another password manager and creates new items: Bitwarden
   (JSON and CSV), Proton Pass (the JSON `data.json` of its export, and CSV), KeePassXC and KeePass 2 (CSV), Chrome and
   Edge (CSV) and Firefox (CSV). The format is recognised from the file: JSON by its top-level members (`vaults` for

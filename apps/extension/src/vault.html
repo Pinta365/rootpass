@@ -77,6 +77,18 @@
       <p class="sub">An export file holds your stores encrypted, as the server does. With it, your rootcard password and
         your emergency kit you can recover everything, even without a server.</p>
       <button type="button" id="export">Download export file</button>
+      <h3>Unencrypted export</h3>
+      <p class="sub">To move to another password manager. The file holds every password in the clear: anyone who gets it
+        can read them. Import it right away and then delete it.</p>
+      <form id="plain-export">
+        <label>Format <select name="format">
+          <option value="bitwarden-json">Bitwarden JSON (every item type)</option>
+          <option value="bitwarden-csv">Bitwarden CSV (logins and notes only)</option>
+        </select></label>
+        <label>rootcard password <input name="password" type="password" autocomplete="current-password" required></label>
+        <label><input name="understood" type="checkbox" required> I understand that this file is not protected</label>
+        <button class="danger">Download unencrypted file</button>
+      </form>
       <h3>Emergency kit</h3>
       <p class="sub">Make a new kit if yours is lost or someone may have seen it. The store gets a new key and the old kit
         stops working for everything from now on. You need your rootcard password.</p>

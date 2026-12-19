@@ -207,6 +207,9 @@ it still lacks `D` (G-P1).
 - **AR-P23: Password health is an estimate.** [FLD-9] judges strength from length, character classes, repeats,
   sequences and a short list of common words, on the device; it does not know breached passwords or the user's
   personal words, so a password it does not mark may still be guessable.
+- **AR-P24: The unencrypted export.** [EXP-3] writes every secret of the store in the clear to a file the browser saves
+  to disk, where rootpass cannot erase it from the downloads folder, backups or sync tools. It needs the rootcard
+  password and an acknowledgement each time, and the client says to delete the file once it is imported.
 
 ---
 

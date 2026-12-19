@@ -2,7 +2,7 @@
 // (1) the popup loads the core under the extension's CSP and (2) WebAuthn PRF works from an extension page with a
 // virtual authenticator ([DEV-2]). Usage: node test/browser.mjs [path to chrome]. Needs scripts/build-wasm.sh first.
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -393,6 +393,31 @@ try {
         const none = await waitFor(tab, "/no item that this device lacks/.test(document.getElementById('import-summary').textContent) && document.getElementById('import-go').hidden && 'y'", 10000);
         check('the same export again offers nothing', none === 'y', await evaluate(tab, "document.getElementById('import-summary').textContent"));
         await evaluate(tab, "document.getElementById('import-file').value = ''; document.getElementById('import-ask').hidden = true; document.getElementById('status').textContent = ''");
+      }
+
+      // [EXP-3], [EXP-7]: the unencrypted export needs the rootcard password; the file reads back.
+      {
+        const plainDir = mkdtempSync(join(tmpdir(), 'rootpass-plain-'));
+        await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: plainDir });
+        await evaluate(tab, `(() => { document.getElementById('status').textContent = ''; const f = document.getElementById('plain-export');
+          f.password.value = 'wrong password 1'; f.understood.checked = true; f.format.value = 'bitwarden-json'; f.requestSubmit(); })()`);
+        const refused = await waitFor(tab, "/Could not export/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 30000);
+        check('the unencrypted export refuses a wrong password', !!refused && readdirSync(plainDir).length === 0, String(refused));
+        await evaluate(tab, `(() => { document.getElementById('status').textContent = ''; const f = document.getElementById('plain-export');
+          f.password.value = ${JSON.stringify(password)}; f.understood.checked = true; f.format.value = 'bitwarden-json'; f.requestSubmit(); })()`);
+        const done = await waitFor(tab, "/Downloaded|Could not/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 30000);
+        let plainFile;
+        for (let i = 0; i < 40 && !plainFile; i++) {
+          await sleep(250);
+          plainFile = readdirSync(plainDir).find((n) => n.startsWith('rootpass-unencrypted-') && n.endsWith('.json'));
+        }
+        const parsed = plainFile ? JSON.parse(readFileSync(join(plainDir, plainFile), 'utf8')) : undefined;
+        const listed = await evaluate(tab, "document.querySelectorAll('#items li button.link').length");
+        check('the unencrypted export holds the items in the clear',
+          /^Downloaded \d+ items unencrypted/.test(done ?? '') && parsed?.encrypted === false && parsed.items.length === listed,
+          `${done} | ${parsed?.items?.length} of ${listed}`);
+        rmSync(plainDir, { recursive: true, force: true });
+        await evaluate(tab, "document.getElementById('status').textContent = ''");
       }
 
       // Import from another password manager ([EXP-4], [EXP-5]): counts first, then new items, extra fields shown.

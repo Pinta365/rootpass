@@ -1207,6 +1207,45 @@ $('export').addEventListener('click', async () => {
   status('Export file downloaded. Keep it with your other backups; it is encrypted.');
 });
 
+// [EXP-3], [EXP-7]: the unencrypted export, only after the rootcard password (checked against this device's pin,
+// [RC-4]) and the user's acknowledgement that the file is unprotected. Written in the core; the page's copy of the
+// bytes is zeroed once the download has its blob.
+$('plain-export').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const f = ev.target;
+  let s;
+  let r;
+  try {
+    status('Checking your rootcard password…');
+    const identity = await db.get('meta', 'identity');
+    const meta = await db.get('meta', 'device');
+    s = await signIn({ base: identity.home, handle: identity.handle, password: f.password.value });
+    const value = s.seedValue();
+    if (value === undefined) throw new Error('your rootcard identity holds no rootpass key; unlock again to restore it');
+    r = core.seedFromValue(JSON.stringify(value));
+    core.seedCheckPin(r, unb64(meta.pin));
+    if (!store) throw new Error('locked');
+    const format = f.format.value;
+    const out = core.exportPlain(JSON.stringify([...items.values()]), JSON.stringify(JSON.parse(store.body()).folders ?? {}), format);
+    const url = URL.createObjectURL(new Blob([out.bytes], { type: format.endsWith('csv') ? 'text/csv' : 'application/json' }));
+    out.bytes.fill(0);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `rootpass-unencrypted-${new Date().toISOString().slice(0, 10)}.${format.endsWith('csv') ? 'csv' : 'json'}`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    const left = out.skipped ? ` ${out.skipped} item${out.skipped === 1 ? '' : 's'} had no place in this format and were left out.` : '';
+    status(`Downloaded ${out.items} items unencrypted.${left} Delete the file as soon as it is imported.`);
+    f.reset();
+  } catch (e) {
+    status(`Could not export: ${e.message}`);
+  } finally {
+    f.password.value = '';
+    r?.fill(0);
+    await s?.close().catch(() => {});
+  }
+});
+
 // Import from another password manager ([EXP-4], [EXP-5]): parsed in the core, shown as counts, then added as new
 // items in one commit. The parsed plaintext is dropped on lock and after the import.
 let pendingImport;
