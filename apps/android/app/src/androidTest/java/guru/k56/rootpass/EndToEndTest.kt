@@ -69,7 +69,7 @@ class EndToEndTest {
 
     /** The system prompt for the Keystore key, answered with the screen-lock PIN. */
     private fun pin() {
-        val f = device.wait(Until.findObject(By.clazz("android.widget.EditText")), 30_000) ?: error("no screen-lock prompt")
+        val f = device.wait(Until.findObject(By.clazz("android.widget.EditText").pkg("com.android.systemui")), 30_000) ?: error("no screen-lock prompt")
         f.text = DeviceHalfTest.PIN
         device.pressEnter()
     }

@@ -68,7 +68,7 @@ class DeviceHalfTest {
 
     /** Answer the system prompt with the screen-lock PIN. */
     private fun enterPin() {
-        val field = device.wait(Until.findObject(By.clazz("android.widget.EditText")), 20_000)
+        val field = device.wait(Until.findObject(By.clazz("android.widget.EditText").pkg("com.android.systemui")), 20_000)
         assertNotNull("the screen-lock prompt did not appear", field)
         field.text = PIN
         device.pressEnter()
