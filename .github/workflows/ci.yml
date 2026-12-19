@@ -55,6 +55,10 @@ jobs:
           toolchain: stable
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            .
+            rootcard
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
@@ -69,9 +73,45 @@ jobs:
       - name: Core through the binding (Node)
         working-directory: apps/extension
         run: npm test
-      - name: Extension in headless Chrome (popup, WebAuthn PRF)
+      # End to end against a real rootcard host and rootpassd: setup, unlock, sync, a second browser, direct sync.
+      # The rootcard checkout is pinned to the release the core uses (Cargo.lock), not to a moving branch.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: rootcard/rootcard
+          ref: 79c4efbef9172fbeb66ab905e89049f138fed048 # v0.3.6
+          path: rootcard
+          persist-credentials: false
+      - name: Build the rootcard dev host, the key tool and rootpassd
+        run: |
+          cargo build --manifest-path rootcard/Cargo.toml -p rootcard-host --example host -p rootcard-cli
+          cargo build -p rootpass-server --bin rootpassd
+      - name: Start the hosts and create a test identity
+        run: |
+          rootcard/target/debug/examples/host > "$RUNNER_TEMP/host.log" 2>&1 &
+          ROOTPASSD_PORT=8799 target/debug/rootpassd > "$RUNNER_TEMP/rootpassd.log" 2>&1 &
+          for i in $(seq 1 30); do
+            curl -fsS -o /dev/null http://127.0.0.1:8787/.well-known/rootcard && curl -sS -o /dev/null http://127.0.0.1:8799/ && break
+            sleep 1
+          done
+          password="ci $(openssl rand -hex 16)"
+          mkdir -p "$RUNNER_TEMP/identity"
+          ROOTCARD_PASSWORD="$password" rootcard/target/debug/rootcard new --realm global --username Astra \
+            --host http://127.0.0.1:8787 --dir "$RUNNER_TEMP/identity" > "$RUNNER_TEMP/new.log"
+          handle=$(sed -n 's/^handle: *//p' "$RUNNER_TEMP/new.log")
+          test -n "$handle"
+          echo "::add-mask::$password"
+          {
+            echo "ROOTPASS_TEST_HOST=http://127.0.0.1:8787"
+            echo "ROOTPASS_TEST_HANDLE=$handle"
+            echo "ROOTPASS_TEST_PASSWORD=$password"
+            echo "ROOTPASS_TEST_SERVER=http://127.0.0.1:8799"
+          } >> "$GITHUB_ENV"
+      - name: Extension in headless Chrome (popup, WebAuthn PRF, setup, unlock, sync)
         working-directory: apps/extension
         run: node test/browser.mjs google-chrome
+      - name: Host logs
+        if: failure()
+        run: tail -n 50 "$RUNNER_TEMP/host.log" "$RUNNER_TEMP/rootpassd.log"
       - name: Package the unpacked extension (test builds, not for real passwords)
         working-directory: apps/extension
         run: sh scripts/package.sh

@@ -49,7 +49,9 @@ The commands are in [AGENTS.md](../AGENTS.md). Test vectors are in `spec/vectors
 (SPEC §16); fuzz targets are in
 `fuzz/` (`cargo +nightly fuzz run parsers`, `… server`). The end-to-end browser test (`apps/extension/test/browser.mjs`)
 runs setup, unlock, sync between two browsers, conflict copies, device removal, kit and file recovery and import
-against a local rootcard host and rootpassd; the variables it needs are at the top of the file.
+against a local rootcard host and rootpassd; the variables it needs are at the top of the file. CI runs all of it
+against rootcard's dev host at the release the core uses (`.github/workflows/ci.yml`, job `extension`); the fuzz
+targets run nightly (`.github/workflows/fuzz.yml`).
 
 ## What we most want checked
 
