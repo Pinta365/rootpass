@@ -7,7 +7,7 @@ before the external review (issue #4).
 npm run build:wasm      # needs the wasm32-unknown-unknown target and wasm-bindgen-cli 0.2.130
 npm run vendor          # copies the rootcard npm package (pinned integrity) into src/vendor/
 npm test                # the core through the binding, in Node
-node test/browser.mjs   # end to end in headless Chrome; see the variables at the top of the file
+node test/browser.mjs   # end to end in headless Chrome; see the variables at the top of the file and CI's extension job
 sh scripts/package.sh   # the extension as shipped, in ../../target/extension
 ```
 

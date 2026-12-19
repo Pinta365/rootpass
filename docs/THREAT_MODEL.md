@@ -122,7 +122,7 @@ it still lacks `D` (G-P1).
 | T-P17 | Padding or parser differentials in imports and heads | Y5, Y9 | rootcard's strict canonical JSON, fixed padding with zero check, fuzzed parsers, size limits | PAD-1, EXP-4, LIM-1 | – |
 | T-P19 | A hostile import file (from another manager, or planted) | Y9 | The parser is pure, in the core, size and item limited and fuzzed; every item it returns passes the item schema; only http(s) addresses without user info become autofill addresses, others stay inert text; values are shown as text only; nothing is added before the user sees the counts | EXP-4, EXP-5, ITM-4, ITM-5 | A planted file can still add misleading items (for example a login for a look-alike site) that the user then trusts |
 | T-P20 | A page harvests card or identity data, or a one-time code | Y9 | Filled only after the user picks the item for the shown origin; cards and identities only in an https top frame and only into visible fields marked for that purpose; number and CVC only into fields identified as such; a code only into a page the login matches | CLI-10, TOT-2, CLI-5 | A page can label a visible field as a card field; the user's pick is the guard |
-| T-P21 | A malicious Android app asks for another site's login through autofill | Y9 | Web origins are trusted only from listed browsers signed by their pinned certificates; elsewhere nothing is matched and the user picks the item in rootpass's screen, which names the app; values leave only after that tap; FLAG_SECURE, no backup of app data | CLI-9, CLI-4, DEV-1 | A user who picks a login for a look-alike app gives it away (AR-P15); a browser that changes its signing key is not trusted until the app updates its list (AR-P16) |
+| T-P21 | A malicious Android app asks for another site's login through autofill | Y9 | Web origins are trusted only from listed browsers signed by their pinned certificates; an app is matched only to sites bound to it by Digital Asset Links both ways (its manifest names the site, the site grants its package and current certificates); otherwise the user picks the item in rootpass's screen, which names the app and marks unverified logins; values leave only after that tap; FLAG_SECURE, no backup of app data | CLI-9, CLI-4, DEV-1 | A user who picks an unverified login for a look-alike app gives it away (AR-P15); a browser that changes its signing key is not trusted until the app updates its list (AR-P16) |
 | T-P23 | An app or page gets the user to save a false login, or to overwrite a saved password, through the Android save prompt | Y9 | Nothing is written until the user confirms in rootpass's own screen, which shows the address or the app, the title and whether it is an update; an address only from a trusted browser's origin, so an app cannot save a login for a website; values held in process memory only | CLI-9, ITM-4 | A user who confirms an update typed on a look-alike screen of the same origin replaces the old password |
 | T-P22 | A home or recovery-key thief moves the identity to a new instance and waits for devices to follow it | Y2, Y4 | At unlock the extension fetches the identity's log from its home and, on a new instance or a fork, asks for the rootcard password before it opens anything; the server drops registrations at a new instance; everyday mode asks for the password every 30 days anyway | RC-6, UNL-3, SRV-4 | A home that withholds the log looks like being offline, so the check then waits for the interval (AR-P18) |
 | T-P24 | In direct mode, read or change stores in transit between devices, or join a sync without being an enrolled device | Y1, Y5, Y8 | The server holds no store, only signals for 60 s in memory; each signal is signed with the sender's device `auth` key and carries the WebRTC description with its DTLS fingerprint, so the server or a TURN relay cannot sit in the middle; a device serves a store only to devices in that store's keys and checks every head and record it receives as from a server | SRV-16, SRV-17, PER-1–PER-4, HED-2, HED-11 | The server and a TURN relay see which devices connect, when, from which addresses and how much they send (AR-P21); no server copy to restore from (AR-P20) |
@@ -143,7 +143,9 @@ it still lacks `D` (G-P1).
 - **AR-P4: Everyday mode trusts user verification.** In everyday mode `R` is cached under `D`, so passing the device's
   user verification is enough. Strict mode removes this at the cost of typing the rootcard password at every unlock.
 - **AR-P5: No back door.** If every device is lost and the kit is lost, or if `R` is lost (a rootcard `fresh` instance
-  with no enrolled device left), the stores cannot be opened by anyone.
+  with no enrolled device left that caches `R`, that is, none outside strict mode), the stores cannot be opened by
+  anyone. Writing `R` back into a fresh instance ([RC-5]) gives it to whoever holds that instance's password, so the
+  client asks the user to confirm that they made the instance themselves.
 - **AR-P6: First contact trusts the copy.** A device that installs fresh has no earlier head, so it accepts the newest
   head the server or file offers, which may be old. Devices that remain enrolled detect the rollback when they sync.
 - **AR-P7: Store injection by a revoked device.** See T-P11. A revoked device that learned box keys can still wrap a
@@ -152,8 +154,12 @@ it still lacks `D` (G-P1).
   builds let others detect it, not prevent it.
 - **AR-P9: Online availability of strict mode.** Strict mode needs the home (or a local copy of the rootcard vault) at
   every unlock.
-- **AR-P10: Decrypted items are not zeroized** in the core yet ([IMP-1]): they are JSON values that are freed but not
-  overwritten. Bounded by autolock ([CLI-3]); tracked in issue #13.
+- **AR-P10: Plaintext copies outside the core's control** ([IMP-1]). The core wipes what it decrypts: the store key
+  buffer, padded plaintexts, and decrypted items, which it returns as `Plain` values that overwrite every string when
+  dropped; the WASM binding copies an item straight into a JavaScript string and wipes its own copy. What remains:
+  temporary strings inside the JSON parser and the importer, the strings a binding receives or hands over (JavaScript
+  strings in the vault page, Kotlin strings and the UniFFI buffers on Android), which no one can overwrite. Bounded by
+  autolock ([CLI-3]).
 - **AR-P11: rootpassd's own HTTP server.** The binary speaks plain HTTP/1.1 one connection at a time and relies on
   a TLS proxy in front of it; a slow client delays others. Its state file holds ciphertext, public keys and rootcard
   logs (no secrets), and a restart signs every device out.
@@ -165,8 +171,10 @@ it still lacks `D` (G-P1).
 - **AR-P14: A TOTP kept with the password.** A store holding both a password and its TOTP secret turns two factors into
   one for whoever opens the store; the user decides per login. TOTP HMACs use SHA-1 where the service requires it,
   outside rootcard [CRY-1] but never for rootpass's own protection ([TOT-2]).
-- **AR-P15: Android apps are not bound to sites.** rootpass does not yet check Digital Asset Links, so in an app (not
-  a browser) the user's pick is the only check that a login belongs there ([CLI-9]).
+- **AR-P15: Apps without Digital Asset Links are not bound to sites.** rootpass matches a login to an app only through
+  Digital Asset Links ([CLI-9]); for an app that publishes none, the user's pick in rootpass's screen, which marks the
+  login as not verified, is the only check. A site whose assetlinks.json is compromised can bind a hostile app to
+  itself, and the fetch tells each site the app names that this phone has the app and uses rootpass.
 - **AR-P16: The trusted browser list is shipped with the app.** Browsers are pinned to the certificate digests of
   Google's privileged-browser list, copied into the app ([CLI-9]); a browser that rotates its key, or one that is not
   listed, fills only through the picker until an app update. The list itself is trusted as published.

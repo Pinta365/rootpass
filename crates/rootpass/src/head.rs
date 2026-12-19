@@ -357,8 +357,9 @@ impl Head {
     /// Decrypt and check the body ([HED-6], [HED-10]). → `bad_body`
     pub fn open_body(&self, vk: &StoreKey) -> Result<Body> {
         let key = vk.body_key(&self.account, &self.store, self.epoch);
-        let padded =
-            aes_gcm_decrypt(&key, &self.body_nonce, &self.body_ct, &self.body_aad()).map_err(|_| Error::BadBody)?;
+        let padded = zeroize::Zeroizing::new(
+            aes_gcm_decrypt(&key, &self.body_nonce, &self.body_ct, &self.body_aad()).map_err(|_| Error::BadBody)?,
+        );
         let plain = pad::unpad(&padded, BODY_LIMIT).map_err(|_| Error::BadBody)?;
         let v = rootcard::json::parse_json(&plain).map_err(|_| Error::BadBody)?;
         let body = Body::from_value(&v).map_err(|_| Error::BadBody)?;

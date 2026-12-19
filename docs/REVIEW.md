@@ -49,7 +49,9 @@ The commands are in [AGENTS.md](../AGENTS.md). Test vectors are in `spec/vectors
 (SPEC §16); fuzz targets are in
 `fuzz/` (`cargo +nightly fuzz run parsers`, `… server`). The end-to-end browser test (`apps/extension/test/browser.mjs`)
 runs setup, unlock, sync between two browsers, conflict copies, device removal, kit and file recovery and import
-against a local rootcard host and rootpassd; the variables it needs are at the top of the file.
+against a local rootcard host and rootpassd; the variables it needs are at the top of the file. CI runs all of it
+against rootcard's dev host at the release the core uses (`.github/workflows/ci.yml`, job `extension`); the fuzz
+targets run nightly (`.github/workflows/fuzz.yml`).
 
 ## What we most want checked
 
@@ -80,11 +82,11 @@ against a local rootcard host and rootpassd; the variables it needs are at the t
 
 Most rules have accept and reject tests or vectors; a test checks that every rule id referenced in the repository is
 defined once. These are left to review instead: [CLI-4] (clipboard timer), [CRY-3] (key use counts), [IMP-1] (erasure,
-AR-P10), [EXP-2] (backup reminder UI), [CNV-4], [SRV-2] (operational). [EXP-3], [RC-5], [ROT-3] and [KIT-4] are not
-built yet (#14, #15, #16).
+AR-P10), [EXP-2] (backup reminder UI), [CNV-4], [SRV-2] (operational). [EXP-3], [ROT-3] and [KIT-4] are not
+built yet (#14, #16).
 
 ## Known weaknesses
 
 Listed so nobody spends time rediscovering them: the accepted risks in THREAT_MODEL.md (AR-P1…), the known gaps in
-DECISIONS.md and the open `security` issues, and decrypted items that are not zeroized (AR-P10). Reports go to the owner as described in the repository's
-security policy.
+DECISIONS.md and the open `security` issues, and plaintext copies the core cannot wipe (AR-P10). Reports go to the
+owner as described in the repository's security policy.

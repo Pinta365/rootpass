@@ -313,6 +313,7 @@ fun UnlockScreen(activity: android.app.Activity, onUnlocked: () -> Unit = {}) {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var info by remember { mutableStateOf("") }
+    var restoreAsk by remember { mutableStateOf<kotlinx.coroutines.CompletableDeferred<Boolean>?>(null) }
     var lost by remember { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
     val unlock = {
@@ -321,13 +322,25 @@ fun UnlockScreen(activity: android.app.Activity, onUnlocked: () -> Unit = {}) {
         info = ""
         scope.launch {
             try {
-                Vault.unlock(activity, password.ifEmpty { null })
+                Vault.unlock(activity, password.ifEmpty { null }) {
+                    // [RC-5]: ask before writing R back to the rootcard identity.
+                    val answer = kotlinx.coroutines.CompletableDeferred<Boolean>()
+                    restoreAsk = answer
+                    try {
+                        answer.await()
+                    } finally {
+                        restoreAsk = null
+                    }
+                }
                 Vault.status = ""
                 onUnlocked()
             } catch (e: DeviceHalfLost) {
                 lost = true
                 error = "This phone's key was invalidated (new fingerprints or face, or the screen lock was removed). " +
                     "Set up Rootpass again: join from another device or recover with the kit."
+            } catch (e: SeedMissing) {
+                Vault.lock()
+                error = e.code()
             } catch (e: PasswordNeeded) {
                 needed = e.reason
             } catch (e: AuthCancelled) {
@@ -368,7 +381,15 @@ fun UnlockScreen(activity: android.app.Activity, onUnlocked: () -> Unit = {}) {
         }
         Banner(error, Tone.ERROR)
         StatusText(info)
-        if (!lost) PrimaryButton("Unlock", { unlock() }, enabled = !strict || password.isNotEmpty(), busy = busy)
+        restoreAsk?.let { ask ->
+            SectionCard("Write the Rootpass key back?") {
+                Text("Your rootcard identity has a new instance that no longer holds the Rootpass key. This phone has it " +
+                    "and can store it in your rootcard identity again, so that your other devices and the emergency kit keep working.")
+                PrimaryButton("Write it back", { ask.complete(true) })
+                OutlinedButton(onClick = { ask.complete(false) }, modifier = Modifier.fillMaxWidth()) { Text("Not now") }
+            }
+        }
+        if (!lost && restoreAsk == null) PrimaryButton("Unlock", { unlock() }, enabled = !strict || password.isNotEmpty(), busy = busy)
         if (lost) {
             OutlinedButton(onClick = { if (confirmReset) Vault.reset() else confirmReset = true }, modifier = Modifier.fillMaxWidth()) {
                 Text(if (confirmReset) "Tap again to erase Rootpass on this phone" else "Set up this phone again")

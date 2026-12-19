@@ -27,7 +27,9 @@ Settled design decisions. The roadmap and open work are the [GitHub issues](http
 
 ## Known gaps
 
-Tracked as issues: decrypted items are not zeroized (#13, AR-P10); the popup needs an open vault tab to fill (#21).
+Decrypted items are wiped by the core when dropped; copies in the JSON parser, the importer and the bindings' strings
+are not, so bindings keep their lifetime short (`rootpass::plain::Plain`, THREAT_MODEL.md AR-P10). The popup needs an
+open vault tab to fill (#21).
 The unpacked source directory's CSP allows `connect-src http://127.0.0.1:* http://localhost:*` for local dev hosts in
 tests; `apps/extension/scripts/package.sh`, which builds the CI artifact, removes it and fails if any `http:` remains,
 so store packages must be built with it.

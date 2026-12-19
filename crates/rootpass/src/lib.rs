@@ -16,6 +16,7 @@ pub mod keys;
 pub mod kit;
 pub mod pad;
 pub mod peer;
+pub mod plain;
 mod random;
 mod schema;
 pub mod seed;

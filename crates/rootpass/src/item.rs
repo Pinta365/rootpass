@@ -3,6 +3,7 @@
 use crate::error::{Error, Result};
 use crate::keys::{StoreId, StoreKey};
 use crate::pad;
+use crate::plain::Plain;
 use crate::schema;
 use rootcard::crypto::{aes_gcm_decrypt, aes_gcm_encrypt, frame_map, sha256};
 use rootcard::json::{Map, Value, canonical, canonical_map};
@@ -103,13 +104,13 @@ impl ItemRecord {
         Ok(r)
     }
 
-    /// Decrypt ([ITM-2]) and check the schema ([ITM-3]). → `bad_item`
-    pub fn open(&self, vk: &StoreKey, account: &str) -> Result<Value> {
+    /// Decrypt ([ITM-2]) and check the schema ([ITM-3]). The item is wiped when dropped ([IMP-1]). → `bad_item`
+    pub fn open(&self, vk: &StoreKey, account: &str) -> Result<Plain> {
         let key = vk.item_key(account, &self.store, self.epoch, &self.id);
         let aad = frame_map("rootpass/item/v1", &self.aad_map());
-        let padded = aes_gcm_decrypt(&key, &self.nonce, &self.ct, &aad).map_err(|_| Error::BadItem)?;
+        let padded = Zeroizing::new(aes_gcm_decrypt(&key, &self.nonce, &self.ct, &aad).map_err(|_| Error::BadItem)?);
         let plain = pad::unpad(&padded, ITEM_LIMIT).map_err(|_| Error::BadItem)?;
-        let v = rootcard::json::parse_json(&plain).map_err(|_| Error::BadItem)?;
+        let v = Plain::new(rootcard::json::parse_json(&plain).map_err(|_| Error::BadItem)?);
         check_item(&v)?;
         Ok(v)
     }

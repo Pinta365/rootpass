@@ -156,7 +156,11 @@ format, and an export file is a third (§12). The head chain (`rev`, `prev`) and
 - **[RC-5]** **Seed missing after a new instance.** A rootcard `fresh` instance (rootcard [KT-3]) does not carry private
   data over. When an enrolled, unlocked device finds no `app.rootpass.seed` in the current instance, it offers to write
   its `R` back ([RC-3] with its own `R`), after the user confirms. Without such a device and without `R` the stores
-  cannot be opened (THREAT_MODEL.md AR-P5).
+  cannot be opened (THREAT_MODEL.md AR-P5). The device finds this only after the rootcard password for the new instance
+  ([RC-6]); it checks the cached `R` against its pin ([RC-4]) and tells the user to confirm only a new instance they
+  made themselves, since anyone who holds the identity's current password receives `R`. Until it is written back, the
+  device is not confirmed for the new instance and asks again at the next unlock. A device in strict mode keeps no `R`
+  and cannot restore it.
 - **[RC-6]** **Instance changes.** A client stores the newest rootcard log it has verified for the identity (rootcard
   [VER-4]). When it sees a newer instance than the one its device was last confirmed in, it requires the rootcard
   password again (it re-reads `R`, checks the pin, and confirms the device at the server, [SRV-4]) before it unlocks.
@@ -681,8 +685,13 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   rootpass's own screen (unlocking first if needed) returns it. A page's origin is taken from the reported web domain
   and scheme only when the requesting app is a browser on the client's list of trusted browsers and is signed by one
   of the certificates the list pins for it, because any app can report a web domain for its own views; a login is then offered and filled only for that origin ([ITM-4], [CLI-5]).
-  In any other app no login is suggested by match: the user picks one in rootpass's own screen, which names the
-  receiving app's package. Cards and identities are filled only into fields the app or page marks for that kind
+  In any other app a login is suggested by match only for a website bound to the app by Digital Asset Links in both
+  directions: the app's manifest names the site (`asset_statements`), and the site's
+  `/.well-known/assetlinks.json`, fetched over https without redirects and at most 64 KiB, grants the app's package,
+  for every one of its current signing certificates, `delegate_permission/common.get_login_creds`. Only sites the app
+  names are fetched; a result is cached for a day (an hour when nothing verified). A login saved in such an app gets
+  the site's origin when exactly one site is bound. Otherwise the user picks a login in rootpass's own screen, which
+  names the receiving app's package and says whether the login is verified for it. Cards and identities are filled only into fields the app or page marks for that kind
   (Android autofill hints, the HTML tokens of [CLI-10]) or whose id, name or hint names it, after the user picks the
   item. One-time codes ([TOT-2]) are filled like the login they belong to. Suggestions show titles and the username,
   cardholder or name, never a secret. When a login that has a one-time code is filled into a screen without a code

@@ -32,6 +32,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
+import guru.k56.rootpass.Tone
+import guru.k56.rootpass.Header
+import guru.k56.rootpass.Banner
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.ui.platform.LocalContext
 import guru.k56.rootpass.Clip
 import guru.k56.rootpass.Field
 import guru.k56.rootpass.Items
@@ -160,27 +166,39 @@ class AutofillActivity : ComponentActivity() {
 private fun Picker(pkg: String, origin: String?, types: List<String>, item: String?, choose: (String) -> Unit) {
     // A tapped suggestion for one login fills at once once unlocked.
     LaunchedEffect(item) { if (item != null) choose(item) }
+    val context = LocalContext.current
     var q by remember { mutableStateOf("") }
+    // In an app: the websites bound to it by Digital Asset Links ([CLI-9], AR-P15), checked once if not cached.
+    var verified by remember { mutableStateOf<List<String>?>(if (origin != null) emptyList() else null) }
+    LaunchedEffect(pkg) {
+        if (origin == null) {
+            verified = withContext(Dispatchers.IO) { AssetLinks.cached(Vault.db, context, pkg) ?: AssetLinks.verify(Vault.db, context, pkg) }
+        }
+    }
+    val bound = verified.orEmpty()
+    fun forApp(it: JSONObject) = it.optString("type") == "login" && bound.any { o -> Items.fillsOrigin(it, o) }
     val shown = Vault.items.entries
         .filter { it.value.optString("type") in types }
         .filter { it.value.optString("type") != "login" || origin == null || Items.fillsOrigin(it.value, origin) }
         .filter { Items.matches(it.value, q) }
-        .sortedWith { a, b -> Items.order.compare(a.value, b.value) }
+        .sortedWith(compareBy<Map.Entry<String, JSONObject>> { if (forApp(it.value)) 0 else 1 }.thenComparator { a, b -> Items.order.compare(a.value, b.value) })
     Column(Modifier.padding(16.dp)) {
-        Text("Fill from Rootpass", style = MaterialTheme.typography.headlineSmall)
-        if (origin != null) {
-            Text("On $origin")
-        } else {
-            Text("Into the app $pkg. Check that this is the app you expect: Rootpass cannot tell which website an app belongs to.",
-                color = MaterialTheme.colorScheme.error)
+        Header("Fill from Rootpass")
+        when {
+            origin != null -> Banner("On $origin")
+            verified == null -> Banner("Checking which websites $pkg belongs to…")
+            bound.isNotEmpty() -> Banner("The app $pkg is verified for ${bound.joinToString { it.removePrefix("https://") }}. Logins for that site are listed first.")
+            else -> Banner("Into the app $pkg, which is not verified for any website. Check that this is the app you expect before you pick a login.", Tone.WARNING)
         }
-        Field("Search", q, { q = it })
+        Field("Search", q, { q = it }, last = true)
         LazyColumn {
             if (shown.isEmpty()) item { Text(if (origin != null) "Nothing to fill on $origin." else "Nothing to fill.", Modifier.padding(8.dp)) }
             items(shown, key = { it.key }) { (id, it: JSONObject) ->
                 Column(Modifier.fillMaxWidth().clickable { choose(id) }.padding(vertical = 10.dp)) {
                     Text(Items.title(it), style = MaterialTheme.typography.bodyLarge)
-                    Text(AutofillActivity.subtitle(it), style = MaterialTheme.typography.bodySmall)
+                    val sub = AutofillActivity.subtitle(it)
+                    Text(if (origin == null && it.optString("type") == "login" && !forApp(it)) "$sub · not verified for this app".trimStart(' ', '·') else sub,
+                        style = MaterialTheme.typography.bodySmall)
                 }
                 HorizontalDivider()
             }
