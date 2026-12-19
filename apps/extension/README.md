@@ -1,7 +1,7 @@
 # rootpass extension (Chrome and Edge)
 
 Manifest V3, plain ES modules with no npm dependencies, the core as WebAssembly. A test build: not for real passwords
-before the external review (docs/PLAN.md phase 7).
+before the external review (issue #4).
 
 ```bash
 npm run build:wasm      # needs the wasm32-unknown-unknown target and wasm-bindgen-cli 0.2.130

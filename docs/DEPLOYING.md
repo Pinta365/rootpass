@@ -2,7 +2,7 @@
 
 The project's test server is **`https://pass.56k.guru`**, run by the owner on the remote crossbox. It is the default
 server in the extension. It holds ciphertext only ([SRV-1]), but rootpass is unreviewed: test data only until the
-external review (PLAN.md phase 7).
+external review (issue #4).
 
 `rootpassd` speaks plain HTTP/1.1 on a loopback port and needs a TLS proxy in front of it (THREAT_MODEL.md AR-P11). The
 origin it is configured with is part of every sign-in ([SRV-5]) and proof ([SRV-3]); changing it signs every device out

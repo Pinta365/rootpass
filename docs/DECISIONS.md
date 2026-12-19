@@ -1,0 +1,35 @@
+# rootpass: decisions
+
+The spec comes before the code, and no real passwords go in before an external review.
+
+Settled design decisions. The roadmap and open work are the [GitHub issues](https://github.com/rootcard/rootpass/issues)
+([TRIAGE.md](TRIAGE.md)); open design questions are issues labelled `decision` and SPEC §17.
+
+| Question | Decision |
+|---|---|
+| Name and home | rootpass, `rootcard/rootpass`, one monorepo |
+| Clients | Chrome/Edge extension (Manifest V3) and Android app |
+| Data | Local-first; a server copy is optional per store |
+| Server copy | Owner's choice per identity (2026-12-19): `copy` (default) or `direct`, where the server keeps no store and the devices sync with each other over WebRTC ([SRV-16], [PER-1]–[PER-4]) |
+| Server | `rootpassd`, run by another operator than the rootcard home; sees ciphertext only |
+| Unlock | rootcard half `R` in `app.rootpass.seed` plus a device half `D` (SPEC §3, §4) |
+| Everyday unlock | Passkey with WebAuthn PRF in the extension; biometrics or screen lock through Android Keystore |
+| PIN unlock | Deferred until after v1: a 6-digit PIN only holds if a server counts attempts |
+| Emergency kit | Requires rootcard (`K ‖ R`, [KIT-3]) |
+| Feature level | Comparable to Proton Pass (brief, "Funktioner") |
+| License | `MIT OR Apache-2.0` |
+| Roadmap | GitHub issues with labels and milestones (`v1`, `External review`, `v2`), triaged as TRIAGE.md says (owner, 2026-12-19) |
+| Unlock default | Everyday mode; strict mode is the user's choice (SPEC §17 question 1, 2026-12-19) |
+| Re-entry interval | 30 days by default and at most; the user may only shorten it ([UNL-3], 2026-12-19) |
+| Concurrent edits | The later edit wins; the other is kept as a visibly marked conflict copy ([CLI-8], [FLD-6], 2026-12-18) |
+| Site matching | No implicit www rule: `www.example.com` and `example.com` are different origins; `site` is `origin` until a Public Suffix List ships; at most 32 addresses per login ([ITM-4], 2026-12-19) |
+| Android package | `guru.k56.rootpass`, own RSA 4096 signing key (docs/ANDROID.md) |
+
+## Known gaps
+
+Decrypted items are wiped by the core when dropped; copies in the JSON parser, the importer and the bindings' strings
+are not, so bindings keep their lifetime short (`rootpass::plain::Plain`, THREAT_MODEL.md AR-P10). The popup needs an
+open vault tab to fill (#21).
+The unpacked source directory's CSP allows `connect-src http://127.0.0.1:* http://localhost:*` for local dev hosts in
+tests; `apps/extension/scripts/package.sh`, which builds the CI artifact, removes it and fails if any `http:` remains,
+so store packages must be built with it.

@@ -1,0 +1,28 @@
+name: Bug
+description: Something does not work as it should
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: "A vulnerability goes through private reporting (SECURITY.md), never a public issue. rootpass is not reviewed yet: do not keep real passwords in it."
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where
+      options: [Extension (Chrome/Edge), Android app, Sync server (rootpassd), Core or spec, Other]
+    validations: {required: true}
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: rootpass version, browser or Android version
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations: {required: true}
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Leave out passwords, kit codes and vault contents.

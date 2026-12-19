@@ -1,6 +1,6 @@
 # rootpass specification
 
-Format version **1**. Status: **first draft** (phase 1 of [docs/PLAN.md](../docs/PLAN.md)). Nothing here is stable and
+Format version **1**. Status: **first draft** (see [docs/DECISIONS.md](../docs/DECISIONS.md) and the issues). Nothing here is stable and
 no implementation exists yet. Until the external review (phase 7), any rule may change without a version bump.
 
 This document is the normative definition of rootpass: an end-to-end encrypted password manager whose stores are

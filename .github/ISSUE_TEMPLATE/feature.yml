@@ -1,0 +1,19 @@
+name: Feature request
+description: Something rootpass should do
+labels: ["enhancement", "triage"]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you want to do?
+      description: The need, not only the solution.
+    validations: {required: true}
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could it work?
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where
+      options: [Extension (Chrome/Edge), Android app, Sync server (rootpassd), Everywhere, Other]

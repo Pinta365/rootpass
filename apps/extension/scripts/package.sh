@@ -1,7 +1,7 @@
 #!/bin/sh
 # Package the extension into an output directory (default ../../target/extension) for loading unpacked or zipping.
 # The packaged manifest drops the CSP allowance for local rootcard and rootpassd dev hosts (http://127.0.0.1:*,
-# http://localhost:*), which only the unpacked source directory keeps for tests (docs/PLAN.md, known gaps).
+# http://localhost:*), which only the unpacked source directory keeps for tests (docs/DECISIONS.md, known gaps).
 set -eu
 cd "$(dirname "$0")/.."
 out="${1:-../../target/extension}"
