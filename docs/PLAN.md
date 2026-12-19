@@ -89,7 +89,25 @@ The spec comes before the code, and no real passwords go in before an external r
    - [ ] Import of an export file into an existing device ([HED-3]); replacing the kit ([KIT-4])
    - [ ] QR codes for the enrollment code; enrollment without a server (SPEC §17 question 3)
    - [ ] A durable store for many identities (the state file is rewritten whole on every change)
-5. **Android app.** The same core through UniFFI, autofill, enrollment by QR.
+5. **Android app.** The same core through UniFFI, autofill, enrollment by QR. ← current
+   - [x] `crates/rootpass-ffi` (UniFFI, `org.rootcard.rootpass.core`): the `rootpass-wasm` functions, the rootcard
+     side in Rust ([RC-2], [RC-3], [SRV-3]), the R cache ([UNL-1]) and TOTP ([TOT-1]–[TOT-3]); flow tests in
+     `tests/flows.rs`, and JVM tests of the generated Kotlin against the host library
+   - [x] `apps/android` (`org.rootcard.rootpass`, minSdk 30): setup (new, join through the mailbox, recover with the kit
+     from the server or an export file) ([ENR-1]–[ENR-4], [UNL-4]), `D` under a Keystore key behind biometrics or the
+     screen lock, StrongBox where present ([DEV-4]), everyday and strict unlock ([UNL-1], [UNL-2]), lock on idle and
+     screen off ([CLI-3]), items with search, edit, delete, generator, conflict marks ([FLD-6]), clipboard clear and
+     FLAG_SECURE ([CLI-4]), sync with `https://pass.56k.guru` by default ([CLI-8]), approve a new device, remove a
+     device with rotation ([ROT-1]), export ([EXP-1], [EXP-2]), TOTP codes and generation
+   - [x] Autofill Service ([CLI-9]): logins by origin in trusted browsers, a picker for apps, cards, identities and
+     one-time codes; values only after the user's tap
+   - [x] CI builds the debug APK as the artifact `rootpass-android-debug`; one signing key from a secret
+     (docs/ANDROID.md)
+   - [ ] Run the app on real devices and an emulator in CI (the build machine has no KVM); end-to-end tests against
+     rootpassd and a rootcard dev host
+   - [ ] Pin the trusted browsers' signing certificates (AR-P16); Digital Asset Links for apps (AR-P15)
+   - [ ] Enrollment by QR code; import ([EXP-4]) in the app; save a login when a form is submitted
+   - [ ] Credential Manager provider for passkeys (phase 6)
 6. **Rest of v1.** Kit flows, passkeys, editing custom fields, save-on-submit, password health.
 7. **External review** of spec and core. Then first real use.
 8. **v2.** Sharing, secure links, attachments, breach check, SSH and CLI.

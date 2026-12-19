@@ -1,0 +1,180 @@
+package org.rootcard.rootpass.autofill
+
+import android.app.Activity
+import android.content.Intent
+import android.os.Bundle
+import android.service.autofill.Dataset
+import android.view.WindowManager
+import android.view.autofill.AutofillId
+import android.view.autofill.AutofillManager
+import android.view.autofill.AutofillValue
+import android.widget.RemoteViews
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import org.json.JSONObject
+import org.rootcard.rootpass.Field
+import org.rootcard.rootpass.Items
+import org.rootcard.rootpass.R
+import org.rootcard.rootpass.Theme
+import org.rootcard.rootpass.Totp
+import org.rootcard.rootpass.UnlockScreen
+import org.rootcard.rootpass.Vault
+
+/**
+ * Runs when the user taps a rootpass suggestion ([CLI-5], [CLI-9]): unlocks if needed, then returns the dataset for
+ * one login. On a trusted browser's page only logins that match its origin can be chosen; in another app the user
+ * picks any login, and the screen names the app that will receive it.
+ */
+class AutofillActivity : ComponentActivity() {
+    companion object {
+        const val EXTRA_TARGET_PACKAGE = "org.rootcard.rootpass.target_package"
+        const val EXTRA_ORIGIN = "org.rootcard.rootpass.origin"
+        const val EXTRA_KINDS = "org.rootcard.rootpass.kinds"
+        const val EXTRA_IDS = "org.rootcard.rootpass.ids"
+        const val EXTRA_ITEM = "org.rootcard.rootpass.item"
+
+        /** The second line of a suggestion: never a secret ([FLD-4]). */
+        fun subtitle(item: JSONObject): String {
+            val f = Items.fields(item)
+            return when (item.optString("type")) {
+                "login" -> f.optString("username")
+                "card" -> f.optString("holder").ifEmpty { "Card" }
+                "identity" -> f.optString("name").ifEmpty { f.optString("email") }
+                else -> ""
+            }
+        }
+
+        /** The value of each field kind from an item (docs/ITEMS.md); null where the item has none. */
+        fun value(item: JSONObject, kind: Kind): String? {
+            val f = Items.fields(item)
+            val expiry = f.optString("expiry") // MM/YY ([FLD-2])
+            val v = when (kind) {
+                Kind.USERNAME -> f.optString("username")
+                Kind.PASSWORD -> f.optString("password")
+                Kind.OTP -> Totp.of(item) ?: "" // [TOT-2]
+                Kind.CC_NAME -> f.optString("holder")
+                Kind.CC_NUMBER -> f.optString("number")
+                Kind.CC_EXP -> expiry
+                Kind.CC_EXP_MONTH -> expiry.substringBefore('/', "")
+                Kind.CC_EXP_YEAR -> expiry.substringAfter('/', "").let { if (it.length == 2) "20$it" else it }
+                Kind.CC_CSC -> f.optString("cvc")
+                Kind.NAME -> f.optString("name")
+                Kind.EMAIL -> f.optString("email")
+                Kind.PHONE -> f.optString("phone")
+                Kind.ADDRESS -> f.optString("address")
+                Kind.BIRTHDATE -> f.optString("birthdate")
+            }
+            return v.ifEmpty { null }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        Vault.init(this)
+        val pkg = intent.getStringExtra(EXTRA_TARGET_PACKAGE) ?: return finish()
+        val origin = intent.getStringExtra(EXTRA_ORIGIN)
+        val kinds = intent.getStringArrayExtra(EXTRA_KINDS)?.map { Kind.valueOf(it) } ?: return finish()
+        @Suppress("DEPRECATION") // the typed overload is API 33
+        val ids = intent.getParcelableArrayListExtra<AutofillId>(EXTRA_IDS) ?: return finish()
+        if (kinds.size != ids.size) return finish()
+        val fields = kinds.zip(ids).toMap()
+        val types = Kind.entries.filter { it in fields }.map { it.type }.distinct()
+        val item = intent.getStringExtra(EXTRA_ITEM)
+        setResult(RESULT_CANCELED)
+        setContent {
+            Theme {
+                Column(Modifier.safeDrawingPadding()) {
+                    if (!Vault.unlocked) {
+                        UnlockScreen(this@AutofillActivity)
+                    } else {
+                        Picker(pkg, origin, types, item) { id -> fill(id, origin, fields) }
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        Vault.touch()
+    }
+
+    /**
+     * Return the dataset for item `id`, after checking it once more ([CLI-5], [CLI-9]): a login only for its own
+     * origin on a trusted browser's page; a card or identity into the fields of its type.
+     */
+    @Suppress("DEPRECATION")
+    private fun fill(id: String, origin: String?, fields: Map<Kind, AutofillId>) {
+        val item = Vault.items[id] ?: return
+        val type = item.optString("type")
+        if (type == "login" && origin != null && !Items.fillsOrigin(item, origin)) return
+        val view = RemoteViews(packageName, R.layout.autofill_item).apply {
+            setTextViewText(R.id.title, Items.title(item))
+            setTextViewText(R.id.sub, subtitle(item))
+        }
+        val b = Dataset.Builder(view)
+        var any = false
+        for ((kind, aid) in fields) {
+            if (kind.type != type) continue
+            val v = value(item, kind) ?: continue
+            b.setValue(aid, AutofillValue.forText(v))
+            any = true
+        }
+        if (!any) return
+        setResult(Activity.RESULT_OK, Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, b.build()))
+        finish()
+    }
+}
+
+@Composable
+private fun Picker(pkg: String, origin: String?, types: List<String>, item: String?, choose: (String) -> Unit) {
+    // A tapped suggestion for one login fills at once once unlocked.
+    LaunchedEffect(item) { if (item != null) choose(item) }
+    var q by remember { mutableStateOf("") }
+    val shown = Vault.items.entries
+        .filter { it.value.optString("type") in types }
+        .filter { it.value.optString("type") != "login" || origin == null || Items.fillsOrigin(it.value, origin) }
+        .filter { Items.matches(it.value, q) }
+        .sortedWith { a, b -> Items.order.compare(a.value, b.value) }
+    Column(Modifier.padding(16.dp)) {
+        Text("Fill from rootpass", style = MaterialTheme.typography.headlineSmall)
+        if (origin != null) {
+            Text("On $origin")
+        } else {
+            Text("Into the app $pkg. Check that this is the app you expect: rootpass cannot tell which website an app belongs to.",
+                color = MaterialTheme.colorScheme.error)
+        }
+        Field("Search", q, { q = it })
+        LazyColumn {
+            if (shown.isEmpty()) item { Text(if (origin != null) "Nothing to fill on $origin." else "Nothing to fill.", Modifier.padding(8.dp)) }
+            items(shown, key = { it.key }) { (id, it: JSONObject) ->
+                Column(Modifier.fillMaxWidth().clickable { choose(id) }.padding(vertical = 10.dp)) {
+                    Text(Items.title(it), style = MaterialTheme.typography.bodyLarge)
+                    Text(AutofillActivity.subtitle(it), style = MaterialTheme.typography.bodySmall)
+                }
+                HorizontalDivider()
+            }
+        }
+        TextButton(onClick = { Vault.lock() }) { Text("Lock") }
+    }
+}

@@ -1,0 +1,83 @@
+# rootpass: the Android app
+
+`apps/android` is the Android client (package `org.rootcard.rootpass`, debug builds `org.rootcard.rootpass.debug`,
+Android 11 / API 30 and newer). It runs the Rust core through UniFFI (`crates/rootpass-ffi`), keeps the device half
+`D` under an Android Keystore key behind biometrics or the screen lock ([DEV-4]), syncs with rootpassd
+(`https://pass.56k.guru` by default) and fills logins, cards, identities and one-time codes through the Android
+Autofill Service ([CLI-9]). Test builds only: no real passwords before the external review (PLAN.md phase 7).
+
+## Build
+
+Needs the Android SDK (platform 37.2, build tools 37.0.0, NDK 30), JDK 17 or newer, the Rust targets
+`aarch64-linux-android` and `x86_64-linux-android`, and `cargo-ndk`.
+
+```bash
+rustup target add aarch64-linux-android x86_64-linux-android
+cargo install cargo-ndk --version 4.1.2 --locked
+export ANDROID_HOME=~/Android/Sdk          # or wherever the SDK is
+cd apps/android
+sh scripts/build-rust.sh                   # the core for arm64 and x86_64, and its Kotlin binding, into app/generated
+(cd ../.. && cargo build -p rootpass-ffi --release)   # the core for the host, for the JVM tests of the binding
+./gradlew testDebugUnitTest lintDebug assembleDebug
+```
+
+The APK is `app/build/outputs/apk/debug/app-debug.apk`. CI builds the same and uploads it as the artifact
+`rootpass-android-debug` on every push to main.
+
+## Install a test build
+
+1. Open the newest successful CI run on main (Actions → CI), download `rootpass-android-debug` and unzip it.
+2. On the phone, open `app-debug.apk` and allow installing from that app when Android asks; or, with USB debugging,
+   `adb install -r app-debug.apk`.
+3. In rootpass: set up with your rootcard host, handle and password. Choose *Start a new rootpass*, or *Add this phone*
+   to join a rootpass you have in the extension (approve the code there under Devices), or *Recover with my kit*.
+4. Settings → Autofill → *Turn on autofill* and choose rootpass. In Chrome, also turn on Settings → Autofill services
+   → *Autofill using another service*; Firefox uses the system service directly.
+
+An APK signed with another key does not install over the old one: Android refuses, and uninstalling erases the
+phone's rootpass data. Builds signed with one stable key (below) update in place.
+
+## Signing
+
+Every build is signed. Without a key of its own, Gradle signs debug builds with the machine's debug key, which differs
+on every CI runner. To give all builds one key:
+
+1. **Create the key** once, on a computer you trust, and keep a backup offline (losing it means a fresh install on every
+   phone):
+
+   ```bash
+   keytool -genkeypair -v -keystore rootpass.jks -storetype PKCS12 -alias rootpass \
+     -keyalg EC -groupname secp256r1 -validity 10000 -dname "CN=rootpass, O=rootcard"
+   ```
+
+   PKCS12 uses one password for the store and the key.
+2. **Add it to CI** as repository secrets (Settings → Secrets and variables → Actions):
+   - `ROOTPASS_ANDROID_KEYSTORE`: `base64 -w0 rootpass.jks`
+   - `ROOTPASS_ANDROID_KEYSTORE_PASSWORD`: the password
+   - `ROOTPASS_ANDROID_KEY_ALIAS`: `rootpass`
+
+   The CI job decodes it into the runner's temp directory, signs, and deletes it. Locally, set the environment
+   variables `ROOTPASS_KEYSTORE` (path), `ROOTPASS_KEYSTORE_PASSWORD`, `ROOTPASS_KEY_ALIAS` and, if different,
+   `ROOTPASS_KEY_PASSWORD`; `./gradlew assembleRelease` then also signs the release APK.
+3. **Check** an APK: `apksigner verify --print-certs app-debug.apk` shows the certificate digest; publish that digest
+   with releases so users can compare.
+
+**One key for several apps.** Android lets one key sign several apps, and it is technically fine to reuse the key of
+another app (for example an earlier app of the owner's). It also ties them together: whoever gets the key can ship an
+update of every app it signs, and apps from one signer can be granted each other's signature permissions. For a
+password manager a key of its own is the safer choice. On Google Play, Play App Signing keeps a separate app signing
+key per app and the developer only holds an upload key, so reuse matters little there; F-Droid signs with its own key
+unless the build is reproducible.
+
+## How it fits together
+
+| File | Role |
+|---|---|
+| `Vault.kt` | The unlocked state ([CLI-3]): unlock, items, sync, devices, enrollment approval, export; idle lock |
+| `Setup.kt` | New rootpass with the kit shown and confirmed ([KIT-2]), join through the mailbox, recovery with the kit |
+| `RootcardClient.kt` | The rootcard sign-in: HTTP here, verification and signatures in the core |
+| `DeviceHalf.kt` | `D` under the Keystore key, opened by the system prompt with a `CryptoObject` |
+| `Sync.kt` | rootpassd client and the sync of [CLI-8], a port of the extension's `sync.js` |
+| `Items.kt`, `Totp.kt` | Item fields (docs/ITEMS.md), origin matching ([ITM-4]), generator, TOTP codes |
+| `autofill/` | Field detection, the Autofill Service and the screen that returns a dataset ([CLI-9]) |
+| `Db.kt` | App-private files under `noBackupFilesDir`, replaced atomically; no cloud backup or device transfer |

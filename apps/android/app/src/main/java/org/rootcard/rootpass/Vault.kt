@@ -1,0 +1,442 @@
+package org.rootcard.rootpass
+
+import android.app.Activity
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import org.rootcard.rootpass.core.CoreException
+import org.rootcard.rootpass.core.Device
+import org.rootcard.rootpass.core.Store
+import org.rootcard.rootpass.core.enrollmentCodeParse
+import org.rootcard.rootpass.core.enrollmentMailbox
+import org.rootcard.rootpass.core.enrollmentOpen
+import org.rootcard.rootpass.core.exportBuild
+import org.rootcard.rootpass.core.seedCacheOpen
+import org.rootcard.rootpass.core.seedCheckPin
+import org.rootcard.rootpass.core.seedFromValue
+
+/** A device entry of the open store's body, for the Devices screen. */
+data class DeviceEntry(val id: String, val label: String, val added: Long, val weak: Boolean, val self: Boolean)
+
+/**
+ * The unlocked state ([CLI-3]): the device keys, the open store and its decrypted items live only here, in memory,
+ * and [lock] erases them. The app locks after [IDLE_MS] without interaction, when the screen turns off, and on demand.
+ * The autofill service reads from the same object, so a fill works only while it is unlocked or after an unlock in
+ * rootpass's own screen.
+ */
+object Vault {
+    const val IDLE_MS = 5 * 60 * 1000L
+    const val DEFAULT_SERVER = "https://pass.56k.guru"
+
+    lateinit var db: Db
+        private set
+    lateinit var sync: Sync
+        private set
+
+    private val mutex = Mutex()
+    private val main = Handler(Looper.getMainLooper())
+    private val idle = Runnable { lock("Locked after inactivity.") }
+
+    private var device: Device? = null
+    private var store: Store? = null
+    var storeId: String? = null
+        private set
+    private var records: MutableMap<String, String> = mutableMapOf()
+    private var api: SyncServer? = null
+
+    /** Decrypted items by id, for the UI. Replaced whole on every change. */
+    var items by mutableStateOf<Map<String, JSONObject>>(emptyMap())
+        private set
+    var storeName by mutableStateOf("")
+        private set
+    var devices by mutableStateOf<List<DeviceEntry>>(emptyList())
+        private set
+    var unlocked by mutableStateOf(false)
+        private set
+    var status by mutableStateOf("")
+    var syncState by mutableStateOf("")
+        private set
+    var setUpVersion by mutableIntStateOf(0)
+
+    fun init(context: Context) {
+        if (::db.isInitialized) return
+        db = Db(context.applicationContext)
+        sync = Sync(db)
+    }
+
+    fun meta(): JSONObject? = db.get("meta", "device")?.let(::JSONObject)
+
+    fun isSetUp() = meta() != null && db.all("heads").isNotEmpty()
+
+    fun syncConfig(): JSONObject? = db.get("meta", "sync")?.let(::JSONObject)
+
+    fun account(): String? = meta()?.optString("account")
+
+    /** Reset the idle timer ([CLI-3]); called on every interaction with rootpass's screens. */
+    fun touch() {
+        main.removeCallbacks(idle)
+        if (unlocked) main.postDelayed(idle, IDLE_MS)
+    }
+
+    /** Erase the store key, the device keys and every decrypted item ([CLI-3]). */
+    fun lock(message: String = "Locked.") {
+        main.removeCallbacks(idle)
+        store?.erase()
+        store?.destroy()
+        device?.erase()
+        device?.destroy()
+        store = null
+        device = null
+        storeId = null
+        records = mutableMapOf()
+        val a = api
+        api = null
+        if (a != null) Thread { a.logout() }.start()
+        val wasUnlocked = unlocked
+        main.post {
+            items = emptyMap()
+            devices = emptyList()
+            storeName = ""
+            unlocked = false
+            if (wasUnlocked) status = message
+        }
+    }
+
+    private suspend fun publish() {
+        val s = store ?: return
+        val body = JSONObject(s.body())
+        val decrypted = mutableMapOf<String, JSONObject>()
+        for (id in body.getJSONObject("items").keyList()) {
+            val rec = records[id] ?: continue
+            decrypted[id] = JSONObject(s.read(rec))
+        }
+        val self = device?.id()?.let(::b64)
+        val devs = mutableListOf<DeviceEntry>()
+        val d = body.getJSONObject("devices")
+        for (id in d.keyList()) {
+            val e = d.getJSONObject(id)
+            devs.add(DeviceEntry(id, e.optString("label"), e.optLong("added"), e.optBoolean("weak"), id == self))
+        }
+        val name = body.optString("name")
+        withContext(Dispatchers.Main) {
+            items = decrypted
+            devices = devs
+            storeName = name
+            unlocked = true
+            touch()
+        }
+    }
+
+    /**
+     * Everyday unlock ([UNL-1]): `D` after the system prompt, `R` from the cache (or, in strict mode, from the rootcard
+     * vault with `password`, [UNL-2]), the pin check ([RC-4]), the device keys, then the store.
+     */
+    suspend fun unlock(activity: Activity, password: String?) {
+        val meta = meta() ?: throw IllegalStateException("not_set_up")
+        if (unlocked || store != null) lock()
+        val d = DeviceHalf.open(activity, meta.getString("d"), activity.getString(R.string.prompt_unlock))
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                var r: ByteArray? = null
+                try {
+                    val id = unb64(meta.getString("id"))
+                    val account = meta.getString("account")
+                    r = if (!meta.optBoolean("strict") && meta.has("cache")) {
+                        seedCacheOpen(d, account, id, unb64(meta.getString("cache")))
+                    } else {
+                        readR(password ?: throw IllegalStateException("The rootcard password is needed (strict mode)."))
+                    }
+                    seedCheckPin(r, unb64(meta.getString("pin"))) // [RC-4]
+                    val dev = Device.derive(r, d, account, id)
+                    openStore(dev)
+                } finally {
+                    d.wipe()
+                    r?.wipe()
+                }
+            }
+        }
+        publish()
+        runSync()
+    }
+
+    private fun readR(password: String): ByteArray {
+        val identity = JSONObject(db.get("meta", "identity") ?: throw IllegalStateException("not_set_up"))
+        val s = RootcardSession.signIn(identity.getString("home"), identity.getString("handle"), password)
+        try {
+            return seedFromValue(s.seedValue() ?: throw CoreException.Failed("bad_seed"))
+        } finally {
+            s.close()
+        }
+    }
+
+    private fun openStore(dev: Device) {
+        val heads = db.all("heads")
+        val (sid, head) = heads.entries.firstOrNull() ?: throw IllegalStateException("no store")
+        val s = try {
+            Store.open(head, dev) // [UNL-1] step 4
+        } catch (e: Exception) {
+            dev.erase()
+            dev.destroy()
+            throw e
+        }
+        device = dev
+        store = s
+        storeId = sid
+        records = sync.recordsOf(sid)
+    }
+
+    private fun requireOpen(): Triple<Store, Device, String> {
+        val s = store ?: throw IllegalStateException("Locked.")
+        val d = device ?: throw IllegalStateException("Locked.")
+        return Triple(s, d, storeId ?: throw IllegalStateException("Locked."))
+    }
+
+    private fun commitHead() {
+        val (s, _, sid) = requireOpen()
+        val head = s.commit()
+        if (head != null) db.put("heads", sid, head)
+    }
+
+    /** Save an item (`id` null for a new one) ([FLD-5]). Returns its id. */
+    suspend fun put(id: String?, item: JSONObject): String {
+        val newId = withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val (s, _, sid) = requireOpen()
+                val rec = s.putItem(id?.let(::unb64) ?: ByteArray(0), item.toString())
+                val rid = JSONObject(rec).getString("id")
+                db.put("records", "$sid/$rid", rec)
+                commitHead()
+                records[rid] = rec
+                sync.markDirty(sid, rid)
+                rid
+            }
+        }
+        publish()
+        scheduleSync()
+        return newId
+    }
+
+    suspend fun delete(id: String) {
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val (s, _, sid) = requireOpen()
+                s.removeItem(unb64(id))
+                commitHead()
+                db.del("records", "$sid/$id")
+                records.remove(id)
+                sync.markDirty(sid, id)
+            }
+        }
+        publish()
+        scheduleSync()
+    }
+
+    /**
+     * Remove a device ([ROT-1]): rotate the key here, then sync, which uploads the new epoch and removes the device at
+     * the server ([SRV-4]). Offline, the rotation waits in `revoke:<store>` and is made again if the server moved on.
+     */
+    suspend fun revoke(deviceId: String) {
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val (s, _, sid) = requireOpen()
+                sync.addRevocation(sid, deviceId)
+                val rotated = sync.rotate(s, listOf(deviceId), records)
+                val head = s.commit()
+                for ((rid, r) in rotated) db.put("records", "$sid/$rid", r)
+                sync.saveRecords(sid, rotated)
+                if (head != null) db.put("heads", sid, head)
+                records = rotated
+            }
+        }
+        publish()
+        runSync()
+    }
+
+    // -- Sync ([CLI-8]) ----------------------------------------------------------------------------------------------
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val syncLater = Runnable { scope.launch { runSync() } }
+
+    fun scheduleSync(ms: Long = 1500) {
+        main.removeCallbacks(syncLater)
+        main.postDelayed(syncLater, ms)
+    }
+
+    /** The server session: the device signs in with its key once per unlock ([SRV-5]). */
+    private fun session(cfg: JSONObject, fresh: Boolean): SyncServer {
+        val url = cfg.getString("url")
+        var a = api
+        if (a == null || a.origin != Http.origin(url)) a = SyncServer(url)
+        if (fresh) a.drop()
+        if (!a.signedIn) a.login(account() ?: throw IllegalStateException("not_set_up"), requireOpen().second)
+        api = a
+        return a
+    }
+
+    private suspend fun setSyncState(s: String) = withContext(Dispatchers.Main) { syncState = s }
+
+    suspend fun runSync() {
+        val cfg = syncConfig()
+        if (cfg == null || !cfg.optBoolean("registered")) {
+            setSyncState("off")
+            return
+        }
+        if (store == null) return
+        setSyncState("syncing…")
+        val outcome = withContext(Dispatchers.IO) {
+            mutex.withLock {
+                try {
+                    val (s, d, sid) = requireOpen()
+                    val account = account() ?: throw IllegalStateException("not_set_up")
+                    fun once(fresh: Boolean): Pair<SyncServer, Sync.Result> {
+                        val a = session(cfg, fresh)
+                        return a to sync.syncStore(a, d, account, sid, s, records) { store = it }
+                    }
+                    val (a, res) = try {
+                        once(false)
+                    } catch (e: HttpError) {
+                        // The session may have ended at the server (restart, expiry): sign in again once.
+                        if (e.code != "unauthorized") throw e
+                        once(true)
+                    }
+                    records = res.records
+                    sync.finishRevocations(a, sid)
+                    "with ${cfg.getString("url")}: ${res.outcome} at ${java.text.DateFormat.getTimeInstance().format(java.util.Date())}"
+                } catch (e: HttpError) {
+                    if (e.code == "unauthorized") {
+                        api = null
+                        db.put("meta", "sync", JSONObject().put("url", cfg.getString("url")).put("registered", false).toString())
+                        "sign in again with your rootcard password"
+                    } else {
+                        "failed: ${e.code}"
+                    }
+                } catch (e: SyncError) {
+                    "failed: ${e.code()}"
+                } catch (e: IllegalStateException) {
+                    "failed: ${e.code()}"
+                } catch (e: CoreException) {
+                    // A core error in the middle of a sync can leave the open store unusable: lock, unlock to retry.
+                    if (e.code() == "not_enrolled") {
+                        lock("This device was removed from the store on another device.")
+                    } else {
+                        lock("Sync failed (${e.code()}); locked. Unlock to try again.")
+                    }
+                    null
+                }
+            }
+        }
+        if (outcome != null) {
+            publish()
+            setSyncState(outcome)
+        }
+    }
+
+    /** Register this device at a server with the rootcard password ([SRV-3]), then sync. */
+    suspend fun connect(url: String, password: String) {
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val (_, d, _) = requireOpen()
+                val identity = JSONObject(db.get("meta", "identity") ?: throw IllegalStateException("not_set_up"))
+                val reg = SyncServer(url)
+                val rc = RootcardSession.signIn(identity.getString("home"), identity.getString("handle"), password)
+                try {
+                    reg.register(rc, d)
+                } finally {
+                    rc.close()
+                }
+                api = reg
+                db.put("meta", "sync", JSONObject().put("url", reg.origin).put("registered", true).toString())
+            }
+        }
+        runSync()
+    }
+
+    // -- Enrollment of another device ([ENR-3], [ENR-4]) --------------------------------------------------------------
+
+    class Pending(val t: ByteArray, val request: ByteArray, val label: String)
+
+    /** Fetch and decrypt the request for a typed code; the user then confirms its label. */
+    suspend fun readEnrollment(code: String): Pending = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val cfg = syncConfig() ?: throw IllegalStateException("Connect a sync server first.")
+            val t = enrollmentCodeParse(code)
+            val a = session(cfg, false)
+            val msg = try {
+                a.call("GET", "/mailbox/${b64(enrollmentMailbox(t))}").getString("msg")
+            } catch (e: HttpError) {
+                if (e.code == "not_found") throw IllegalStateException("No request for that code. Check it, or start again on the new device.")
+                throw e
+            }
+            val request = unb64(msg)
+            Pending(t, request, enrollmentOpen(t, account() ?: "", request))
+        }
+    }
+
+    suspend fun approveEnrollment(p: Pending): String {
+        val label = withContext(Dispatchers.IO) {
+            mutex.withLock {
+                try {
+                    val (s, d, _) = requireOpen()
+                    val label = s.addDevice(p.t, p.request, d.id(), now())
+                    commitHead()
+                    label
+                } finally {
+                    p.t.wipe()
+                }
+            }
+        }
+        publish()
+        runSync()
+        return label
+    }
+
+    // -- Export ([EXP-1], [EXP-2]) -----------------------------------------------------------------------------------
+
+    /** Every store's head, known epoch records and records, already encrypted. */
+    suspend fun export(): ByteArray = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val account = account() ?: throw IllegalStateException("not_set_up")
+            val stores = JSONArray()
+            for ((sid, head) in db.all("heads")) {
+                val items = JSONArray()
+                for (r in sync.recordsOf(sid).values) items.put(JSONObject(r))
+                val epochs = db.get("epochs", sid)?.let(::JSONArray) ?: JSONArray()
+                stores.put(JSONObject().put("head", JSONObject(head)).put("epochs", epochs).put("items", items))
+            }
+            val bytes = exportBuild(account, now(), canon(stores))
+            db.put("meta", "lastExport", now().toString())
+            bytes
+        }
+    }
+
+    /** The backup reminder ([EXP-2]): without a server the devices and export files are the only copies. */
+    fun backupState(): String {
+        val last = db.get("meta", "lastExport")?.toLongOrNull()
+        val days = last?.let { (now() - it) / 86400 }
+        var s = if (days == null) "never exported" else "last export ${if (days == 0L) "today" else "$days days ago"}"
+        if (syncConfig()?.optBoolean("registered") != true && (days == null || days > 30)) s += ": no server copy, export now"
+        return s
+    }
+
+
+    /** Forget this device entirely (after a lost device key). */
+    fun reset() {
+        lock()
+        db.clear()
+        DeviceHalf.delete()
+        main.post { setUpVersion++ }
+    }
+}

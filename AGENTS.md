@@ -8,7 +8,7 @@ Chrome/Edge extension and an Android app, in one monorepo. Security is the produ
 3. [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md): goals, attackers, threats and accepted risks
 4. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): components and the dependency budget
    ([docs/RELEASING.md](docs/RELEASING.md) for releases, [docs/DEPLOYING.md](docs/DEPLOYING.md) for rootpassd,
-   [docs/REVIEW.md](docs/REVIEW.md) for the external review)
+   [docs/REVIEW.md](docs/REVIEW.md) for the external review, [docs/ANDROID.md](docs/ANDROID.md) for the app)
 5. The rootcard [spec](https://github.com/rootcard/rootcard/blob/main/spec/SPEC.md) and
    [threat model](https://github.com/rootcard/rootcard/blob/main/docs/THREAT_MODEL.md), which rootpass builds on
 
@@ -20,6 +20,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo deny check
 (cd apps/extension && sh scripts/build-wasm.sh && sh scripts/vendor-rootcard.sh && npm test && node test/browser.mjs)   # needs wasm-bindgen-cli 0.2.130, Chrome
+cargo build -p rootpass-ffi --release && (cd apps/android && sh scripts/build-rust.sh && ./gradlew testDebugUnitTest lintDebug assembleDebug)   # needs the Android SDK and NDK, cargo-ndk (docs/ANDROID.md)
 ```
 
 Run them before every commit. CI runs them too.

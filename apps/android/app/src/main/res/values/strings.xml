@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">rootpass</string>
+    <string name="autofill_label">rootpass</string>
+    <string name="prompt_subtitle">Your fingerprint, face or screen lock opens this phone\'s key</string>
+    <string name="prompt_setup">Create this phone\'s rootpass key</string>
+    <string name="prompt_unlock">Unlock rootpass</string>
+    <string name="autofill_unlock">Unlock rootpass</string>
+    <string name="autofill_choose">Choose a login in rootpass</string>
+</resources>

@@ -608,6 +608,16 @@ THREAT_MODEL.md AR-P2.
   `modified` (the server's on a tie) and saves the other version as a new item, a **conflict copy** marked as such
   (docs/ITEMS.md [FLD-6]) and shown with a visible mark, so no edit is lost; an edit on one side wins over a delete on
   the other. The result is a new head that extends the server's.
+- **[CLI-9]** **Android autofill.** The app fills through the Android Autofill Service, and every suggestion it offers
+  is an authenticated dataset without values: a value reaches the other app only after the user taps a suggestion and
+  rootpass's own screen (unlocking first if needed) returns it. A page's origin is taken from the reported web domain
+  and scheme only when the requesting app is a browser on the client's list of trusted browsers, because any app can
+  report a web domain for its own views; a login is then offered and filled only for that origin ([ITM-4], [CLI-5]).
+  In any other app no login is suggested by match: the user picks one in rootpass's own screen, which names the
+  receiving app's package. Cards and identities are filled only into fields the app or page marks for that kind
+  (Android autofill hints, the HTML tokens of [CLI-10]) or whose id, name or hint names it, after the user picks the
+  item. One-time codes ([TOT-2]) are filled like the login they belong to. Suggestions show titles and the username,
+  cardholder or name, never a secret. The app does not offer to save forms yet.
 
 - **[IMP-1]** Secrets (`R`, `D`, `K`, `VK`, derived keys, decrypted items, the rootcard password and account seed) are
   erased from memory as soon as they are no longer needed (rootcard [IMP-2]).

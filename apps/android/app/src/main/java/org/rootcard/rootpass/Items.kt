@@ -1,0 +1,224 @@
+package org.rootcard.rootpass
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URI
+
+/** A field of an item type ([FLD-2]); `secret` fields are hidden until revealed ([FLD-4]). */
+data class FieldDef(
+    val name: String,
+    val label: String,
+    val secret: Boolean = false,
+    val generate: Boolean = false,
+    val url: Boolean = false,
+    val multiline: Boolean = false,
+    val totp: Boolean = false,
+    val pattern: Regex? = null,
+    val hint: String = "",
+)
+
+data class TypeDef(val label: String, val fields: List<FieldDef>)
+
+/**
+ * Item types and fields (docs/ITEMS.md), the same as the extension's `items.js`. Pure functions on org.json values,
+ * tested on the JVM in `ItemsTest`.
+ */
+object Items {
+    val TYPES: Map<String, TypeDef> = linkedMapOf(
+        "login" to TypeDef(
+            "Login",
+            listOf(
+                FieldDef("username", "Username"),
+                FieldDef("password", "Password", secret = true, generate = true),
+                FieldDef("url", "Address", url = true),
+                FieldDef("totp", "One-time code setup (otpauth:// or secret)", secret = true, totp = true),
+            ),
+        ),
+        "note" to TypeDef("Note", emptyList()),
+        "card" to TypeDef(
+            "Card",
+            listOf(
+                FieldDef("holder", "Cardholder"),
+                FieldDef("number", "Number", secret = true, pattern = Regex("^\\d{8,19}$"), hint = "8 to 19 digits"),
+                FieldDef("expiry", "Expiry (MM/YY)", pattern = Regex("^(0[1-9]|1[0-2])/\\d{2}$"), hint = "MM/YY"),
+                FieldDef("cvc", "CVC", secret = true, pattern = Regex("^\\d{3,4}$"), hint = "3 or 4 digits"),
+                FieldDef("pin", "PIN", secret = true, pattern = Regex("^\\d{4,12}$"), hint = "4 to 12 digits"),
+            ),
+        ),
+        "identity" to TypeDef(
+            "Identity",
+            listOf(
+                FieldDef("name", "Name"),
+                FieldDef("email", "Email"),
+                FieldDef("phone", "Phone"),
+                FieldDef("address", "Address", multiline = true),
+                FieldDef("birthdate", "Birth date (YYYY-MM-DD)", pattern = Regex("^\\d{4}-\\d{2}-\\d{2}$"), hint = "YYYY-MM-DD"),
+            ),
+        ),
+    )
+
+    const val TITLE_MAX = 256
+
+    class Invalid(msg: String) : Exception(msg)
+
+    /** The note field counts as secret only for notes ([FLD-2]). */
+    fun noteIsSecret(type: String) = type == "note"
+
+    fun fields(item: JSONObject?): JSONObject = item?.optJSONObject("fields") ?: JSONObject()
+
+    fun title(item: JSONObject): String = fields(item).optString("title").ifEmpty { "(untitled)" }
+
+    /** The address of a login as shown in the form, from its `urls` list ([ITM-4]). */
+    fun firstUrl(fields: JSONObject): String =
+        fields.optJSONArray("urls")?.optJSONObject(0)?.optString("url") ?: ""
+
+    /** Check an address for a login ([ITM-4]): absolute https, or http. Returns the normalized URL. */
+    fun checkUrl(s: String): String {
+        val u = try {
+            URI(s.trim())
+        } catch (_: Exception) {
+            throw Invalid("The address is not a valid URL.")
+        }
+        val scheme = u.scheme?.lowercase()
+        if (scheme != "https" && scheme != "http") throw Invalid("The address must start with https://.")
+        if (u.rawUserInfo != null) throw Invalid("The address must not contain a user name or password.")
+        val host = u.host?.lowercase() ?: throw Invalid("The address is not a valid URL.")
+        val port = if (u.port == -1 || (scheme == "https" && u.port == 443) || (scheme == "http" && u.port == 80)) "" else ":${u.port}"
+        val path = u.rawPath.ifEmpty { "/" }
+        val query = u.rawQuery?.let { "?$it" } ?: ""
+        val frag = u.rawFragment?.let { "#$it" } ?: ""
+        return "$scheme://$host$port$path$query$frag"
+    }
+
+    /**
+     * Build the item to save from form values. `previous` is the decrypted item when editing: its unknown fields and
+     * `created` are kept ([FLD-1], [FLD-5]); a saved edit drops a conflict mark ([FLD-6]).
+     */
+    fun build(type: String, values: Map<String, String>, now: Long, previous: JSONObject?): JSONObject {
+        val def = TYPES[type] ?: throw Invalid("Unknown item type.")
+        val title = (values["title"] ?: "").trim()
+        if (title.isEmpty()) throw Invalid("A title is required.")
+        if (title.length > TITLE_MAX) throw Invalid("The title is longer than $TITLE_MAX characters.")
+        val known = setOf("title", "note", "urls") + def.fields.map { it.name }
+        val fields = JSONObject()
+        val prevFields = previous?.optJSONObject("fields")
+        prevFields?.keyList()?.forEach { k -> if (k !in known && k != "conflict") fields.put(k, prevFields.get(k)) }
+        fields.put("title", title)
+        val oldUrls = prevFields?.optJSONArray("urls") ?: JSONArray()
+        for (f in def.fields) {
+            var v = values[f.name] ?: ""
+            if (!f.url && !f.secret && !f.multiline) v = v.trim()
+            if (f.name == "number") v = v.replace(Regex("[\\s-]"), "")
+            if (v.isEmpty()) continue
+            if (f.pattern != null && !f.pattern.matches(v)) throw Invalid("${f.label}: ${f.hint}.")
+            if (f.url) {
+                val url = checkUrl(v)
+                val first = oldUrls.optJSONObject(0)
+                val match = if (first?.optString("url") == url) first.optString("match", "origin") else "origin"
+                val urls = JSONArray().put(JSONObject().put("url", url).put("match", match))
+                for (i in 1 until oldUrls.length()) urls.put(oldUrls.get(i))
+                fields.put("urls", urls)
+            } else {
+                fields.put(f.name, v)
+            }
+        }
+        if (!fields.has("urls") && type == "login" && oldUrls.length() > 1) {
+            val rest = JSONArray()
+            for (i in 1 until oldUrls.length()) rest.put(oldUrls.get(i))
+            fields.put("urls", rest)
+        }
+        val note = values["note"] ?: ""
+        if (note.isNotEmpty()) fields.put("note", note)
+        val item = if (previous != null) JSONObject(previous.toString()) else JSONObject()
+        item.put("v", 1).put("type", type).put("created", previous?.optLong("created", now) ?: now)
+            .put("modified", now).put("fields", fields)
+        return item
+    }
+
+    private fun hostOf(url: String): String? = try {
+        URI(url).host
+    } catch (_: Exception) {
+        null
+    }
+
+    /** Whether an item matches a search string: title, username, email, name, holder and address hosts. */
+    fun matches(item: JSONObject, q: String): Boolean {
+        val needle = q.trim().lowercase()
+        if (needle.isEmpty()) return true
+        val f = fields(item)
+        val hay = mutableListOf<String>()
+        for (k in listOf("title", "username", "email", "name", "holder")) f.optString(k).takeIf { it.isNotEmpty() }?.let(hay::add)
+        val urls = f.optJSONArray("urls")
+        if (urls != null) for (i in 0 until urls.length()) urls.optJSONObject(i)?.optString("url")?.let(::hostOf)?.let(hay::add)
+        return hay.any { it.lowercase().contains(needle) }
+    }
+
+    /** Sort order: favorites first, then title. */
+    val order: Comparator<JSONObject> = compareBy<JSONObject> { if (it.optBoolean("favorite")) 0 else 1 }
+        .thenBy(String.CASE_INSENSITIVE_ORDER) { fields(it).optString("title") }
+
+    /** A conflict copy of the losing version `item` of item `of` ([FLD-6], [CLI-8]). */
+    fun conflictCopy(item: JSONObject, of: String): JSONObject {
+        val copy = JSONObject(item.toString())
+        val f = copy.optJSONObject("fields") ?: JSONObject()
+        f.put("conflict", JSONObject().put("of", of).put("at", item.optLong("modified")))
+        copy.put("fields", f)
+        return copy
+    }
+
+    fun isConflict(item: JSONObject): Boolean = fields(item).optJSONObject("conflict") != null
+
+    /** The origin of an http(s) URL (scheme, host and port, default ports dropped), or null. */
+    fun originOf(url: String): String? = try {
+        val u = URI(url.trim())
+        val scheme = u.scheme?.lowercase()
+        val host = u.host?.lowercase()
+        if ((scheme != "https" && scheme != "http") || host.isNullOrEmpty()) {
+            null
+        } else {
+            val port = if (u.port == -1 || (scheme == "https" && u.port == 443) || (scheme == "http" && u.port == 80)) "" else ":${u.port}"
+            "$scheme://$host$port"
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    /**
+     * Whether a login may fill a page with origin `pageOrigin` ([ITM-4], [CLI-5]). `origin` matches scheme, host and
+     * port exactly. `site` needs the Public Suffix List, which the app does not ship yet, so it is treated as
+     * `origin` (stricter). An http page matches only an http address.
+     */
+    fun fillsOrigin(item: JSONObject, pageOrigin: String?): Boolean {
+        if (pageOrigin == null || item.optString("type") != "login") return false
+        val urls = fields(item).optJSONArray("urls") ?: return false
+        for (i in 0 until urls.length()) {
+            val u = urls.optJSONObject(i)?.optString("url") ?: continue
+            if (originOf(u) == pageOrigin) return true
+        }
+        return false
+    }
+}
+
+/** Password generation from the platform CSPRNG with rejection sampling, so every character is uniform. */
+object Generator {
+    private const val LOWER = "abcdefghijkmnopqrstuvwxyz"
+    private const val UPPER = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+    private const val DIGITS = "23456789"
+    private const val SYMBOLS = "!#$%&*+-=?@_"
+
+    fun password(length: Int = 20, random: java.security.SecureRandom = java.security.SecureRandom()): String {
+        val alphabet = LOWER + UPPER + DIGITS + SYMBOLS
+        val limit = 256 - (256 % alphabet.length)
+        val out = StringBuilder()
+        val buf = ByteArray(length * 2)
+        while (out.length < length) {
+            random.nextBytes(buf)
+            for (b in buf) {
+                val v = b.toInt() and 0xff
+                if (v < limit && out.length < length) out.append(alphabet[v % alphabet.length])
+            }
+        }
+        buf.fill(0)
+        return out.toString()
+    }
+}

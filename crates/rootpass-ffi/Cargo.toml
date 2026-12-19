@@ -1,0 +1,34 @@
+[package]
+name = "rootpass-ffi"
+description = "UniFFI binding of the rootpass core for the Android app (not published)"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rootpass = { path = "../rootpass" }
+# The vault feature for the rootcard side on the device: log checks, vault unlock, login, data update and proofs.
+rootcard = { version = "0.3.6", default-features = false, features = ["vault"] }
+zeroize = { version = "1.9.1", default-features = false, features = ["alloc"] }
+# The Kotlin boundary: proc-macro scaffolding only; the bindings generator is the separate `uniffi-bindgen` crate.
+uniffi = { version = "=0.33.0", default-features = false, features = ["macro-scaffolding"] }
+# The platform's random source (the core takes random bytes as a parameter, [CLI-1]).
+getrandom = { version = "0.4.3", default-features = false }
+
+[lints.rust]
+# UniFFI's generated scaffolding exports `extern "C"` functions, which the `unsafe_code` lint flags, so this crate
+# cannot forbid it like the rest of the workspace. The hand-written code has no `unsafe`; CI checks that with a grep
+# (docs/ARCHITECTURE.md).
+unsafe_code = "allow"
+missing_docs = "warn"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"

@@ -1,0 +1,4 @@
+[bindings.kotlin]
+package_name = "org.rootcard.rootpass.core"
+cdylib_name = "rootpass_ffi"
+android = true

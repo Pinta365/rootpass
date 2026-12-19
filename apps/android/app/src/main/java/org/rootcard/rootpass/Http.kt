@@ -1,0 +1,66 @@
+package org.rootcard.rootpass
+
+import java.net.HttpURLConnection
+import java.net.URI
+import java.net.URL
+
+/** An HTTP failure: `code` is the server's error code (rootcard `error`, rootpassd `code`) or `fetch_failed`. */
+class HttpError(val code: String, val status: Int, val body: String? = null) : Exception(code)
+
+/**
+ * A minimal JSON-over-HTTPS client on the platform's `HttpURLConnection`: no cookies, no caches, request bodies in
+ * canonical JSON. Only `https` is allowed (the manifest forbids cleartext too).
+ */
+object Http {
+    fun call(url: String, method: String, body: String? = null, token: String? = null): String {
+        val u = URL(url)
+        if (u.protocol != "https") throw HttpError("bad_url", 0)
+        val c = u.openConnection() as HttpURLConnection
+        try {
+            c.requestMethod = method
+            c.useCaches = false
+            c.instanceFollowRedirects = false
+            c.connectTimeout = 15_000
+            c.readTimeout = 30_000
+            c.setRequestProperty("Accept", "application/json")
+            if (token != null) c.setRequestProperty("Authorization", "Bearer $token")
+            if (body != null) {
+                c.doOutput = true
+                c.setRequestProperty("Content-Type", "application/json")
+                c.outputStream.use { it.write(canon(body).toByteArray(Charsets.UTF_8)) }
+            }
+            val status = c.responseCode
+            val stream = if (status in 200..299) c.inputStream else c.errorStream
+            val text = stream?.use { it.readBytes().toString(Charsets.UTF_8) } ?: ""
+            if (status !in 200..299) {
+                val code = try {
+                    val o = org.json.JSONObject(text)
+                    o.optString("code").ifEmpty { o.optString("error") }.ifEmpty { "fetch_failed" }
+                } catch (_: Exception) {
+                    "fetch_failed"
+                }
+                throw HttpError(code, status, text)
+            }
+            return text
+        } catch (e: HttpError) {
+            throw e
+        } catch (e: java.io.IOException) {
+            throw HttpError("fetch_failed", 0, e.message)
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    /** The origin of an https URL (`https://host[:port]`), or null. */
+    fun origin(url: String): String? = try {
+        val u = URI(url.trim())
+        if (u.scheme != "https" || u.host.isNullOrEmpty() || u.userInfo != null) {
+            null
+        } else {
+            val port = if (u.port == -1 || u.port == 443) "" else ":${u.port}"
+            "https://${u.host.lowercase()}$port"
+        }
+    } catch (_: Exception) {
+        null
+    }
+}

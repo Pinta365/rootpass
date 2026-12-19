@@ -1,0 +1,87 @@
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+}
+
+android {
+    namespace = "org.rootcard.rootpass"
+    compileSdk = 37
+    compileSdkMinor = 2
+
+    defaultConfig {
+        applicationId = "org.rootcard.rootpass"
+        // API 30: BiometricPrompt with BIOMETRIC_STRONG | DEVICE_CREDENTIAL and a CryptoObject ([DEV-4]).
+        minSdk = 30
+        targetSdk = 37
+        versionCode = 1
+        versionName = "0.0.2"
+        ndk {
+            abiFilters += listOf("arm64-v8a", "x86_64")
+        }
+    }
+
+    // One signing key for every build when ROOTPASS_KEYSTORE is set (CI decodes it from a secret, docs/ANDROID.md), so
+    // that a newer APK installs over an older one. Without it, debug builds use the machine's own debug key and
+    // release builds are unsigned.
+    val keystore = System.getenv("ROOTPASS_KEYSTORE")?.takeIf { it.isNotEmpty() }?.let(::file)
+    val signing = keystore?.takeIf { it.exists() }?.let { ks ->
+        signingConfigs.create("rootpass") {
+            storeFile = ks
+            storePassword = System.getenv("ROOTPASS_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("ROOTPASS_KEY_ALIAS")
+            keyPassword = System.getenv("ROOTPASS_KEY_PASSWORD") ?: System.getenv("ROOTPASS_KEYSTORE_PASSWORD")
+        }
+    }
+
+    buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+            if (signing != null) signingConfig = signing
+        }
+        release {
+            isMinifyEnabled = false
+            if (signing != null) signingConfig = signing
+        }
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    packaging {
+        jniLibs.useLegacyPackaging = false
+    }
+}
+
+// The Rust core and its Kotlin binding are built by scripts/build-rust.sh into app/generated, not checked in.
+androidComponents {
+    onVariants { variant ->
+        variant.sources.kotlin?.addStaticSourceDirectory("generated/uniffi")
+        variant.sources.jniLibs?.addStaticSourceDirectory("generated/jniLibs")
+    }
+}
+
+dependencies {
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.material3)
+    implementation(libs.compose.ui)
+    implementation(libs.activity.compose)
+    implementation(libs.coroutines.android)
+    // UniFFI's Kotlin binding calls the Rust library through JNA.
+    implementation("${libs.jna.get()}@aar")
+
+    testImplementation(libs.junit)
+    testImplementation(libs.json)
+    testImplementation(libs.jna)
+}
+
+// JVM tests load the core built for the host (`cargo build -p rootpass-ffi --release`) when it exists.
+tasks.withType<Test>().configureEach {
+    systemProperty("jna.library.path", rootProject.file("../../target/release").absolutePath)
+}

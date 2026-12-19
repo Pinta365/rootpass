@@ -1,0 +1,16 @@
+[package]
+name = "uniffi-bindgen"
+description = "The UniFFI bindings generator, pinned to the version rootpass-ffi uses (build tool, not published)"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+license.workspace = true
+
+[dependencies]
+uniffi = { version = "=0.33.0", features = ["cli"] }
+
+[lints]
+workspace = true

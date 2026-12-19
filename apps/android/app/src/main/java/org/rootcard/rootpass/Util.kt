@@ -1,0 +1,27 @@
+package org.rootcard.rootpass
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.rootcard.rootpass.core.canonicalJson
+
+/** base64url without padding, as rootcard and rootpass write bytes. */
+fun b64(bytes: ByteArray): String = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+
+fun unb64(s: String): ByteArray = java.util.Base64.getUrlDecoder().decode(s)
+
+/** The canonical JSON form (rootcard [CNV-1]), through the core. Heads are compared in this form. */
+fun canon(text: String): String = canonicalJson(text)
+
+fun canon(o: JSONObject): String = canonicalJson(o.toString())
+
+fun canon(a: JSONArray): String = canonicalJson(a.toString())
+
+fun now(): Long = System.currentTimeMillis() / 1000
+
+/** Erase a secret byte array. */
+fun ByteArray.wipe() = fill(0)
+
+fun JSONObject.keyList(): List<String> = keys().asSequence().toList()
+
+/** A user-facing message for a failure: the stable code, or the exception's message. */
+fun Throwable.code(): String = message ?: javaClass.simpleName

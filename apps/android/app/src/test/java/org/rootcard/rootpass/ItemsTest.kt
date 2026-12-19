@@ -1,0 +1,88 @@
+package org.rootcard.rootpass
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The item rules of docs/ITEMS.md as the app applies them; the same cases as the extension's items.test.mjs. */
+class ItemsTest {
+    private fun login(url: String) = JSONObject()
+        .put("v", 1).put("type", "login").put("created", 1).put("modified", 1)
+        .put("fields", JSONObject().put("title", "x").put("urls", JSONArray().put(JSONObject().put("url", url).put("match", "origin"))))
+
+    @Test
+    fun buildsAndKeepsUnknownFields() {
+        val prev = JSONObject().put("v", 1).put("type", "login").put("created", 5).put("modified", 5)
+            .put("fields", JSONObject().put("title", "Old").put("custom_x", "keep").put("conflict", JSONObject().put("of", "a").put("at", 1)))
+        val item = Items.build("login", mapOf("title" to " Mail ", "username" to " me ", "password" to " pw ", "url" to "https://Example.com"), 9, prev)
+        val f = item.getJSONObject("fields")
+        assertEquals("Mail", f.getString("title"))
+        assertEquals("me", f.getString("username"))
+        assertEquals(" pw ", f.getString("password")) // [FLD-1]: secrets are not trimmed
+        assertEquals("https://example.com/", f.getJSONArray("urls").getJSONObject(0).getString("url"))
+        assertEquals("keep", f.getString("custom_x")) // [FLD-1]
+        assertFalse(f.has("conflict")) // [FLD-6]
+        assertEquals(5, item.getLong("created")) // [FLD-5]
+        assertEquals(9, item.getLong("modified"))
+    }
+
+    @Test
+    fun rejectsBadInput() {
+        assertThrows(Items.Invalid::class.java) { Items.build("login", mapOf("title" to " "), 1, null) }
+        assertThrows(Items.Invalid::class.java) { Items.build("login", mapOf("title" to "x".repeat(257)), 1, null) }
+        assertThrows(Items.Invalid::class.java) { Items.build("login", mapOf("title" to "x", "url" to "ftp://a"), 1, null) }
+        assertThrows(Items.Invalid::class.java) { Items.build("login", mapOf("title" to "x", "url" to "https://u:p@a.com"), 1, null) }
+        assertThrows(Items.Invalid::class.java) { Items.build("card", mapOf("title" to "x", "number" to "12"), 1, null) }
+        assertThrows(Items.Invalid::class.java) { Items.build("card", mapOf("title" to "x", "expiry" to "13/30"), 1, null) }
+        assertThrows(Items.Invalid::class.java) { Items.build("nope", mapOf("title" to "x"), 1, null) }
+        val card = Items.build("card", mapOf("title" to "x", "number" to "4111 1111-1111 1111", "expiry" to "01/30"), 1, null)
+        assertEquals("4111111111111111", card.getJSONObject("fields").getString("number"))
+    }
+
+    @Test
+    fun originMatching() {
+        // [ITM-4], [CLI-5]: scheme, host and port exactly; site is treated as origin.
+        assertTrue(Items.fillsOrigin(login("https://example.com/login"), "https://example.com"))
+        assertTrue(Items.fillsOrigin(login("https://example.com:443/"), "https://example.com"))
+        assertFalse(Items.fillsOrigin(login("https://example.com"), "http://example.com"))
+        assertFalse(Items.fillsOrigin(login("http://example.com"), "https://example.com"))
+        assertFalse(Items.fillsOrigin(login("https://example.com"), "https://evil-example.com"))
+        assertFalse(Items.fillsOrigin(login("https://example.com"), "https://a.example.com"))
+        assertFalse(Items.fillsOrigin(login("https://example.com:8443"), "https://example.com"))
+        assertFalse(Items.fillsOrigin(login("https://example.com"), null))
+        assertNull(Items.originOf("javascript:alert(1)"))
+    }
+
+    @Test
+    fun searchSortAndConflicts() {
+        val a = login("https://mail.example.com").put("favorite", true)
+        a.getJSONObject("fields").put("title", "b")
+        val b = login("https://x.org")
+        b.getJSONObject("fields").put("title", "a")
+        assertTrue(Items.matches(a, "MAIL.example"))
+        assertFalse(Items.matches(b, "mail"))
+        assertEquals(listOf(a, b), listOf(b, a).sortedWith(Items.order))
+        val copy = Items.conflictCopy(b, "id1")
+        assertTrue(Items.isConflict(copy))
+        assertFalse(Items.isConflict(b))
+        assertEquals("id1", copy.getJSONObject("fields").getJSONObject("conflict").getString("of"))
+    }
+
+    @Test
+    fun generatorIsUniformOverTheAlphabet() {
+        val p = Generator.password(64)
+        assertEquals(64, p.length)
+        assertTrue(p.all { it in "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789!#$%&*+-=?@_" })
+    }
+
+    @Test
+    fun base64url() {
+        assertEquals("-_8", b64(byteArrayOf(0xfb.toByte(), 0xff.toByte())))
+        assertEquals(listOf<Byte>(0xfb.toByte(), 0xff.toByte()), unb64("-_8").toList())
+    }
+}

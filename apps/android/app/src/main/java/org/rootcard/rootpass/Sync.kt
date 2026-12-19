@@ -1,0 +1,312 @@
+package org.rootcard.rootpass
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.rootcard.rootpass.core.CoreException
+import org.rootcard.rootpass.core.Device
+import org.rootcard.rootpass.core.Store
+import org.rootcard.rootpass.core.verifyHead
+
+class SyncError(code: String) : Exception(code)
+
+/** A client for one rootpassd origin ([SRV-11]), like the extension's `server()` in sync.js. */
+class SyncServer(url: String) {
+    val origin: String = Http.origin(url) ?: throw SyncError("bad_url")
+
+    init {
+        if (origin != url.trim().trimEnd('/')) throw SyncError("bad_url")
+    }
+
+    private var token: String? = null
+
+    val signedIn get() = token != null
+
+    fun call(method: String, path: String, body: String? = null): JSONObject {
+        val text = Http.call("$origin/v0$path", method, body, token)
+        return if (text.isEmpty()) JSONObject() else JSONObject(text)
+    }
+
+    /** First sign-in of this device with a rootcard account proof ([SRV-3], [SRV-4]). */
+    fun register(rootcard: RootcardSession, device: Device) {
+        val challenge = call("POST", "/challenge", JSONObject().put("account", rootcard.account).toString()).getString("challenge")
+        val proof = rootcard.prove(unb64(challenge), origin)
+        val body = JSONObject()
+            .put("log", rootcard.log())
+            .put("proof", proof)
+            .put("device", b64(device.id()))
+            .put("auth", "ed25519:${b64(device.authPublic())}")
+        token = call("POST", "/register", body.toString()).getString("token")
+    }
+
+    /** Later sign-ins with the device's auth key ([SRV-5]). */
+    fun login(account: String, device: Device) {
+        val challenge = call("POST", "/challenge", JSONObject().put("account", account).toString()).getString("challenge")
+        val sig = device.signLogin(account, unb64(challenge), origin)
+        val body = JSONObject().put("account", account).put("device", b64(device.id())).put("nonce", challenge).put("sig", b64(sig))
+        token = call("POST", "/login", body.toString()).getString("token")
+    }
+
+    fun logout() {
+        if (token != null) {
+            try {
+                call("POST", "/logout", "{}")
+            } catch (_: Exception) {
+            }
+        }
+        token = null
+    }
+
+    /** Forget a session the server ended. */
+    fun drop() {
+        token = null
+    }
+}
+
+/**
+ * Sync with rootpassd (SPEC §11, [CLI-8]), a port of the extension's sync.js. Per store the device keeps, in `meta`,
+ * `base:<store>` (the last head both sides agreed on) and `dirty:<store>` (ids of items changed since). Every head
+ * from the server is verified against the newest head held before use ([HED-2], [HED-3]).
+ */
+class Sync(private val db: Db) {
+    class Result(val records: MutableMap<String, String>, val outcome: String)
+
+    fun listed(store: Store): JSONObject = JSONObject(store.body()).getJSONObject("items")
+
+    fun markDirty(storeId: String, id: String) {
+        val key = "dirty:$storeId"
+        val dirty = db.get("meta", key)?.let(::JSONObject) ?: JSONObject()
+        dirty.put(id, true)
+        db.put("meta", key, dirty.toString())
+    }
+
+    fun recordsOf(storeId: String): MutableMap<String, String> {
+        val out = mutableMapOf<String, String>()
+        for ((k, v) in db.all("records")) if (k.startsWith("$storeId/")) out[k.removePrefix("$storeId/")] = v
+        return out
+    }
+
+    fun saveRecords(storeId: String, records: Map<String, String>) {
+        for (k in db.all("records").keys) {
+            if (k.startsWith("$storeId/") && k.removePrefix("$storeId/") !in records) db.del("records", k)
+        }
+        for ((id, r) in records) db.put("records", "$storeId/$id", r)
+    }
+
+    private fun agreed(storeId: String, head: String) {
+        db.put("meta", "base:$storeId", head)
+        db.put("meta", "dirty:$storeId", "{}")
+        db.put("heads", storeId, head)
+    }
+
+    private fun readOr(store: Store, rec: String?): JSONObject? = try {
+        rec?.let { JSONObject(store.read(it)) }
+    } catch (_: CoreException) {
+        null
+    }
+
+    /** Revoke devices and rotate the store key ([ROT-1]). Returns the new records; the caller commits. */
+    fun rotate(store: Store, revoke: List<String>, records: Map<String, String>): MutableMap<String, String> {
+        val ids = ByteArray(revoke.size * 16)
+        revoke.forEachIndexed { i, d -> unb64(d).copyInto(ids, i * 16) }
+        val all = JSONArray()
+        for (id in listed(store).keyList()) all.put(JSONObject(records[id] ?: throw SyncError("incomplete")))
+        val out = mutableMapOf<String, String>()
+        val rotated = JSONArray(store.rotate(ids, canon(all)))
+        for (i in 0 until rotated.length()) {
+            val r = rotated.getJSONObject(i)
+            out[r.getString("id")] = canon(r)
+        }
+        return out
+    }
+
+    /** Tell the server to forget revoked devices once the rotation is uploaded ([SRV-4]). */
+    fun finishRevocations(api: SyncServer, storeId: String) {
+        val key = "revoke:$storeId"
+        val list = db.get("meta", key)?.let(::JSONArray) ?: JSONArray()
+        for (i in 0 until list.length()) {
+            try {
+                api.call("POST", "/devices/${list.getString(i)}/remove", "{}")
+            } catch (e: HttpError) {
+                if (e.code != "not_found") throw e
+            }
+        }
+        db.put("meta", key, "[]")
+    }
+
+    fun pendingRevocations(storeId: String): List<String> {
+        val a = db.get("meta", "revoke:$storeId")?.let(::JSONArray) ?: return emptyList()
+        return (0 until a.length()).map { a.getString(it) }
+    }
+
+    fun addRevocation(storeId: String, device: String) {
+        val list = (pendingRevocations(storeId) + device).distinct()
+        db.put("meta", "revoke:$storeId", JSONArray(list).toString())
+    }
+
+    /**
+     * Sync one open store in place: `store` may adopt a newer head, or be replaced by a rebased one (returned by
+     * [replace]). Returns the records the store lists and the outcome.
+     */
+    fun syncStore(
+        api: SyncServer,
+        device: Device,
+        account: String,
+        storeId: String,
+        storeIn: Store,
+        recordsIn: MutableMap<String, String>,
+        replace: (Store) -> Unit,
+    ): Result {
+        var store = storeIn
+        var records = recordsIn
+        val sid = unb64(storeId)
+        val path = "/stores/$storeId"
+        repeat(4) {
+            val local = store.head()
+            val remote = try {
+                api.call("GET", path)
+            } catch (e: HttpError) {
+                if (e.code != "not_found") throw e
+                null
+            }
+
+            fun push(head: String, recs: Map<String, String>, have: Map<String, String>?): String {
+                val present = listed(store).keyList()
+                val send = JSONArray()
+                for (id in present) {
+                    val r = JSONObject(recs[id] ?: throw SyncError("incomplete"))
+                    if (have?.get(id) != "${r.get("epoch")}/${r.get("rev")}") send.put(r)
+                }
+                val body = "{\"head\":$head,\"present\":${JSONArray(present)},\"records\":$send}"
+                return try {
+                    api.call("PUT", path, body)
+                    "ok"
+                } catch (e: HttpError) {
+                    when (e.code) {
+                        "stale" -> "stale"
+                        "fork" -> "fork"
+                        else -> throw e
+                    }
+                }
+            }
+
+            if (remote == null) {
+                if (push(local, records, null) != "ok") return@repeat
+                agreed(storeId, local)
+                return Result(records, "uploaded")
+            }
+            val remoteHead = canon(remote.getJSONObject("head"))
+            val remoteEpochs = remote.getJSONArray("epochs")
+            val epochs = canon(remoteEpochs)
+            // Epoch records are public; keep them for export files ([EXP-1]).
+            val known = db.get("epochs", storeId)?.let(::JSONArray)?.length() ?: 0
+            if (remoteEpochs.length() > known) db.put("epochs", storeId, epochs)
+            val remoteRecords = mutableMapOf<String, String>()
+            val remoteRevs = mutableMapOf<String, String>()
+            val rr = remote.getJSONArray("records")
+            for (i in 0 until rr.length()) {
+                val r = rr.getJSONObject(i)
+                remoteRecords[r.getString("id")] = canon(r)
+                remoteRevs[r.getString("id")] = "${r.get("epoch")}/${r.get("rev")}"
+            }
+            if (remoteHead == local) {
+                agreed(storeId, local)
+                return Result(records, "current")
+            }
+            var order = try {
+                verifyHead(remoteHead, local, epochs, account, sid)
+                "newer"
+            } catch (e: CoreException) {
+                e.code()
+            }
+            if (order == "newer") {
+                // Fast-forward: the server's head extends ours, so it holds every local change ([HED-3]).
+                store.adopt(remoteHead, device, epochs)
+                val recs = mutableMapOf<String, String>()
+                for (id in listed(store).keyList()) {
+                    val r = remoteRecords[id] ?: records[id]
+                    if (r == null || readOr(store, r) == null) throw SyncError("incomplete") // [SRV-7]
+                    recs[id] = r
+                }
+                saveRecords(storeId, recs)
+                agreed(storeId, remoteHead)
+                return Result(recs, "pulled")
+            }
+            if (order == "stale") {
+                // Ours is ahead: upload what the server lacks. It checks that ours extends its head.
+                when (push(local, records, remoteRevs)) {
+                    "stale" -> return@repeat
+                    "ok" -> {
+                        agreed(storeId, local)
+                        return Result(records, "pushed")
+                    }
+                    else -> order = "fork"
+                }
+            }
+            if (order != "fork") throw SyncError(order)
+
+            // Both changed since the last agreed head: rebase the local changes onto the server's head ([CLI-8]).
+            val base = db.get("meta", "base:$storeId") ?: throw SyncError("fork")
+            verifyHead(remoteHead, base, epochs, account, sid)
+            val baseStore = Store.open(base, device)
+            val baseItems = listed(baseStore)
+            baseStore.erase()
+            baseStore.destroy()
+            val dirty = db.get("meta", "dirty:$storeId")?.let(::JSONObject) ?: JSONObject()
+            val fresh = Store.open(remoteHead, device)
+            val remoteItems = listed(fresh)
+            val localItems = listed(store)
+            val recs = remoteRecords.toMutableMap()
+            fun rev(items: JSONObject, id: String): Any? = items.optJSONObject(id)?.opt("rev")
+            for (id in dirty.keyList()) {
+                val remoteChanged = rev(remoteItems, id) != rev(baseItems, id)
+                if (localItems.has(id)) {
+                    val mine = readOr(store, records[id]) ?: continue
+                    val theirs = readOr(fresh, remoteRecords[id])
+                    if (!remoteChanged || theirs == null) {
+                        recs[id] = fresh.putItem(unb64(id), mine.toString())
+                        continue
+                    }
+                    // Two edits of one item: the later `modified` wins (the server's on a tie); the other version is
+                    // kept as a marked conflict copy ([CLI-8], [FLD-6]).
+                    val mineWins = mine.optLong("modified") > theirs.optLong("modified")
+                    val lose = if (mineWins) theirs else mine
+                    if (mineWins) recs[id] = fresh.putItem(unb64(id), mine.toString())
+                    val copy = fresh.putItem(ByteArray(0), Items.conflictCopy(lose, id).toString())
+                    recs[JSONObject(copy).getString("id")] = copy
+                } else if (remoteItems.has(id) && !remoteChanged) {
+                    // Deleted here, unchanged there: delete. An edit there wins over a delete here.
+                    fresh.removeItem(unb64(id))
+                    recs.remove(id)
+                }
+            }
+            var head = fresh.commit() ?: remoteHead
+            val listedNow = listed(fresh)
+            recs.keys.retainAll { listedNow.has(it) }
+            // A revocation made here is made again on top of the server's head ([ROT-1]).
+            val devices = JSONObject(fresh.body()).getJSONObject("devices")
+            val revoke = pendingRevocations(storeId).filter { devices.has(it) }
+            if (revoke.isNotEmpty()) {
+                val rotated = rotate(fresh, revoke, recs)
+                recs.clear()
+                recs.putAll(rotated)
+                head = fresh.commit() ?: head
+            }
+            store.erase()
+            store.destroy()
+            store = fresh
+            replace(fresh)
+            records = recs
+            if (head != remoteHead && push(head, recs, remoteRevs) != "ok") {
+                // Someone wrote in between: keep the rebased state locally and go again.
+                saveRecords(storeId, recs)
+                db.put("heads", storeId, head)
+                db.put("meta", "base:$storeId", remoteHead)
+                return@repeat
+            }
+            saveRecords(storeId, recs)
+            agreed(storeId, head)
+            return Result(recs, "merged")
+        }
+        throw SyncError("busy")
+    }
+}
