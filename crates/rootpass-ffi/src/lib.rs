@@ -530,6 +530,15 @@ pub fn export_parse(bytes: Vec<u8>, account: String) -> R<String> {
     ))
 }
 
+/// How a freshly fetched rootcard log relates to the stored one (rootcard [VER-4], rootpass [RC-6]): `same`, `newer`,
+/// `older` or `fork`. Both must be logs this client verified. → `account_mismatch`, `bad_field`
+#[uniffi::export]
+pub fn compare_logs(stored: String, fetched: String) -> R<String> {
+    let a = json(&stored)?.as_array().cloned().ok_or_else(bad_field)?;
+    let b = json(&fetched)?.as_array().cloned().ok_or_else(bad_field)?;
+    Ok(rootcard::log::compare_logs(&a, &b).map_err(rc)?.as_str().to_string())
+}
+
 /// The rootcard HTTP API version segment the bound rootcard crate speaks (rootcard binding `API_VERSION`), so the app
 /// never hard-codes it.
 #[uniffi::export]

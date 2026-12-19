@@ -254,6 +254,31 @@ fn device_store_kit_and_export() {
 }
 
 #[test]
+fn compare_logs_for_the_instance_check() {
+    let id = identity();
+    let full = s(&Value::Array(id.log.clone()));
+    assert!(id.log.len() >= 2);
+    let short = s(&Value::Array(id.log[..id.log.len() - 1].to_vec()));
+    assert_eq!(compare_logs(full.clone(), full.clone()).unwrap(), "same");
+    assert_eq!(compare_logs(short.clone(), full.clone()).unwrap(), "newer");
+    assert_eq!(compare_logs(full.clone(), short).unwrap(), "older");
+    assert!(compare_logs("{}".into(), full.clone()).is_err());
+    // [RC-6]: the verified state names the current instance by its hash.
+    let rc = Rootcard::new("global".into());
+    let state = parse_json(rc.verify(full, NOW).unwrap().as_bytes()).unwrap();
+    let hash = state
+        .as_object()
+        .unwrap()
+        .get("instance")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("hash")
+        .unwrap();
+    assert!(hash.as_str().is_some_and(|h| !h.is_empty()));
+}
+
+#[test]
 fn rootcard_api_version_is_the_crates() {
     assert_eq!(rootcard_api_version(), rootcard::binding::API_VERSION);
     assert_eq!(rootcard_api_version(), "v0");

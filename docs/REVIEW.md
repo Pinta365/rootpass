@@ -37,7 +37,7 @@ unnoticed. The goals, attackers and accepted risks are in [THREAT_MODEL.md](THRE
 | WASM binding | `crates/rootpass-wasm/src/lib.rs` | CLI-1 | Randomness from WebCrypto through a callback, checked non-zero |
 | UniFFI binding | `crates/rootpass-ffi/` | CLI-1 | Generated `unsafe` scaffolding (AR-P17) |
 | Extension | `apps/extension/src/` | CLI-2…CLI-8, UNL-1, UNL-2 | `device.js` (unlock), `prf.js` (PRF), `sync.js` (merge, rollback checks), `vault.js` (UI, autofill messaging, instance check), `autofill.js` (login, code, card and identity fill), `instance.js` (RC-6, UNL-3), `rootcard-client.js` |
-| Android app | `apps/android/` | CLI-9, DEV-4 | Keystore unlock, Autofill Service; see [ANDROID.md](ANDROID.md) |
+| Android app | `apps/android/` | CLI-9, DEV-4, RC-6, UNL-3 | Keystore unlock, instance check (`Instance.kt`, `Vault.kt`), Autofill Service and save screen; see [ANDROID.md](ANDROID.md) |
 
 Out of scope for now: passkeys (phase 6), kit replacement ([KIT-4]), plaintext export ([EXP-3]), sharing (v2). The
 Android app is new and less tested than the extension.
