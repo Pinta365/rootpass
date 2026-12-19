@@ -59,6 +59,26 @@ class ItemsTest {
         assertThrows(Items.Invalid::class.java) { Items.build("pki_key", mapOf("title" to "x", "certificate" to "MII"), 1, null) }
     }
 
+    /** [ITM-4]: several addresses, one per line, deduplicated, each keeping its match rule. */
+    @Test
+    fun severalAddresses() {
+        val prev = Items.build("login", mapOf("title" to "npm", "url" to "www.npmjs.com"), 1, null)
+        prev.getJSONObject("fields").getJSONArray("urls").getJSONObject(0).put("match", "site")
+        val next = Items.build("login", mapOf("title" to "npm", "url" to "www.npmjs.com\n\n npmjs.com \nhttps://npmjs.com/"), 2, prev)
+        val urls = next.getJSONObject("fields").getJSONArray("urls")
+        assertEquals(2, urls.length())
+        assertEquals("https://www.npmjs.com/", urls.getJSONObject(0).getString("url"))
+        assertEquals("site", urls.getJSONObject(0).getString("match"))
+        assertEquals("https://npmjs.com/", urls.getJSONObject(1).getString("url"))
+        assertEquals("origin", urls.getJSONObject(1).getString("match"))
+        assertTrue(Items.fillsOrigin(next, "https://npmjs.com"))
+        assertTrue(Items.fillsOrigin(next, "https://www.npmjs.com"))
+        assertEquals(listOf("https://www.npmjs.com/", "https://npmjs.com/"), Items.allUrls(next.getJSONObject("fields")))
+        assertThrows(Items.Invalid::class.java) { Items.build("login", mapOf("title" to "x", "url" to "npmjs.com\nmailto:a@b"), 1, null) }
+        // Removing every address removes the list.
+        assertFalse(Items.build("login", mapOf("title" to "npm", "url" to "\n"), 3, next).getJSONObject("fields").has("urls"))
+    }
+
     @Test
     fun rejectsBadInput() {
         assertThrows(Items.Invalid::class.java) { Items.build("login", mapOf("title" to " "), 1, null) }

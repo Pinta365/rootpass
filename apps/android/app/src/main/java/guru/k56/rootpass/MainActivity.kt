@@ -403,13 +403,6 @@ private fun OpenScreen(activity: MainActivity) {
     }
 }
 
-/** The list's orders ([FLD-7]): by name, or newest first by date with the name order as tie-break. */
-private enum class Sort(val label: String, val comparator: Comparator<Map.Entry<String, org.json.JSONObject>>) {
-    NAME("Name", Comparator { a, b -> Items.order.compare(a.value, b.value) }),
-    MODIFIED("Last changed", compareByDescending<Map.Entry<String, org.json.JSONObject>> { it.value.optLong("modified") }.thenComparator { a, b -> Items.order.compare(a.value, b.value) }),
-    CREATED("Last created", compareByDescending<Map.Entry<String, org.json.JSONObject>> { it.value.optLong("created") }.thenComparator { a, b -> Items.order.compare(a.value, b.value) }),
-}
-
 /** A coloured disc with the item's first letter, so the list can be scanned by eye. */
 @Composable
 private fun Avatar(title: String) {
@@ -425,11 +418,10 @@ private fun ItemList(onOpen: (String) -> Unit, onNew: (String) -> Unit, onSettin
     var q by remember { mutableStateOf("") }
     var newType by remember { mutableStateOf(false) }
     var type by remember { mutableStateOf<String?>(null) }
-    var sort by remember { mutableStateOf(Sort.NAME) }
     val shown = Vault.items.entries
         .filter { Items.TYPES.containsKey(it.value.optString("type")) && Items.matches(it.value, q) }
         .filter { type == null || it.value.optString("type") == type }
-        .sortedWith(sort.comparator)
+        .sortedWith { a, b -> Items.order.compare(a.value, b.value) }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Header(Vault.storeName.ifEmpty { "Rootpass" }) {
@@ -443,10 +435,6 @@ private fun ItemList(onOpen: (String) -> Unit, onNew: (String) -> Unit, onSettin
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 FilterChip(type == null, { type = null }, label = { Text("All") })
                 for ((t, def) in Items.TYPES) FilterChip(type == t, { type = if (type == t) null else t }, label = { Text(def.label) })
-            }
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                // [FLD-7]: sort by name, last changed or last created.
-                for (o in Sort.entries) FilterChip(sort == o, { sort = o }, label = { Text(o.label) })
             }
             StatusText(Vault.status)
             LazyColumn(Modifier.fillMaxWidth()) {
@@ -522,13 +510,14 @@ private fun Editor(id: String?, type: String, close: () -> Unit) {
     val fields = Items.fields(item)
     val values = remember(id) {
         val m = mutableMapOf("title" to fields.optString("title"), "note" to fields.optString("note"))
-        for (f in def.fields) m[f.name] = if (f.url) Items.firstUrl(fields) else fields.optString(f.name)
+        for (f in def.fields) m[f.name] = if (f.url) Items.allUrls(fields).joinToString("\n") else fields.optString(f.name)
         androidx.compose.runtime.mutableStateMapOf<String, String>().apply { putAll(m) }
     }
     val revealed = remember(id) { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
     var status by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     var urlError by remember { mutableStateOf("") }
+    var urlBad by remember { mutableStateOf(-1) }
     val scroll = rememberScrollState()
     val save = {
         scope.launch {
@@ -544,13 +533,17 @@ private fun Editor(id: String?, type: String, close: () -> Unit) {
                     }
                 }
                 urlError = ""
-                val u = v["url"]?.trim().orEmpty()
-                if (u.isNotEmpty()) {
-                    try {
-                        v["url"] = Items.checkUrl(u)
-                    } catch (e: Items.Invalid) {
-                        urlError = e.code()
-                        throw e
+                urlBad = -1
+                val lines = v["url"].orEmpty().split('\n')
+                lines.forEachIndexed { i, u ->
+                    if (u.isNotBlank()) {
+                        try {
+                            Items.checkUrl(u)
+                        } catch (e: Items.Invalid) {
+                            urlError = e.code()
+                            urlBad = i
+                            throw e
+                        }
                     }
                 }
                 val built = Items.build(type, v, now(), item)
@@ -585,6 +578,29 @@ private fun Editor(id: String?, type: String, close: () -> Unit) {
         }
         Field("Title", values["title"] ?: "", { values["title"] = it.take(Items.TITLE_MAX); error = "" })
         for (f in def.fields) {
+            if (f.url) {
+                // [ITM-4]: a login can have several addresses, such as example.com and www.example.com.
+                val lines = (values[f.name] ?: "").split('\n')
+                lines.forEachIndexed { i, line ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) {
+                            Field(if (i == 0) f.label else "${f.label} ${i + 1}", line, { new ->
+                                values[f.name] = lines.toMutableList().also { it[i] = new.replace("\n", "") }.joinToString("\n")
+                                error = ""
+                                urlError = ""
+                            }, keyboard = KeyboardType.Uri, placeholder = "example.com", error = if (i == urlBad) urlError else "")
+                        }
+                        if (lines.size > 1) {
+                            TextButton(onClick = {
+                                values[f.name] = lines.toMutableList().also { it.removeAt(i) }.joinToString("\n")
+                                urlBad = -1
+                            }) { Text("Remove") }
+                        }
+                    }
+                }
+                TextButton(onClick = { values[f.name] = (values[f.name] ?: "") + "\n" }) { Text("Add address") }
+                continue
+            }
             Field(f.label, values[f.name] ?: "", { values[f.name] = it; error = ""; if (f.url) urlError = "" }, secret = f.secret, reveal = revealed[f.name] == true, singleLine = !f.multiline,
                 keyboard = if (f.url) KeyboardType.Uri else KeyboardType.Text,
                 placeholder = if (f.url) "example.com" else "", error = if (f.url) urlError else "",

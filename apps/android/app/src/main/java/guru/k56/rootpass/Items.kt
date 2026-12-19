@@ -96,6 +96,12 @@ object Items {
     fun firstUrl(fields: JSONObject): String =
         fields.optJSONArray("urls")?.optJSONObject(0)?.optString("url") ?: ""
 
+    /** Every address of a login, in order ([ITM-4]). */
+    fun allUrls(fields: JSONObject): List<String> {
+        val a = fields.optJSONArray("urls") ?: return emptyList()
+        return (0 until a.length()).mapNotNull { a.optJSONObject(it)?.optString("url")?.takeIf(String::isNotEmpty) }
+    }
+
     /** Check an address for a login ([ITM-4]): absolute https, or http. Returns the normalized URL. */
     private val SCHEME = Regex("^[A-Za-z][A-Za-z0-9+.-]*:(//|[^0-9])")
 
@@ -142,20 +148,19 @@ object Items {
             if (v.isEmpty()) continue
             if (f.pattern != null && !f.pattern.containsMatchIn(v)) throw Invalid("${f.label}: ${f.hint}.")
             if (f.url) {
-                val url = checkUrl(v)
-                val first = oldUrls.optJSONObject(0)
-                val match = if (first?.optString("url") == url) first.optString("match", "origin") else "origin"
-                val urls = JSONArray().put(JSONObject().put("url", url).put("match", match))
-                for (i in 1 until oldUrls.length()) urls.put(oldUrls.get(i))
-                fields.put("urls", urls)
+                // [ITM-4]: one address per line, in order, each keeping its match rule from the previous item.
+                val urls = JSONArray()
+                val seen = HashSet<String>()
+                for (line in v.split('\n').map { it.trim() }.filter { it.isNotEmpty() }) {
+                    val url = checkUrl(line)
+                    if (!seen.add(url)) continue
+                    val old = (0 until oldUrls.length()).mapNotNull { oldUrls.optJSONObject(it) }.firstOrNull { it.optString("url") == url }
+                    urls.put(JSONObject().put("url", url).put("match", old?.optString("match", "origin") ?: "origin"))
+                }
+                if (urls.length() > 0) fields.put("urls", urls)
             } else {
                 fields.put(f.name, v)
             }
-        }
-        if (!fields.has("urls") && type == "login" && oldUrls.length() > 1) {
-            val rest = JSONArray()
-            for (i in 1 until oldUrls.length()) rest.put(oldUrls.get(i))
-            fields.put("urls", rest)
         }
         val note = values["note"] ?: ""
         if (note.isNotEmpty()) fields.put("note", note)
