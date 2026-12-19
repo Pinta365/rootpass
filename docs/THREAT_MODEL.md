@@ -143,7 +143,9 @@ it still lacks `D` (G-P1).
 - **AR-P4: Everyday mode trusts user verification.** In everyday mode `R` is cached under `D`, so passing the device's
   user verification is enough. Strict mode removes this at the cost of typing the rootcard password at every unlock.
 - **AR-P5: No back door.** If every device is lost and the kit is lost, or if `R` is lost (a rootcard `fresh` instance
-  with no enrolled device left), the stores cannot be opened by anyone.
+  with no enrolled device left that caches `R`, that is, none outside strict mode), the stores cannot be opened by
+  anyone. Writing `R` back into a fresh instance ([RC-5]) gives it to whoever holds that instance's password, so the
+  client asks the user to confirm that they made the instance themselves.
 - **AR-P6: First contact trusts the copy.** A device that installs fresh has no earlier head, so it accepts the newest
   head the server or file offers, which may be old. Devices that remain enrolled detect the rollback when they sync.
 - **AR-P7: Store injection by a revoked device.** See T-P11. A revoked device that learned box keys can still wrap a

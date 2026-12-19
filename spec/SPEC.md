@@ -156,7 +156,11 @@ format, and an export file is a third (§12). The head chain (`rev`, `prev`) and
 - **[RC-5]** **Seed missing after a new instance.** A rootcard `fresh` instance (rootcard [KT-3]) does not carry private
   data over. When an enrolled, unlocked device finds no `app.rootpass.seed` in the current instance, it offers to write
   its `R` back ([RC-3] with its own `R`), after the user confirms. Without such a device and without `R` the stores
-  cannot be opened (THREAT_MODEL.md AR-P5).
+  cannot be opened (THREAT_MODEL.md AR-P5). The device finds this only after the rootcard password for the new instance
+  ([RC-6]); it checks the cached `R` against its pin ([RC-4]) and tells the user to confirm only a new instance they
+  made themselves, since anyone who holds the identity's current password receives `R`. Until it is written back, the
+  device is not confirmed for the new instance and asks again at the next unlock. A device in strict mode keeps no `R`
+  and cannot restore it.
 - **[RC-6]** **Instance changes.** A client stores the newest rootcard log it has verified for the identity (rootcard
   [VER-4]). When it sees a newer instance than the one its device was last confirmed in, it requires the rootcard
   password again (it re-reads `R`, checks the pin, and confirms the device at the server, [SRV-4]) before it unlocks.

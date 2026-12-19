@@ -105,6 +105,8 @@ jobs:
             echo "ROOTPASS_TEST_HANDLE=$handle"
             echo "ROOTPASS_TEST_PASSWORD=$password"
             echo "ROOTPASS_TEST_SERVER=http://127.0.0.1:8799"
+            echo "ROOTPASS_TEST_ROOTCARD=$PWD/rootcard/target/debug/rootcard"
+            echo "ROOTPASS_TEST_CARD=$(ls "$RUNNER_TEMP"/identity/*.card.json)"
           } >> "$GITHUB_ENV"
       - name: Extension in headless Chrome (popup, WebAuthn PRF, setup, unlock, sync)
         working-directory: apps/extension

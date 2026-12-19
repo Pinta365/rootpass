@@ -464,6 +464,39 @@ try {
       const body = fillFields.toString().replace("|| location.protocol !== 'https:'", '');
       const card = await evaluate(shop, `(${body})(location.origin, ${JSON.stringify(values)}) + ' ' + [num, hid, holder, mm, yy, cvc, mail, note].map((x) => x.value).join('|')`);
       check('card fill fills by token and name, not hidden or other fields', card === '5 4111111111111111||Ada L|03|29|123||', card);
+
+      // [RC-5]: a `fresh` rootcard instance holds no seed; this device writes its R back after the user confirms. Last,
+      // because it replaces the identity's instance. Needs the key tool and the recovery card.
+      const { ROOTPASS_TEST_ROOTCARD: tool, ROOTPASS_TEST_CARD: card_ } = process.env;
+      if (tool && card_) {
+        const fresh = spawn(tool, ['fresh', '--card', card_, '--host', host], {
+          env: { ...process.env, ROOTCARD_PASSWORD: password }, stdio: ['ignore', 'ignore', 'pipe'],
+        });
+        let err = '';
+        fresh.stderr.on('data', (x) => { err += x; });
+        const code = await new Promise((resolve) => fresh.on('close', resolve));
+        check('the key tool makes a fresh instance', code === 0, err.trim());
+        await evaluate(tab, "document.getElementById('lock').click()");
+        await evaluate(tab, "document.getElementById('unlock').requestSubmit()");
+        const asked = await waitFor(tab, "!document.getElementById('strict-pw').hidden && document.getElementById('status').textContent", 15000);
+        check('a fresh instance asks for the rootcard password', /new home/.test(asked ?? ''), asked);
+        await evaluate(tab, `(() => { const f = document.getElementById('unlock'); f.password.value = ${JSON.stringify(password)}; f.requestSubmit(); })()`);
+        const offered = await waitFor(tab, "!document.getElementById('seed-missing').hidden && document.getElementById('open').hidden && 'asked'", 30000);
+        check('the missing seed is offered back, before the vault opens', offered === 'asked', await evaluate(tab, "document.getElementById('status').textContent"));
+        await evaluate(tab, "document.getElementById('seed-write').click()");
+        const back = await waitFor(tab, "!document.getElementById('open').hidden && 'open'", 30000);
+        check('the vault opens after the seed is written back', back === 'open', await evaluate(tab, "document.getElementById('status').textContent"));
+        // The identity holds the seed again: the password path (which reads R from the rootcard vault) works.
+        await evaluate(tab, `(async () => { document.getElementById('lock').click(); const db = await import('./db.js');
+          const c = await db.get('meta', 'rootcard'); c.at -= 31 * 86400; await db.put('meta', 'rootcard', c); })()`);
+        await evaluate(tab, "document.getElementById('unlock').requestSubmit()");
+        await waitFor(tab, "!document.getElementById('strict-pw').hidden && 'y'", 15000);
+        await evaluate(tab, `(() => { const f = document.getElementById('unlock'); f.password.value = ${JSON.stringify(password)}; f.requestSubmit(); })()`);
+        const plain = await waitFor(tab, "!document.getElementById('open').hidden && document.getElementById('seed-missing').hidden && 'open'", 30000);
+        check('the rootcard vault holds the seed again', plain === 'open', await evaluate(tab, "document.getElementById('status').textContent"));
+      } else {
+        console.log('skip - fresh instance: set ROOTPASS_TEST_ROOTCARD to the key tool and ROOTPASS_TEST_CARD to the card');
+      }
     }
   }
 } catch (e) {

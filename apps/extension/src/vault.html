@@ -9,6 +9,14 @@
       <label id="strict-pw" hidden>rootcard password <input name="password" type="password" autocomplete="current-password"></label>
       <button>Unlock</button>
     </form>
+    <div id="seed-missing" class="warn" hidden>
+      <p>Your rootcard identity no longer holds the rootpass key. This happens after a new rootcard instance that did not
+        carry its private data over. This device still has the key and can write it back.</p>
+      <p>Only do this if you made the new instance yourself, with your recovery card. If you did not, your identity may
+        have been taken over: choose Not now and check it at your rootcard home.</p>
+      <button type="button" id="seed-write">Write the key back</button>
+      <button type="button" id="seed-skip">Not now</button>
+    </div>
   </section>
   <section id="open" hidden>
     <div class="bar">

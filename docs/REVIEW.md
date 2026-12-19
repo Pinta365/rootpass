@@ -82,7 +82,7 @@ targets run nightly (`.github/workflows/fuzz.yml`).
 
 Most rules have accept and reject tests or vectors; a test checks that every rule id referenced in the repository is
 defined once. These are left to review instead: [CLI-4] (clipboard timer), [CRY-3] (key use counts), [IMP-1] (erasure,
-AR-P10), [EXP-2] (backup reminder UI), [CNV-4], [SRV-2] (operational). [EXP-3], [RC-5], [ROT-3] and [KIT-4] are not
+AR-P10), [EXP-2] (backup reminder UI), [CNV-4], [SRV-2] (operational). [EXP-3], [ROT-3] and [KIT-4] are not
 built yet (PLAN.md).
 
 ## Known weaknesses
