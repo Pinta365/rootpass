@@ -32,7 +32,8 @@ unnoticed. The goals, attackers and accepted risks are in [THREAT_MODEL.md](THRE
 | Items, padding | `crates/rootpass/src/item.rs`, `pad.rs` | ITM-1…ITM-5, PAD-1 | AES-256-GCM with aad over the record |
 | Enrollment | `crates/rootpass/src/enroll.rs`, `store.rs` | ENR-1…ENR-4, SRV-8 | 128-bit code, sealed request through a mailbox |
 | Export and import | `crates/rootpass/src/export.rs`, `import.rs` | EXP-1…EXP-5 | Import parses other managers' plaintext exports; fuzzed |
-| Server | `crates/rootpass-server/` | SRV-1…SRV-15 | Untrusted by design; check that the clients do not need to trust it |
+| Server | `crates/rootpass-server/` | SRV-1…SRV-18 | Untrusted by design; check that the clients do not need to trust it |
+| Direct sync | `crates/rootpass/src/peer.rs`, `apps/extension/src/peer.js`, `sync.js` (`acceptPut`) | PER-1…PER-4, SRV-16…SRV-18 | Signed WebRTC descriptions through the server, a data channel between unlocked devices; each side checks heads as from a server |
 | TOTP | `crates/rootpass/src/totp.rs`, `apps/extension/src/totp.js` | TOT-1…TOT-3 | URI parsing and truncation in the core; HMAC from the platform, the one primitive outside rootcard CRY-1 |
 | WASM binding | `crates/rootpass-wasm/src/lib.rs` | CLI-1 | Randomness from WebCrypto through a callback, checked non-zero |
 | UniFFI binding | `crates/rootpass-ffi/` | CLI-1 | Generated `unsafe` scaffolding (AR-P17) |
@@ -70,8 +71,10 @@ against a local rootcard host and rootpassd; the variables it needs are at the t
    unlock ([RC-6]), and where secrets live in memory (AR-P10).
 8. **Android.** Keystore use for `D` ([DEV-4]), the Autofill Service's trust in browsers and apps ([CLI-9], AR-P15,
    AR-P16), and the FFI boundary (AR-P17).
-9. **Import and TOTP.** The import parser against hostile files (T-P19) and the otpauth parser.
-10. **The open questions** in SPEC §17, especially strict mode as default and the re-entry interval.
+9. **Direct sync.** Can the server, a TURN relay or a revoked device take part in a direct connection, or make a
+   device adopt something it would refuse from a server? (PER-1…PER-4, T-P24, AR-P21)
+10. **Import and TOTP.** The import parser against hostile files (T-P19) and the otpauth parser.
+11. **The open questions** in SPEC §17, especially strict mode as default and the re-entry interval.
 
 ## Rules not covered by a test
 

@@ -60,6 +60,14 @@
         <button>Connect</button>
       </form>
       <button type="button" id="sync-now" hidden>Sync now</button>
+      <form id="mode" hidden>
+        <h3>Where your stores are kept</h3>
+        <label><input type="radio" name="mode" value="copy"> An encrypted copy on the server</label>
+        <label><input type="radio" name="mode" value="direct"> Only on your devices: they sync directly with each other</label>
+        <p id="mode-note" class="sub" hidden>Devices sync only while both are unlocked, and the server cannot restore your
+          stores. If you lose every device, an export file is your only way back, so export regularly.</p>
+        <button>Save</button>
+      </form>
       <form id="enroll" hidden>
         <h3>Add a device</h3>
         <label>Code shown on the new device <input name="code" required autocomplete="off" spellcheck="false"></label>

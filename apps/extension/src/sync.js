@@ -117,7 +117,19 @@ async function saveRecords(storeId, records) {
   for (const [id, r] of records) await db.put('records', `${storeId}/${id}`, r);
 }
 
+/** The epoch records known for a store, with the head's own ([ROT-4]); kept for peers and export files ([EXP-1]). */
+export async function knownEpochs(storeId, head) {
+  const known = (await db.get('epochs', storeId)) ?? [];
+  const h = JSON.parse(head);
+  if (h.rotated && !known.some((e) => e.epoch === h.epoch)) {
+    known.push({ epoch: h.epoch, key: h.key, prev_key: h.rotated.prev_key, from: h.rotated.from, sig: h.rotated.sig });
+    known.sort((a, b) => a.epoch - b.epoch);
+  }
+  return known;
+}
+
 async function agreed(storeId, head) {
+  await db.put('epochs', storeId, await knownEpochs(storeId, head));
   await db.put('meta', `base:${storeId}`, head);
   await db.put('meta', `dirty:${storeId}`, {});
   await db.put('heads', storeId, head);
@@ -154,7 +166,9 @@ export async function syncStore(api, ctx) {
       // A record the server lacks, or holds at another revision or epoch (a rotation re-encrypts at the same rev).
       const send = present.map((id) => JSON.parse(recs.get(id))).filter((r) => have?.get(r.id) !== `${r.epoch}/${r.rev}`);
       try {
-        await api.call('PUT', path, { head: JSON.parse(head), present, records: send });
+        // The epoch records go along: a server that lacks the store needs them from epoch 2 on ([SRV-6]).
+        const epochs = await knownEpochs(storeId, head);
+        await api.call('PUT', path, { head: JSON.parse(head), present, records: send, epochs });
         return true;
       } catch (e) {
         if (e.code === 'stale') return false;
@@ -270,4 +284,53 @@ export async function syncStore(api, ctx) {
     return { store, records, outcome: 'merged' };
   }
   throw new SyncError('busy');
+}
+
+/** A peer's `get` ([PER-2]): the store as a server would answer it. */
+export async function storeReply(ctx) {
+  const head = ctx.store.head();
+  return {
+    head: JSON.parse(head),
+    epochs: await knownEpochs(ctx.storeId, head),
+    records: Object.keys(listed(ctx.store)).map((id) => JSON.parse(ctx.records.get(id))),
+  };
+}
+
+/**
+ * A peer's `put` ([PER-2]): checked like a server write ([SRV-6], [SRV-7]) against this device's newest head, then
+ * opened and checked record by record ([HED-11]) before it is adopted ([HED-3]). Returns `{ store, records, reply }`;
+ * the passed store must not be used afterwards if it changed. → SyncError `stale`, `fork` and verification codes.
+ */
+export async function acceptPut(ctx, body) {
+  const { core, device, account, storeId } = ctx;
+  const { store, records } = ctx;
+  const local = store.head();
+  const head = canonicalString(body.head);
+  if (head === local) return { store, records, reply: { rev: body.head.rev } };
+  const epochs = await knownEpochs(storeId, local);
+  for (const e of body.epochs ?? []) if (!epochs.some((k) => k.epoch === e.epoch)) epochs.push(e);
+  epochs.sort((a, b) => a.epoch - b.epoch);
+  try {
+    core.verifyHead(head, local, canonicalString(epochs), account, unb64(storeId));
+  } catch (e) {
+    throw new SyncError(e.message);
+  }
+  const sent = new Map((body.records ?? []).map((r) => [r.id, canonicalString(r)]));
+  // Check the records with a separate view first: adopting consumes the open store.
+  const probe = core.Store.open(head, device);
+  const recs = new Map();
+  try {
+    for (const id of Object.keys(listed(probe))) {
+      const r = sent.get(id) ?? records.get(id);
+      if (!r || readOr(probe, r) === undefined) throw new SyncError('incomplete'); // [HED-11]
+      recs.set(id, r);
+    }
+  } finally {
+    probe.free();
+  }
+  const next = store.adopt(head, device, canonicalString(epochs));
+  await db.put('epochs', storeId, epochs);
+  await saveRecords(storeId, recs);
+  await agreed(storeId, head);
+  return { store: next, records: recs, reply: { rev: body.head.rev } };
 }

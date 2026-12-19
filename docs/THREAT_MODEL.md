@@ -125,6 +125,7 @@ it still lacks `D` (G-P1).
 | T-P21 | A malicious Android app asks for another site's login through autofill | Y9 | Web origins are trusted only from listed browsers signed by their pinned certificates; elsewhere nothing is matched and the user picks the item in rootpass's screen, which names the app; values leave only after that tap; FLAG_SECURE, no backup of app data | CLI-9, CLI-4, DEV-1 | A user who picks a login for a look-alike app gives it away (AR-P15); a browser that changes its signing key is not trusted until the app updates its list (AR-P16) |
 | T-P23 | An app or page gets the user to save a false login, or to overwrite a saved password, through the Android save prompt | Y9 | Nothing is written until the user confirms in rootpass's own screen, which shows the address or the app, the title and whether it is an update; an address only from a trusted browser's origin, so an app cannot save a login for a website; values held in process memory only | CLI-9, ITM-4 | A user who confirms an update typed on a look-alike screen of the same origin replaces the old password |
 | T-P22 | A home or recovery-key thief moves the identity to a new instance and waits for devices to follow it | Y2, Y4 | At unlock the extension fetches the identity's log from its home and, on a new instance or a fork, asks for the rootcard password before it opens anything; the server drops registrations at a new instance; everyday mode asks for the password every 30 days anyway | RC-6, UNL-3, SRV-4 | A home that withholds the log looks like being offline, so the check then waits for the interval (AR-P18) |
+| T-P24 | In direct mode, read or change stores in transit between devices, or join a sync without being an enrolled device | Y1, Y5, Y8 | The server holds no store, only signals for 60 s in memory; each signal is signed with the sender's device `auth` key and carries the WebRTC description with its DTLS fingerprint, so the server or a TURN relay cannot sit in the middle; a device serves a store only to devices in that store's keys and checks every head and record it receives as from a server | SRV-16, SRV-17, PER-1–PER-4, HED-2, HED-11 | The server and a TURN relay see which devices connect, when, from which addresses and how much they send (AR-P21); no server copy to restore from (AR-P20) |
 | T-P18 | A stolen session token, or a flood of sign-in attempts | Y5, Y9 | Tokens are random, stored only as SHA-256, end after 12 h, at device removal and at a new rootcard instance; challenges are single use for 60 s; sign-in endpoints are rate limited per identity and address | SRV-10, SRV-12 | A token thief can delete or withhold data until the token ends, but cannot write a head (T-P4); an attacker with many addresses can still slow sign-ins down |
 
 ---
@@ -175,6 +176,20 @@ it still lacks `D` (G-P1).
 - **AR-P18: The instance check needs the home.** [RC-6] runs only when the identity's log can be fetched at unlock;
   offline, or with a home that withholds it, a device keeps unlocking from its cached `R` until the re-entry interval
   ([UNL-3], 30 days by default) asks for the password. Strict mode ([UNL-2]) avoids the gap.
+- **AR-P19: The re-entry interval is client policy, not cryptography.** The 30-day re-entry ([UNL-3]) and the instance
+  check ([RC-6]) are decisions the client makes before it opens the cache. Nothing expires: the cached `R` stays
+  encrypted under a key from `D` (the passkey's PRF output, or the Keystore key on Android), and that key works for as
+  long as the device and its credential exist. A modified client, or anyone who can run code in an unlocked browser
+  profile or app and pass user verification, can keep opening the cache without the rootcard password. Whoever holds an
+  unlocked device in everyday mode in practice holds both halves (AR-P4). Strict mode ([UNL-2]) keeps no cached `R`, so
+  every unlock needs the rootcard password.
+- **AR-P20: Direct mode has no server copy.** With [SRV-16] `direct` the stores exist only on the devices and in export
+  files. Devices sync only while two of them are unlocked at once, and kit recovery ([UNL-4]) needs an export file, so
+  the client reminds the user to export ([EXP-2]). Losing every device without an export loses the stores. The gain is
+  that no copy of the ciphertext sits at the server, for a later breach or for an attack on today's ciphers.
+- **AR-P21: Direct mode metadata.** The server sees which devices signal each other and when; a TURN relay sees the
+  devices' addresses, times and traffic sizes; without TURN the devices see each other's addresses. The descriptions
+  are signed but not encrypted, so the server can read the candidate addresses.
 
 ---
 

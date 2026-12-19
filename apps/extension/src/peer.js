@@ -1,0 +1,282 @@
+// Direct sync between devices (SPEC §11.5). The server only passes signed signals ([SRV-17], [PER-1]); the stores
+// travel over a WebRTC data channel whose DTLS fingerprint is inside the signed descriptions, so neither the server nor
+// a TURN relay can read or change them. Over the channel both devices can ask and serve ([PER-2]): `stores`, `get`,
+// `put` and `pull`, with the same meaning as the server's endpoints.
+import { b64, unb64 } from './device.js';
+import { random } from './core.js';
+import { SyncError } from './sync.js';
+
+const CHUNK = 16 * 1024;
+const MAX_MESSAGE = 16 * 1024 * 1024;
+const GATHER_MS = 4000;
+const ANSWER_MS = 20_000;
+const OPEN_MS = 15_000;
+const CALL_MS = 60_000;
+const POLL_MS = 2000;
+
+const now = () => Math.floor(Date.now() / 1000);
+const lower = (a, b) => {
+  const x = unb64(a);
+  const y = unb64(b);
+  for (let i = 0; i < Math.min(x.length, y.length); i++) if (x[i] !== y[i]) return x[i] < y[i];
+  return x.length < y.length;
+};
+const enc = new TextEncoder();
+const dec = new TextDecoder('utf-8', { fatal: true });
+
+function timeout(ms, code) {
+  let t;
+  const p = new Promise((_, reject) => { t = setTimeout(() => reject(new SyncError(code)), ms); });
+  p.cancel = () => clearTimeout(t);
+  return p;
+}
+
+async function race(promise, ms, code) {
+  const t = timeout(ms, code);
+  try {
+    return await Promise.race([promise, t]);
+  } finally {
+    t.cancel();
+  }
+}
+
+/** The ICE candidates gathered, or what there is after GATHER_MS. */
+function gathered(pc) {
+  if (pc.iceGatheringState === 'complete') return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => { if (pc.iceGatheringState === 'complete') resolve(); };
+    pc.addEventListener('icegatheringstatechange', done);
+    setTimeout(resolve, GATHER_MS);
+  });
+}
+
+/**
+ * A request/reply link over an open data channel ([PER-2]). Messages are canonical-enough JSON, split into chunks of at
+ * most 16 KiB: one byte (1 = more follows, 0 = last) and the data. `serve(request)` answers the other side's requests.
+ */
+export function link(channel, serve) {
+  channel.binaryType = 'arraybuffer';
+  let parts = [];
+  let size = 0;
+  let next = 1;
+  const waiting = new Map();
+  let closed = false;
+  const fail = (code) => {
+    closed = true;
+    for (const w of waiting.values()) w.reject(new SyncError(code));
+    waiting.clear();
+  };
+  const send = (value) => {
+    const bytes = enc.encode(JSON.stringify(value));
+    if (bytes.length > MAX_MESSAGE) throw new SyncError('too_large');
+    for (let i = 0; i < bytes.length || i === 0; i += CHUNK) {
+      const piece = bytes.subarray(i, i + CHUNK);
+      const frame = new Uint8Array(piece.length + 1);
+      frame[0] = i + CHUNK < bytes.length ? 1 : 0;
+      frame.set(piece, 1);
+      channel.send(frame);
+    }
+  };
+  const receive = async (msg) => {
+    if (msg.id === undefined) return;
+    if (msg.req !== undefined) {
+      let reply;
+      try {
+        reply = await serve(msg.req);
+      } catch (e) {
+        reply = { code: e.code ?? e.message ?? 'failed' };
+      }
+      if (!closed) send({ id: msg.id, reply });
+    } else if (waiting.has(msg.id)) {
+      const w = waiting.get(msg.id);
+      waiting.delete(msg.id);
+      if (msg.reply?.code) w.reject(Object.assign(new SyncError(msg.reply.code), { body: msg.reply }));
+      else w.resolve(msg.reply);
+    }
+  };
+  channel.addEventListener('message', (ev) => {
+    const frame = new Uint8Array(ev.data);
+    if (frame.length === 0) return;
+    size += frame.length - 1;
+    if (size > MAX_MESSAGE) {
+      channel.close();
+      fail('too_large');
+      return;
+    }
+    parts.push(frame.subarray(1));
+    if (frame[0] === 1) return;
+    const all = new Uint8Array(size);
+    let at = 0;
+    for (const p of parts) { all.set(p, at); at += p.length; }
+    parts = [];
+    size = 0;
+    let msg;
+    try {
+      msg = JSON.parse(dec.decode(all));
+    } catch {
+      return;
+    }
+    receive(msg);
+  });
+  channel.addEventListener('close', () => fail('closed'));
+  return {
+    /** Ask the other device. */
+    ask(req) {
+      if (closed) return Promise.reject(new SyncError('closed'));
+      const id = next++;
+      const p = new Promise((resolve, reject) => waiting.set(id, { resolve, reject }));
+      send({ id, req });
+      return race(p, CALL_MS, 'timeout');
+    },
+    close() {
+      closed = true;
+      channel.close();
+    },
+    get closed() {
+      return closed;
+    },
+  };
+}
+
+/**
+ * The other device as a sync server for `syncStore` ([PER-2]): `GET`/`PUT /stores/<store>` become `get`/`put`.
+ */
+export function asServer(l) {
+  return {
+    async call(method, path, body) {
+      const [, what, store] = path.split('/');
+      if (what !== 'stores' || !store) throw new SyncError('not_found');
+      if (method === 'GET') return l.ask({ t: 'get', store });
+      if (method === 'PUT') return l.ask({ t: 'put', store, ...body });
+      throw new SyncError('not_found');
+    },
+  };
+}
+
+/**
+ * Direct connections for this device ([PER-1]–[PER-4]). `api` is a signed-in server client, `trusted()` returns the
+ * peers' auth keys `{ "<device id>": "ed25519:…" }` ([PER-3]), `serve(peer, request)` answers a peer's requests and
+ * `onLink(peer, link)` receives each connection this device answered.
+ */
+export function peers({ core, device, account, api, trusted, serve, onLink = () => {} }) {
+  const me = b64(device.id);
+  const offers = new Map(); // peer → { sid, pc, resolve }
+  let ice;
+  let timer;
+  let stopped = false;
+
+  const iceServers = async () => {
+    ice ??= await api.call('GET', '/ice').then((v) => v.servers ?? []).catch(() => []);
+    return ice;
+  };
+
+  const signal = async (to, sid, kind, sdp) => {
+    if (stopped) throw new SyncError('closed'); // the device keys may be gone after a lock
+    const msg = device.signSignal(account, unb64(to), sid, kind, sdp, now());
+    await api.call('POST', `/signals/${to}`, { msg: b64(msg) });
+  };
+
+  const channelOpen = (ch) => (ch.readyState === 'open'
+    ? Promise.resolve()
+    : race(new Promise((resolve) => ch.addEventListener('open', resolve, { once: true })), OPEN_MS, 'unreachable'));
+
+  const answer = async (from, sid, sdp) => {
+    const mine = offers.get(from);
+    // [PER-4]: two offers at once; the lower device id keeps its own. An offer already answered is kept too.
+    if (mine && (mine.answered || lower(me, from))) return;
+    if (mine) {
+      offers.delete(from);
+      mine.pc.close();
+      mine.reject?.(new SyncError('glare'));
+    }
+    const pc = new RTCPeerConnection({ iceServers: await iceServers() });
+    const opened = new Promise((resolve) => pc.addEventListener('datachannel', (ev) => resolve(ev.channel), { once: true }));
+    await pc.setRemoteDescription({ type: 'offer', sdp });
+    await pc.setLocalDescription(await pc.createAnswer());
+    await gathered(pc);
+    await signal(from, sid, 'answer', pc.localDescription.sdp);
+    try {
+      const ch = await race(opened, OPEN_MS, 'unreachable');
+      if (ch.label !== 'rootpass/1') throw new SyncError('bad_field');
+      await channelOpen(ch);
+      const l = link(ch, (req) => serve(from, req));
+      ch.addEventListener('close', () => pc.close());
+      onLink(from, l);
+    } catch {
+      pc.close();
+    }
+  };
+
+  const handle = async ({ from, msg }) => {
+    let s;
+    try {
+      s = JSON.parse(core.verifySignal(unb64(msg), account, device.id, now(), JSON.stringify(trusted())));
+    } catch {
+      return; // [PER-1]: not for us, too old, or from a device we do not trust
+    }
+    if (s.from !== from) return;
+    if (s.kind === 'offer') {
+      await answer(s.from, unb64(s.sid), s.sdp).catch(() => {});
+    } else {
+      const o = offers.get(s.from);
+      if (o && b64(o.sid) === s.sid && !o.answered) {
+        o.answered = true;
+        o.resolve(s.sdp);
+      }
+    }
+  };
+
+  const poll = async () => {
+    if (stopped) return;
+    try {
+      const { signals } = await api.call('GET', '/signals');
+      for (const x of signals) await handle(x);
+    } catch {
+      // The next poll tries again.
+    }
+    if (!stopped) timer = setTimeout(poll, POLL_MS);
+  };
+
+  return {
+    /** Collect signals until stopped ([PER-4]). */
+    start() {
+      stopped = false;
+      clearTimeout(timer);
+      poll();
+    },
+    stop() {
+      stopped = true;
+      clearTimeout(timer);
+      for (const o of offers.values()) o.pc.close();
+      offers.clear();
+    },
+    /** Connect to `peer`; the link serves the peer's requests too. → SyncError `unreachable` when it does not answer. */
+    async connect(peer) {
+      if (offers.has(peer)) throw new SyncError('busy');
+      const sid = new Uint8Array(16);
+      random(sid);
+      const pc = new RTCPeerConnection({ iceServers: await iceServers() });
+      const ch = pc.createDataChannel('rootpass/1', { ordered: true });
+      const entry = { sid, pc };
+      const answered = new Promise((resolve, reject) => { entry.resolve = resolve; entry.reject = reject; });
+      offers.set(peer, entry);
+      try {
+        await pc.setLocalDescription(await pc.createOffer());
+        await gathered(pc);
+        await signal(peer, sid, 'offer', pc.localDescription.sdp);
+        const sdp = await race(answered, ANSWER_MS, 'unreachable');
+        await pc.setRemoteDescription({ type: 'answer', sdp });
+        await channelOpen(ch);
+      } catch (e) {
+        pc.close();
+        // A WebRTC failure (DOMException) says nothing about the store: report the peer as unreachable.
+        throw e instanceof SyncError ? e : new SyncError('unreachable');
+      } finally {
+        if (offers.get(peer) === entry) offers.delete(peer);
+      }
+      const l = link(ch, (req) => serve(peer, req));
+      ch.addEventListener('close', () => pc.close());
+      return l;
+    },
+  };
+}

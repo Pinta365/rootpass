@@ -1,0 +1,84 @@
+// [PER-2]: the request/reply link over a data channel, with chunking, errors and the size limit.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { asServer, link } from '../src/peer.js';
+
+/** Two connected fake data channels. */
+function pair() {
+  const make = () => {
+    const ch = new EventTarget();
+    ch.readyState = 'open';
+    ch.sent = 0;
+    return ch;
+  };
+  const a = make();
+  const b = make();
+  const wire = (from, to) => {
+    from.send = (frame) => {
+      from.sent++;
+      const copy = new Uint8Array(frame).buffer;
+      queueMicrotask(() => to.dispatchEvent(Object.assign(new Event('message'), { data: copy })));
+    };
+    from.close = () => {
+      for (const c of [from, to]) {
+        if (c.readyState === 'closed') continue;
+        c.readyState = 'closed';
+        c.dispatchEvent(new Event('close'));
+      }
+    };
+  };
+  wire(a, b);
+  wire(b, a);
+  return [a, b];
+}
+
+test('requests and replies, both ways, chunked at 16 KiB', async () => {
+  const [a, b] = pair();
+  const big = 'x'.repeat(100_000);
+  const la = link(a, async (req) => ({ echo: req.n }));
+  const lb = link(b, async (req) => (req.t === 'big' ? { big } : { n: req.n + 1 }));
+  assert.deepEqual(await la.ask({ n: 1 }), { n: 2 });
+  assert.deepEqual(await lb.ask({ n: 5 }), { echo: 5 });
+  const before = b.sent;
+  assert.equal((await la.ask({ t: 'big' })).big.length, 100_000);
+  assert.ok(b.sent - before >= 7, 'a 100 kB reply takes several frames');
+  const [x, y] = await Promise.all([la.ask({ n: 10 }), la.ask({ n: 20 })]);
+  assert.deepEqual([x.n, y.n], [11, 21]);
+});
+
+test('errors come back as their codes', async () => {
+  const [a, b] = pair();
+  const la = link(a, async () => ({}));
+  link(b, async (req) => {
+    if (req.t === 'stale') return { code: 'stale' };
+    throw Object.assign(new Error('x'), { code: 'not_enrolled' });
+  });
+  await assert.rejects(la.ask({ t: 'stale' }), (e) => e.code === 'stale');
+  await assert.rejects(la.ask({ t: 'other' }), (e) => e.code === 'not_enrolled');
+});
+
+test('a closed channel fails what is waiting, and the server shape maps to get and put', async () => {
+  const [a, b] = pair();
+  const la = link(a, async () => ({}));
+  const seen = [];
+  link(b, async (req) => {
+    seen.push(req);
+    if (req.t === 'get') return { head: 1 };
+    return new Promise(() => {}); // never answers
+  });
+  const api = asServer(la);
+  assert.deepEqual(await api.call('GET', '/stores/abc'), { head: 1 });
+  const put = api.call('PUT', '/stores/abc', { head: 2, present: [], records: [] });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(seen[1], { t: 'put', store: 'abc', head: 2, present: [], records: [] });
+  la.close();
+  await assert.rejects(put, (e) => e.code === 'closed');
+  await assert.rejects(la.ask({}), (e) => e.code === 'closed');
+  await assert.rejects(api.call('GET', '/devices'), (e) => e.code === 'not_found');
+});
+
+test('a message over 16 MiB is refused', async () => {
+  const [a] = pair();
+  const la = link(a, async () => ({}));
+  assert.throws(() => la.ask({ s: 'x'.repeat(16 * 1024 * 1024) }), (e) => e.code === 'too_large');
+});

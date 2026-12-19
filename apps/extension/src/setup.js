@@ -3,7 +3,8 @@ import { signIn } from './rootcard-client.js';
 import { setUpDevice } from './device.js';
 import * as db from './db.js';
 import { b64, unb64 } from './device.js';
-import { server } from './sync.js';
+import { SyncError, server } from './sync.js';
+import { peers } from './peer.js';
 import { canonicalString } from './vendor/rootcard/src/index.js';
 
 const $ = (id) => document.getElementById(id);
@@ -37,41 +38,111 @@ async function join(core, api, device, account, label) {
   $('join').hidden = false;
   status('Waiting for approval…');
   const deadline = Date.now() + 10 * 60 * 1000;
-  while (Date.now() < deadline) {
-    await sleep(2000);
-    const { stores } = await api.call('GET', '/stores');
-    let joined = 0;
-    for (const { store: sid } of stores) {
-      const remote = await api.call('GET', `/stores/${sid}`);
-      const head = canonicalString(remote.head);
-      const epochs = canonicalString(remote.epochs);
-      let store;
-      try {
-        core.verifyHead(head, '', epochs, account, unb64(sid)); // first contact ([HED-2])
-        store = core.Store.open(head, device);
-      } catch {
-        continue; // not enrolled in this store (yet)
+  let net;
+  try {
+    while (Date.now() < deadline) {
+      await sleep(2000);
+      const { mode } = await api.call('GET', '/settings');
+      if (mode === 'direct') net ??= directPeers(core, api, device, account);
+      const copies = mode === 'direct' ? await fromPeers(net, api, device) : await fromServer(api);
+      const joined = await adopt(core, device, account, copies);
+      if (joined > 0) {
+        $('join-code').textContent = '';
+        $('join').hidden = true;
+        return joined;
       }
-      const listed = JSON.parse(store.body()).items;
+    }
+  } finally {
+    net?.stop();
+  }
+  throw new Error('The code expired. Start again.');
+}
+
+async function fromServer(api) {
+  const { stores } = await api.call('GET', '/stores');
+  const out = [];
+  for (const { store: sid } of stores) out.push(await api.call('GET', `/stores/${sid}`));
+  return out;
+}
+
+/**
+ * [PER-3]: before it holds a store, a joining device trusts the devices registered at the server; what it receives is
+ * still checked as a head that opens with its own box key. It asks and serves nothing itself.
+ */
+function directPeers(core, api, device, account) {
+  let known = {};
+  const net = peers({
+    core, device, account, api,
+    trusted: () => known,
+    serve: async () => { throw new SyncError('not_enrolled'); },
+  });
+  net.refresh = async () => {
+    const me = b64(device.id);
+    const { devices } = await api.call('GET', '/devices');
+    known = Object.fromEntries(devices.filter((d) => d.id !== me).map((d) => [d.id, d.auth]));
+  };
+  net.start();
+  return net;
+}
+
+async function fromPeers(net, api, device) {
+  await net.refresh();
+  const out = [];
+  const me = b64(device.id);
+  const { devices } = await api.call('GET', '/devices');
+  for (const { id } of devices) {
+    if (id === me) continue;
+    let l;
+    try {
+      l = await net.connect(id);
+      const { stores } = await l.ask({ t: 'stores' });
+      for (const { store: sid } of stores) out.push(await l.ask({ t: 'get', store: sid }));
+    } catch {
+      // Not approved yet, or not unlocked: the next round tries again.
+    } finally {
+      l?.close();
+    }
+  }
+  return out;
+}
+
+/** Keep every store that lists this device ([ENR-4]); returns how many. */
+async function adopt(core, device, account, copies) {
+  let joined = 0;
+  for (const remote of copies) {
+    const sid = remote.head.store;
+    const head = canonicalString(remote.head);
+    const epochs = canonicalString(remote.epochs);
+    let store;
+    try {
+      core.verifyHead(head, '', epochs, account, unb64(sid)); // first contact ([HED-2])
+      store = core.Store.open(head, device);
+    } catch {
+      continue; // not enrolled in this store (yet)
+    }
+    const listed = JSON.parse(store.body()).items;
+    const recs = new Map();
+    try {
       for (const r of remote.records) {
         if (!listed[r.id]) continue;
         const rec = canonicalString(r);
         store.read(rec); // [HED-11]: only records the head lists, with its hash
-        await db.put('records', `${sid}/${r.id}`, rec);
+        recs.set(r.id, rec);
       }
+    } catch {
+      continue;
+    } finally {
       store.free();
-      await db.put('heads', sid, head);
-      await db.put('meta', `base:${sid}`, head);
-      await db.put('meta', `dirty:${sid}`, {});
-      joined++;
     }
-    if (joined > 0) {
-      $('join-code').textContent = '';
-      $('join').hidden = true;
-      return joined;
-    }
+    if (recs.size !== Object.keys(listed).length) continue; // incomplete ([HED-11])
+    for (const [id, rec] of recs) await db.put('records', `${sid}/${id}`, rec);
+    await db.put('heads', sid, head);
+    await db.put('epochs', sid, remote.epochs);
+    await db.put('meta', `base:${sid}`, head);
+    await db.put('meta', `dirty:${sid}`, {});
+    joined++;
   }
-  throw new Error('The code expired. Start again.');
+  return joined;
 }
 
 /**
@@ -168,6 +239,10 @@ $('signin').addEventListener('submit', async (ev) => {
         await api.register(session, device); // [SRV-3]
         await db.put('meta', 'sync', { url: api.origin, registered: true });
         const { stores } = await api.call('GET', '/stores');
+        if (stores.length === 0 && (await api.call('GET', '/settings')).mode === 'direct') {
+          // [PER-4]: in direct mode the server keeps no copy.
+          throw new Error('The server keeps no copy of your stores (direct sync). Recover from an export file.');
+        }
         copies = [];
         for (const { store: sid } of stores) {
           const remote = await api.call('GET', `/stores/${sid}`);

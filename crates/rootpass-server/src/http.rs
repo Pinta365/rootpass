@@ -107,7 +107,9 @@ pub fn route(server: &mut Server, req: &Request, now: i64, random: Random) -> Re
                 ("POST", ["logout" | "forget"])
                     | ("GET", ["devices" | "stores"])
                     | ("POST", ["devices", _, "remove"])
-                    | ("GET" | "PUT", ["stores", _] | ["mailbox", _])
+                    | ("GET" | "PUT", ["stores", _] | ["mailbox", _] | ["settings"])
+                    | ("GET", ["signals" | "ice"])
+                    | ("POST", ["signals", _])
                     | ("POST", ["stores", _, "delete"])
             );
             return answer(Err(if known { e } else { ApiError::new(404, "not_found") }), false);
@@ -124,6 +126,11 @@ pub fn route(server: &mut Server, req: &Request, now: i64, random: Random) -> Re
         ("PUT", ["mailbox", n]) => (body().and_then(|b| server.put_mailbox(&auth, n, &b, now)), false),
         ("GET", ["mailbox", n]) => (server.take_mailbox(&auth, n, now), false),
         ("POST", ["forget"]) => (body().and_then(|b| server.forget(&auth, &b, now)), true),
+        ("GET", ["settings"]) => (server.settings(&auth), false),
+        ("PUT", ["settings"]) => (body().and_then(|b| server.put_settings(&auth, &b)), true),
+        ("POST", ["signals", d]) => (body().and_then(|b| server.post_signal(&auth, d, &b, now)), false),
+        ("GET", ["signals"]) => (Ok(server.take_signals(&auth)), false),
+        ("GET", ["ice"]) => (Ok(server.ice()), false),
         _ => (Err(ApiError::new(404, "not_found")), false),
     };
     answer(r, changes)

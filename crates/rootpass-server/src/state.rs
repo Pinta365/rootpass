@@ -1,5 +1,5 @@
 //! The server's state. Identities and stores are durable ([`State::to_value`], [`State::from_value`]); challenges,
-//! sessions, mailboxes and rate windows live in memory only, so a restart signs every device out.
+//! sessions, mailboxes, signals and rate windows live in memory only, so a restart signs every device out.
 
 use rootcard::encoding::{base64url_decode_fixed, base64url_encode};
 use rootcard::json::{Map, Value};
@@ -38,6 +38,48 @@ pub struct Identity {
     pub devices: BTreeMap<[u8; 16], [u8; 32]>,
     /// Stores by id.
     pub stores: BTreeMap<StoreId, StoredStore>,
+    /// Whether the server keeps a copy of the stores ([SRV-16]).
+    pub mode: Mode,
+}
+
+/// The sync mode of an identity ([SRV-16]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Mode {
+    /// The server keeps the newest head and records of each store (the default).
+    #[default]
+    Copy,
+    /// The server keeps no store; devices sync directly with each other ([SRV-17]).
+    Direct,
+}
+
+impl Mode {
+    /// The name in requests and the state file.
+    pub fn name(self) -> &'static str {
+        match self {
+            Mode::Copy => "copy",
+            Mode::Direct => "direct",
+        }
+    }
+
+    /// Parse a name.
+    pub fn parse(s: &str) -> Option<Mode> {
+        match s {
+            "copy" => Some(Mode::Copy),
+            "direct" => Some(Mode::Direct),
+            _ => None,
+        }
+    }
+}
+
+/// A queued signal for direct sync ([SRV-17]).
+#[derive(Debug, Clone)]
+pub struct Signal {
+    /// The sending device.
+    pub from: [u8; 16],
+    /// The opaque message.
+    pub msg: Vec<u8>,
+    /// When it expires.
+    pub expires: i64,
 }
 
 /// An issued challenge.
@@ -82,6 +124,8 @@ pub struct State {
     pub sessions: BTreeMap<[u8; 32], Session>,
     /// Mailboxes by identity and name.
     pub mailboxes: BTreeMap<(String, [u8; 32]), Mailbox>,
+    /// Signals by identity and receiving device ([SRV-17]).
+    pub signals: BTreeMap<(String, [u8; 16]), Vec<Signal>>,
     /// Rate windows: key → (window, count).
     pub rates: BTreeMap<String, (i64, u32)>,
 }
@@ -146,6 +190,7 @@ impl State {
                     .with("instance", base64url_encode(&id.instance))
                     .with("devices", devices)
                     .with("stores", stores)
+                    .with("mode", id.mode.name())
                     .into()
             })
             .collect();
@@ -188,6 +233,11 @@ impl State {
                     instance: fixed::<32>(im, "instance")?,
                     devices,
                     stores,
+                    // Files written before [SRV-16] have no mode.
+                    mode: match im.get("mode") {
+                        None => Mode::Copy,
+                        Some(v) => v.as_str().and_then(Mode::parse).ok_or_else(bad)?,
+                    },
                 },
             );
         }

@@ -15,6 +15,7 @@ pub mod item;
 pub mod keys;
 pub mod kit;
 pub mod pad;
+pub mod peer;
 mod random;
 mod schema;
 pub mod seed;
@@ -54,6 +55,7 @@ pub const LABELS: &[(&str, &str)] = &[
         "A signed request to delete a store at the server",
     ),
     ("rootpass/export/v1", "Authenticated data of an encrypted export file"),
+    ("rootpass/peer/signal/v1", "A device's signal for direct sync"),
 ];
 
 #[cfg(test)]

@@ -5,6 +5,9 @@
 //! - `ROOTPASSD_PORT`: the port on 127.0.0.1 (default 8788); `ROOTPASSD_LISTEN` overrides the whole address
 //! - `ROOTPASSD_DATA`: the state file; without it the state lives in memory only
 //! - `ROOTPASSD_REALMS`: accepted rootcard realms, comma separated (default `global`)
+//! - `ROOTPASSD_ICE`: STUN and TURN servers for direct sync, a JSON array of WebRTC `RTCIceServer` objects such as
+//!   `[{"urls":"stun:turn.example.com:3478"},{"urls":"turn:turn.example.com:3478","username":"u","credential":"p"}]`
+//!   ([SRV-18]); without it devices find each other only on the same network
 //! - `ROOTPASSD_TRUST_PROXY=1`: take the client address from `X-Forwarded-For` (only behind your own proxy)
 //!
 //! Request bodies are never logged ([SRV-10]).
@@ -102,6 +105,14 @@ fn write_response(mut stream: &TcpStream, res: &Response) {
     let _ = stream.write_all(body);
 }
 
+fn parse_ice(text: &str) -> Option<Vec<rootcard::json::Value>> {
+    let v = rootcard::json::parse_json(text.as_bytes()).ok()?;
+    let list = v.as_array()?;
+    list.iter()
+        .all(|s| s.as_object().is_some_and(|m| m.get("urls").is_some()))
+        .then(|| list.clone())
+}
+
 fn main() {
     let port = std::env::var("ROOTPASSD_PORT").unwrap_or_else(|_| "8788".into());
     let listen = std::env::var("ROOTPASSD_LISTEN").unwrap_or_else(|_| format!("127.0.0.1:{port}"));
@@ -112,6 +123,10 @@ fn main() {
     let mut config = Config::new(origin.clone());
     if let Ok(realms) = std::env::var("ROOTPASSD_REALMS") {
         config.realms = realms.split(',').map(|r| r.trim().to_string()).collect();
+    }
+    if let Ok(ice) = std::env::var("ROOTPASSD_ICE") {
+        config.ice =
+            parse_ice(&ice).unwrap_or_else(|| fail("ROOTPASSD_ICE must be a JSON array of objects with \"urls\""));
     }
     let trust_proxy = std::env::var("ROOTPASSD_TRUST_PROXY").is_ok_and(|v| v == "1");
     let data = std::env::var_os("ROOTPASSD_DATA").map(std::path::PathBuf::from);

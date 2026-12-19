@@ -9,7 +9,10 @@ import { generatePassword } from './generator.js';
 import { TYPES, buildItem, compare, extraFields, firstUrl, isConflict, matches, noteIsSecret } from './items.js';
 import { fieldValues, itemMatches, originOf } from './autofill.js';
 import { totpCode } from './totp.js';
-import { SyncError, finishRevocations, markDirty, rotateStore, server, syncStore } from './sync.js';
+import {
+  SyncError, acceptPut, finishRevocations, markDirty, rotateStore, server, storeReply, syncStore,
+} from './sync.js';
+import { asServer, peers } from './peer.js';
 import * as db from './db.js';
 import { canonicalString } from './vendor/rootcard/src/index.js';
 
@@ -32,6 +35,8 @@ let syncing;
 let api; // the sync server session, kept while unlocked and ended on lock
 let syncTimer;
 let totpTimer;
+let net; // direct sync ([PER-4]), while unlocked in direct mode
+const links = new Map(); // peer device id → open link
 
 function lock() {
   store?.free();
@@ -50,6 +55,7 @@ function lock() {
   clearTimeout(idle);
   clearTimeout(syncTimer);
   clearInterval(totpTimer);
+  stopDirect();
   api?.logout();
   api = undefined;
 }
@@ -363,6 +369,7 @@ $('unlock').addEventListener('submit', async (ev) => {
     touch();
     await showSync();
     await showBackup();
+    await refreshMode();
     scheduleSync(0);
   } catch (e) {
     await rcSession?.close().catch(() => {});
@@ -439,14 +446,19 @@ for (const [type, def] of Object.entries(TYPES)) {
 $('new').addEventListener('click', () => edit(undefined, $('new-type').value));
 $('cancel').addEventListener('click', closeEditor);
 $('search').addEventListener('input', render);
-// Sync ([CLI-8]). The device signs in with its own key; the rootcard password is needed only to register it.
+// Sync ([CLI-8]). The device signs in with its own key; the rootcard password is needed only to register it. In
+// direct mode ([SRV-16]) the server keeps no copy and the devices sync with each other while unlocked (§11.5).
 async function showSync() {
   const cfg = await db.get('meta', 'sync');
   $('connect').hidden = !!cfg?.registered;
   $('sync-now').hidden = !cfg?.registered;
   $('enroll').hidden = !cfg?.registered;
+  $('mode').hidden = !cfg?.registered;
   if (cfg?.url) $('connect').elements.url.value = cfg.url;
-  $('sync-state').textContent = cfg?.registered ? `with ${cfg.url}` : '(off)';
+  const direct = cfg?.mode === 'direct';
+  $('mode').elements.mode.value = direct ? 'direct' : 'copy';
+  $('mode-note').hidden = !direct;
+  $('sync-state').textContent = cfg?.registered ? `${direct ? 'directly, introduced by' : 'with'} ${cfg.url}` : '(off)';
 }
 
 function scheduleSync(ms = 1500) {
@@ -463,11 +475,192 @@ async function session(cfg, fresh = false) {
   return api;
 }
 
+/** A server call that signs in again once if the session ended. */
+async function call(cfg, ...args) {
+  try {
+    return await (await session(cfg)).call(...args);
+  } catch (e) {
+    if (e.code !== 'unauthorized' || !api?.signedIn) throw e;
+    return (await session(cfg, true)).call(...args);
+  }
+}
+
+/** Learn the mode from the server, since another device may have changed it ([SRV-16]). */
+async function refreshMode() {
+  const cfg = await db.get('meta', 'sync');
+  if (!cfg?.registered || !store) return;
+  try {
+    const { mode } = await call(cfg, 'GET', '/settings');
+    if (mode !== (cfg.mode ?? 'copy')) await db.put('meta', 'sync', { ...cfg, mode });
+  } catch {
+    // Offline: keep the last known mode.
+  }
+  await showSync();
+  await showBackup();
+  const latest = await db.get('meta', 'sync');
+  if (latest.mode === 'direct') startDirect(latest);
+  else stopDirect();
+}
+
+const syncCtx = async () => ({
+  core, device, account: (await db.get('meta', 'device')).account, store, storeId, records,
+});
+
+function took(r) {
+  store = r.store;
+  records = r.records;
+  decryptAll();
+  render();
+  renderDevices();
+}
+
+/** [PER-3]: the peers this device trusts are the other devices of its store, with their auth keys. */
+function trusted() {
+  if (!store) return {};
+  const me = b64(device.id);
+  const out = {};
+  for (const [id, d] of Object.entries(JSON.parse(store.body()).devices)) if (id !== me) out[id] = d.auth;
+  return out;
+}
+
+/** Answer a peer's request ([PER-2], [PER-3]). */
+async function serve(peer, req) {
+  if (!store) throw new SyncError('locked');
+  if (!JSON.parse(store.body()).devices[peer]) throw new SyncError('not_enrolled');
+  const head = JSON.parse(store.head());
+  if (req.t === 'stores') return { stores: [{ store: storeId, epoch: head.epoch, rev: head.rev }] };
+  if (req.store !== storeId) throw new SyncError('not_found');
+  if (req.t === 'get') return storeReply({ store, storeId, records });
+  if (req.t !== 'put' && req.t !== 'pull') throw new SyncError('bad_field');
+  if (syncing) throw new SyncError('busy');
+  syncing = true;
+  try {
+    if (req.t === 'put') {
+      const r = await acceptPut(await syncCtx(), req);
+      took(r);
+      $('sync-state').textContent = `directly: received at ${new Date().toLocaleTimeString()}`;
+      return r.reply;
+    }
+    const l = links.get(peer);
+    if (!l || l.closed) throw new SyncError('closed');
+    const r = await syncStore(asServer(l), await syncCtx());
+    took(r);
+    return { outcome: r.outcome };
+  } catch (e) {
+    if (!(e instanceof SyncError)) {
+      // A core error after the store was handed over leaves it unusable: lock, and unlock to retry.
+      setTimeout(() => { lock(); status(`Sync failed (${e.message}); locked. Unlock to try again.`); }, 0);
+    }
+    throw e;
+  } finally {
+    syncing = false;
+  }
+}
+
+function startDirect(cfg) {
+  if (net || !store) return;
+  const account = JSON.parse(store.head()).account;
+  net = peers({
+    core, device, account, trusted, serve,
+    api: { call: (...args) => call(cfg, ...args) },
+    onLink: (peer, l) => links.set(peer, l),
+  });
+  net.start();
+}
+
+function stopDirect() {
+  net?.stop();
+  net = undefined;
+  for (const l of links.values()) l.close();
+  links.clear();
+}
+
+/** Sync with one peer over an open link: as with a server, and on a fork let the peer merge onto ours ([PER-2]). */
+async function syncWithPeer(l) {
+  const { stores } = await l.ask({ t: 'stores' });
+  if (!stores.some((x) => x.store === storeId)) return 'not shared';
+  syncing = true;
+  let turn = false;
+  try {
+    const r = await syncStore(asServer(l), await syncCtx());
+    took(r);
+    return r.outcome;
+  } catch (e) {
+    if (!['stale', 'fork'].includes(e.code ?? e.message)) throw e;
+    turn = true;
+  } finally {
+    syncing = false;
+  }
+  if (turn) await l.ask({ t: 'pull', store: storeId });
+  return 'merged there';
+}
+
+let directRun; // the running direct sync, so that a change during it runs it again afterwards
+let directAgain = false;
+
+async function runDirect(cfg) {
+  if (directRun) {
+    directAgain = true;
+    return directRun;
+  }
+  directRun = directOnce(cfg);
+  try {
+    await directRun;
+  } finally {
+    directRun = undefined;
+  }
+  if (directAgain && store) {
+    directAgain = false;
+    scheduleSync(0);
+  }
+}
+
+async function directOnce(cfg) {
+  if (!net) startDirect(cfg);
+  const peersOf = Object.keys(trusted());
+  if (peersOf.length === 0) {
+    $('sync-state').textContent = 'directly: no other device yet';
+    return;
+  }
+  $('sync-state').textContent = 'looking for your other devices…';
+  const done = [];
+  const away = [];
+  for (const peer of peersOf) {
+    let l;
+    try {
+      l = await net.connect(peer);
+      links.set(peer, l);
+      done.push(await syncWithPeer(l));
+    } catch (e) {
+      if (!(e instanceof SyncError) && !['stale', 'fork'].includes(e.message)) throw e;
+      away.push(e.code ?? e.message);
+    } finally {
+      l?.close();
+      if (links.get(peer) === l) links.delete(peer);
+    }
+  }
+  await finishRevocations({ call: (...args) => call(cfg, ...args) }, storeId);
+  const t = new Date().toLocaleTimeString();
+  // [PER-4]: changes that no device took yet are offered again while unlocked.
+  const dirty = Object.keys((await db.get('meta', `dirty:${storeId}`)) ?? {}).length > 0;
+  if (away.length > 0 && dirty && store) {
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(() => { runSync().catch(() => {}); }, 30_000);
+  }
+  $('sync-state').textContent = done.length > 0
+    ? `directly with ${done.length} device${done.length === 1 ? '' : 's'} at ${t}`
+    : `directly: no other device reachable at ${t} (they sync when both are unlocked)`;
+}
+
 async function runSync() {
   const cfg = await db.get('meta', 'sync');
   if (!cfg?.registered || !store || syncing) return;
-  syncing = true;
   try {
+    if (cfg.mode === 'direct') {
+      await runDirect(cfg);
+      return;
+    }
+    syncing = true;
     $('sync-state').textContent = 'syncing…';
     const meta = await db.get('meta', 'device');
     const once = async (fresh) => {
@@ -483,19 +676,21 @@ async function runSync() {
       res = await once(true);
     }
     const { s, r } = res;
-    store = r.store;
-    records = r.records;
+    took(r);
     await finishRevocations(s, storeId);
-    decryptAll();
-    render();
-    renderDevices();
     $('sync-state').textContent = `with ${cfg.url}: ${r.outcome} at ${new Date().toLocaleTimeString()}`;
   } catch (e) {
     if (e.code === 'unauthorized') {
       api = undefined;
+      stopDirect();
       await db.put('meta', 'sync', { url: cfg.url, registered: false });
       await showSync();
       $('sync-state').textContent = 'sign in again with your rootcard password';
+    } else if (e.code === 'direct') {
+      // Another device switched to direct sync ([SRV-16]).
+      syncing = false;
+      await refreshMode();
+      scheduleSync(0);
     } else if (e.message === 'not_enrolled') {
       lock();
       status('This device was removed from the store on another device.');
@@ -511,6 +706,40 @@ async function runSync() {
   }
 }
 
+$('mode').addEventListener('change', () => {
+  $('mode-note').hidden = $('mode').elements.mode.value !== 'direct';
+});
+
+// Choose whether the server keeps a copy ([SRV-16]). Switching to direct first brings this device up to date, then
+// deletes the server's copy with the head key's signature ([SRV-9]).
+$('mode').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const cfg = await db.get('meta', 'sync');
+  const mode = ev.target.elements.mode.value;
+  if (!cfg?.registered || !store || mode === (cfg.mode ?? 'copy')) return;
+  try {
+    if (mode === 'direct') {
+      await runSync();
+      const { stores } = await call(cfg, 'GET', '/stores');
+      for (const { store: sid } of stores) {
+        if (sid !== storeId) throw new SyncError('not_empty');
+        const rev = JSON.parse(store.head()).rev;
+        await call(cfg, 'POST', `/stores/${sid}/delete`, { rev, sig: b64(store.deleteRequest()) });
+      }
+    }
+    await call(cfg, 'PUT', '/settings', { mode });
+    await db.put('meta', 'sync', { ...cfg, mode });
+    await refreshMode();
+    status(mode === 'direct'
+      ? 'The server no longer keeps a copy. Your devices sync with each other while unlocked.'
+      : 'The server keeps an encrypted copy again.');
+    scheduleSync(0);
+  } catch (e) {
+    status(`Could not change where your stores are kept: ${e.code ?? e.message}`);
+    await showSync();
+  }
+});
+
 $('connect').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const f = ev.target.elements;
@@ -524,7 +753,7 @@ $('connect').addEventListener('submit', async (ev) => {
     await reg.register(rc, device); // [SRV-3]
     api = reg; // keep the session for the sync that follows
     await db.put('meta', 'sync', { url: reg.origin, registered: true });
-    await showSync();
+    await refreshMode();
     await runSync();
   } catch (e) {
     $('sync-state').textContent = `could not connect: ${e.code ?? e.message}`;
@@ -583,8 +812,8 @@ async function showBackup() {
   const cfg = await db.get('meta', 'sync');
   const days = last ? Math.floor((Date.now() / 1000 - last) / 86400) : undefined;
   $('backup-state').textContent = last ? `last export ${days === 0 ? 'today' : `${days} days ago`}` : 'never exported';
-  // [EXP-2]: without a server the devices and export files are the only copies.
-  if (!cfg?.registered && (days === undefined || days > 30)) {
+  // [EXP-2]: without a server copy the devices and export files are the only copies.
+  if ((!cfg?.registered || cfg.mode === 'direct') && (days === undefined || days > 30)) {
     $('backup').open = true;
     $('backup-state').textContent += ': no server copy, export now';
   }

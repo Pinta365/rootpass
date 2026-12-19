@@ -9,6 +9,7 @@ The spec comes before the code, and no real passwords go in before an external r
 | Name and home | rootpass, `rootcard/rootpass`, one monorepo |
 | Clients | Chrome/Edge extension (Manifest V3) and Android app |
 | Data | Local-first; a server copy is optional per store |
+| Server copy | Owner's choice per identity (2026-12-19): `copy` (default) or `direct`, where the server keeps no store and the devices sync with each other over WebRTC ([SRV-16], [PER-1]–[PER-4]) |
 | Server | `rootpassd`, run by another operator than the rootcard home; sees ciphertext only |
 | Unlock | rootcard half `R` in `app.rootpass.seed` plus a device half `D` (SPEC §3, §4) |
 | Everyday unlock | Passkey with WebAuthn PRF in the extension; biometrics or screen lock through Android Keystore |
@@ -96,6 +97,10 @@ The spec comes before the code, and no real passwords go in before an external r
      reported a changed body as `unlock_failed` instead of `bad_body` ([HED-10]), now fixed
    - [ ] Import of an export file into an existing device ([HED-3]); replacing the kit ([KIT-4])
    - [ ] QR codes for the enrollment code; enrollment without a server (SPEC §17 question 3)
+   - [x] Direct sync without a server copy ([SRV-16]–[SRV-18], [PER-1]–[PER-4]): signed signals through the server,
+     WebRTC data channel between unlocked extensions, mode switch in the vault, re-upload of rotated stores ([SRV-6]);
+     T-P24, AR-P20, AR-P21. Android side still to do
+   - [ ] Direct sync in the Android app (WebRTC library or a relay through rootpassd; to decide with the app thread)
    - [ ] A durable store for many identities (the state file is rewritten whole on every change)
 5. **Android app.** The same core through UniFFI, autofill, enrollment by QR. ← current
    - [x] `crates/rootpass-ffi` (UniFFI, `guru.k56.rootpass.core`): the `rootpass-wasm` functions, the rootcard

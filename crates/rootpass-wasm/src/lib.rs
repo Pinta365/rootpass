@@ -114,6 +114,35 @@ impl Device {
             .to_vec())
     }
 
+    /// A signed signal for direct sync ([PER-1]): `kind` is `offer` or `answer`; returns its canonical JSON bytes.
+    #[wasm_bindgen(js_name = signSignal)]
+    pub fn sign_signal(
+        &self,
+        account: &str,
+        to: &[u8],
+        sid: &[u8],
+        kind: &str,
+        sdp: &str,
+        time: f64,
+    ) -> Result<Vec<u8>, JsError> {
+        let kind = match kind {
+            "offer" => rootpass::peer::Kind::Offer,
+            "answer" => rootpass::peer::Kind::Answer,
+            _ => return Err(bad_field()),
+        };
+        rootpass::peer::Signal {
+            account: account.into(),
+            from: self.0.id,
+            to: arr(to)?,
+            sid: arr(sid)?,
+            kind,
+            sdp: sdp.into(),
+            time: time as i64,
+        }
+        .sign(&self.0)
+        .map_err(err)
+    }
+
     /// An enrollment request for this device under code `t` ([ENR-3]).
     #[wasm_bindgen(js_name = enrollmentRequest)]
     pub fn enrollment_request(
@@ -196,6 +225,12 @@ impl Store {
     /// The body with uncommitted changes, canonical JSON. It holds box keys: keep it inside the extension.
     pub fn body(&self) -> String {
         String::from_utf8(canonical_map(&self.0.body().to_map())).unwrap_or_default()
+    }
+
+    /// Sign a request to delete the store at the server, at its newest head ([SRV-9]).
+    #[wasm_bindgen(js_name = deleteRequest)]
+    pub fn delete_request(&self) -> Vec<u8> {
+        self.0.delete_request().to_vec()
     }
 
     /// Adopt a newer head ([HED-3]). `epochs` is a JSON array of epoch records, `[]` if none.
@@ -292,6 +327,30 @@ pub fn verify_head(head: &str, previous: &str, epochs: &str, account: &str, stor
     };
     h.verify(account, &arr(store)?, p.as_ref(), &parse_epochs(epochs)?)
         .map_err(err)
+}
+
+/// Verify a received signal ([PER-1]). `peers` is canonical JSON `{ "<device id>": "ed25519:…" }` of the devices this
+/// device trusts ([PER-3]). Returns `{from, sid, kind, sdp}` as JSON.
+#[wasm_bindgen(js_name = verifySignal)]
+pub fn verify_signal(bytes: &[u8], account: &str, me: &[u8], now: f64, peers: &str) -> Result<String, JsError> {
+    let peers = json(peers)?;
+    let peers = peers.as_object().ok_or_else(bad_field)?;
+    let s = rootpass::peer::verify_signal(bytes, account, &arr(me)?, now as i64, |d| {
+        let id = rootcard::encoding::base64url_encode(d);
+        let key = peers.get(&id)?.as_str()?;
+        rootcard::keys::parse_key(key, rootcard::keys::KeyType::Ed25519).ok()
+    })
+    .map_err(err)?;
+    let kind = match s.kind {
+        rootpass::peer::Kind::Offer => "offer",
+        rootpass::peer::Kind::Answer => "answer",
+    };
+    let m = rootcard::json::Map::new()
+        .with("from", rootcard::encoding::base64url_encode(&s.from))
+        .with("sid", rootcard::encoding::base64url_encode(&s.sid))
+        .with("kind", kind)
+        .with("sdp", s.sdp.as_str());
+    String::from_utf8(canonical_map(&m)).map_err(|_| bad_field())
 }
 
 /// A new kit code, written form ([KIT-1]).

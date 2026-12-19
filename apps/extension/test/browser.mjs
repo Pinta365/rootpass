@@ -15,6 +15,9 @@ function launch() {
   const profile = mkdtempSync(join(tmpdir(), 'rootpass-chrome-'));
   const chrome = spawn(process.argv[2] ?? 'google-chrome', [
     '--headless=new', '--no-sandbox', '--remote-debugging-pipe', '--enable-unsafe-extension-debugging',
+    // Host candidates as addresses rather than mDNS names, so two headless browsers on one machine can connect
+    // directly without STUN ([PER-2]).
+    '--disable-features=WebRtcHideLocalIpsWithMdns',
     `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', 'about:blank',
   ], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
   const [, , , toChrome, fromChrome] = chrome.stdio;
@@ -263,6 +266,30 @@ try {
         await evaluate(tab, "document.getElementById('sync-now').click()");
         const two = await waitFor(tab, "document.querySelectorAll('#device-list li').length === 2 && [...document.querySelectorAll('#device-list li strong')].map((x) => x.textContent).sort().join(',')");
         check('the first browser sees the recovered device', two === 'Browser,Recovered', String(two));
+
+        // Direct sync ([SRV-16], [PER-1]–[PER-4]): the first browser deletes the server copy and switches; the other
+        // learns the mode from the server; changes then travel over WebRTC between the two unlocked vaults.
+        await evaluate(tab, `(() => { const f = document.getElementById('mode'); f.querySelector('input[value=direct]').click();
+          f.requestSubmit(); })()`);
+        const switched = await waitFor(tab, "/no longer keeps a copy|Could not/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 30000);
+        check('switching to direct sync deletes the server copy', /no longer keeps a copy/.test(switched ?? ''), switched);
+        await c.evaluate(tabC, "document.getElementById('sync-now').click()");
+        const cMode = await c.waitFor(tabC, "document.querySelector('#mode input[value=direct]').checked && document.getElementById('sync-state').textContent", 30000);
+        check('the other browser learns the mode', !!cMode, String(cMode));
+        await evaluate(tab, `(() => { document.getElementById('new').click(); const f = document.getElementById('editor');
+          f.elements.title.value = 'Direct A'; f.requestSubmit(); })()`);
+        const cDirect = await c.waitFor(tabC, `${listing}.includes('Direct A') && ${listing}`, 60000);
+        check('a change reaches the other browser directly', !!cDirect,
+          `${cDirect} | ${await evaluate(tab, "document.getElementById('sync-state').textContent")} | ${await c.evaluate(tabC, "document.getElementById('sync-state').textContent")}`);
+        await c.evaluate(tabC, `(() => { [...document.querySelectorAll('#items li button.link')].find((x) => x.textContent === 'Direct A').click();
+          const f = document.getElementById('editor'); f.elements.title.value = 'Direct C'; f.requestSubmit(); })()`);
+        const aDirect = await waitFor(tab, `${listing}.includes('Direct C') && !${listing}.includes('Direct A') && ${listing}`, 60000);
+        check('and back', !!aDirect, `${aDirect} | ${await c.evaluate(tabC, "document.getElementById('sync-state').textContent")}`);
+        // Back to a server copy: the next sync uploads the store again.
+        await evaluate(tab, `(() => { const f = document.getElementById('mode'); f.querySelector('input[value=copy]').click();
+          f.requestSubmit(); })()`);
+        const back = await waitFor(tab, "/uploaded|failed/.test(document.getElementById('sync-state').textContent) && document.getElementById('sync-state').textContent", 30000);
+        check('switching back uploads the store', /uploaded/.test(back ?? ''), back);
         // A wrong kit is refused before anything is written.
         const d = launch();
         browsers.push(d);
@@ -280,6 +307,7 @@ try {
         // Export ([EXP-1]) and recovery from the file alone, without a server ([UNL-4]).
         const downloads = mkdtempSync(join(tmpdir(), 'rootpass-dl-'));
         await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads });
+        const exported = await evaluate(tab, listing);
         await evaluate(tab, "document.getElementById('export').click()");
         let file;
         for (let i = 0; i < 40 && !file; i++) {
@@ -301,7 +329,7 @@ try {
           await sleep(1500);
           await d.evaluate(tabD, "document.getElementById('unlock').requestSubmit()");
           const dItems = await d.waitFor(tabD, `!document.getElementById('open').hidden && ${listing}`);
-          check('the browser recovered from the file reads the items', dItems === afterRotation, dItems);
+          check('the browser recovered from the file reads the items', dItems === exported, dItems);
         }
       } else {
         console.log('skip - sync: set ROOTPASS_TEST_SERVER to a rootpassd origin');

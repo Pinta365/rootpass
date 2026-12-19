@@ -27,6 +27,8 @@ Environment=ROOTPASSD_URL=https://pass.56k.guru
 Environment=ROOTPASSD_PORT=8788
 Environment=ROOTPASSD_DATA=/var/lib/rootpassd/state.json
 Environment=ROOTPASSD_TRUST_PROXY=1
+# Optional, for direct sync between networks ([SRV-18]): STUN and TURN servers as a JSON array.
+#Environment=ROOTPASSD_ICE=[{"urls":"stun:turn.example.com:3478"},{"urls":"turn:turn.example.com:3478","username":"rootpass","credential":"…"}]
 ExecStart=/usr/local/bin/rootpassd
 DynamicUser=yes
 StateDirectory=rootpassd
@@ -62,6 +64,12 @@ pass.56k.guru {
 
 Request bodies are never logged ([SRV-10]); the proxy should not log them either. `ROOTPASSD_TRUST_PROXY=1` is safe only
 when the port is reachable from the proxy alone (the default listen address is 127.0.0.1).
+
+**Direct sync** ([SRV-16]–[SRV-18]): an identity that chooses `direct` keeps no store here; the server only queues
+signals in memory for 60 s. Without `ROOTPASSD_ICE`, two devices connect only when they reach each other directly (the
+same network). For devices on different networks, run a STUN/TURN server such as coturn and list it in
+`ROOTPASSD_ICE` (in a systemd unit, quote the whole assignment). The list, TURN credentials included, is given only to
+signed-in devices; a TURN server relays DTLS-encrypted traffic it cannot read.
 
 ## Checks after a deploy
 

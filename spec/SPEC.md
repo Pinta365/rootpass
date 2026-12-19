@@ -134,6 +134,7 @@ format, and an export file is a third (§12). The head chain (`rev`, `prev`) and
   | `rootpass/server/login/v1` | A device's answer to a server login challenge | §11.2 |
   | `rootpass/server/delete/v1` | A signed request to delete a store at the server | §11.3 |
   | `rootpass/export/v1` | Authenticated data of an encrypted export file | §12 |
+  | `rootpass/peer/signal/v1` | A device's signal for direct sync | §11.5 |
 
 ---
 
@@ -408,7 +409,7 @@ A failed tag → `bad_item`. Each encryption uses a fresh nonce.
 ### 8.3 Unlock with the kit
 
 **[UNL-4]** With every device lost, a new device: obtains `R` ([RC-2]); obtains the stores' newest heads and items from
-the server or an export file; parses the kit ([KIT-1]); derives `kit_secret` ([KIT-3]); unwraps `VK` from the `kit`
+the server or an export file (in direct mode only an export file, [PER-4]); parses the kit ([KIT-1]); derives `kit_secret` ([KIT-3]); unwraps `VK` from the `kit`
 entry; and enrolls itself in each store ([ENR-4]). Old devices stay in the heads until revoked (§10); the user SHOULD
 revoke the lost devices at once.
 
@@ -469,7 +470,8 @@ THREAT_MODEL.md AR-P2.
 
 - **[SRV-1]** `rootpassd` stores, per identity, the newest head of each store and the item records that head lists, and
   relays enrollment requests. It sees ciphertext, public keys, sizes in padded classes, item counts and times. It holds
-  no key that decrypts or signs anything a device accepts.
+  no key that decrypts or signs anything a device accepts. In direct mode ([SRV-16]) it keeps no store at all and only
+  passes signals between the devices (§11.5).
 - **[SRV-2]** The server SHOULD be run by another operator than the identity's home, so that reaching plaintext takes
   the server's storage, the home's knowledge of the rootcard password and an enrolled device's `D` (THREAT_MODEL.md).
 
@@ -491,9 +493,11 @@ THREAT_MODEL.md AR-P2.
 ### 11.3 Storage
 
 - **[SRV-6]** **Writing a head.** With a session, a device sends a head, the set `present` ([SRV-7]) and the item
-  records that are new or changed. The server accepts it only if, for a store id unused for the identity, `epoch = 1` and the
-  signature verifies (`rev` may be above 1 for a store changed before its first upload) → `bad_rotation`,
-  `bad_signature`, and otherwise the head verifies against the stored head
+  records that are new or changed. The server accepts it only if, for a store id unused for the identity, the
+  signature verifies (`rev` may be above 1 for a store changed before its first upload) and, when `epoch > 1`, the
+  request carries the epoch records from epoch 2 on, each verifying against the one before ([ROT-2]) starting from the
+  first record's `prev_key`, and the last one's key is `key` (a store uploaded again after direct sync, [SRV-16]) →
+  `bad_rotation`, `bad_signature`, and otherwise the head verifies against the stored head
   ([HED-2], including `sig` and `rotated`) → `stale`, `fork`, `bad_rotation`, `bad_signature`. Every included record names
   the store and the head's epoch → `bad_item`. The server stores the head, the records and, for a new epoch, its epoch
   record ([ROT-4]) atomically. When the device is behind, it answers `stale` together with its newest head and the
@@ -537,15 +541,71 @@ THREAT_MODEL.md AR-P2.
 | `POST /v0/stores/<store>/delete` S | `{rev, sig}` | `{}` ([SRV-9]) |
 | `PUT /v0/mailbox/<name>` S | `{msg}` | `{}` ([SRV-8]) |
 | `GET /v0/mailbox/<name>` S | | `{msg}`, and the mailbox is emptied |
-| `POST /v0/forget` S | `{log, proof}` | `{}`: every registration, session, store and mailbox of the identity is deleted ([SRV-9]) |
+| `POST /v0/forget` S | `{log, proof}` | `{}`: every registration, session, store, mailbox and signal of the identity is deleted ([SRV-9]) |
+| `GET /v0/settings` S | | `{mode}` ([SRV-16]) |
+| `PUT /v0/settings` S | `{mode}` | `{mode}` ([SRV-16]) |
+| `POST /v0/signals/<device>` S | `{msg}` | `{}` ([SRV-17]) |
+| `GET /v0/signals` S | | `{signals: [{from, msg}]}`, and the queue is emptied ([SRV-17]) |
+| `GET /v0/ice` S | | `{servers}` ([SRV-18]) |
 
 - **[SRV-14]** `epochs` is the list of the store's epoch records ([ROT-4]) in epoch order, and `records` the item
   records the head lists. A head write may carry `epochs` the server lacks, when the device rotated more than once
   since its last upload. A head write that loses to a newer stored head is answered with status 409, `code: "stale"`,
   and the stored `head` and `epochs`, so the device can adopt and retry ([HED-3]).
 - **[SRV-15]** Errors are `{code}` with a status: 400 for a malformed request and rootcard or rootpass verification codes,
-  401 `unauthorized`, 404 `not_found`, 409 `stale` and `fork`, 413
-  `too_large`, 429 `rate_limited`, 507 `quota` (more than the server's per-identity limit of stores or bytes).
+  401 `unauthorized`, 404 `not_found`, 409 `stale` and `fork`, 409 `direct` (a head write in direct mode) and
+  `not_empty` ([SRV-16]), 413 `too_large`, 429 `rate_limited`, 507 `quota` (more than the server's per-identity limit of
+  stores or bytes).
+
+### 11.5 Direct sync
+
+The owner chooses whether the server keeps a copy of the stores (`copy`, the default) or the devices sync directly with
+each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24, AR-P20 and AR-P21 weigh the two.
+
+- **[SRV-16]** **Mode.** Each identity has a mode at the server, `copy` or `direct` → `bad_field`. In `direct` the
+  server refuses head writes → 409 `direct`. A switch to `direct` is accepted only when the identity holds no store →
+  409 `not_empty`: the device first deletes each store with a signed delete ([SRV-9]), so that a session alone cannot
+  remove the copy. A switch back to `copy` is always accepted, and devices then upload as in [SRV-6].
+- **[SRV-17]** **Signals.** With a session, a device may post an opaque signal of at most 16 KiB to another device
+  registered for the identity (not itself) → 404 `not_found`, 413 `too_large`. The server keeps signals in memory only,
+  at most 16 per receiving device → 429 `rate_limited`, for 60 seconds, and hands each out once, with the sender's
+  device id, to the receiving device's session. Removing a device, a newer instance ([SRV-4]) and forgetting
+  ([SRV-9]) drop its signals. Signals work in both modes.
+- **[SRV-18]** **ICE servers.** The operator may configure STUN and TURN servers (WebRTC `RTCIceServer` objects), which
+  the server lists to sessions. A TURN server relays only DTLS-encrypted traffic between two devices.
+- **[PER-1]** **Signal.** A device starts a connection with an offer and the other device replies with an answer, each
+  a WebRTC session description in canonical JSON:
+  ```
+  { "v": 1, "account": …, "from": "<device id>", "to": "<device id>", "sid": "<b64u 16 random bytes>",
+    "kind": "offer" | "answer", "sdp": "<at most 12 KiB>", "time": t,
+    "sig": "<Ed25519.sign(from's auth key, frame("rootpass/peer/signal/v1", signal without sig))>" }
+  ```
+  An answer carries the offer's `sid`. The receiver checks the size → `too_large`, the schema → `bad_field`,
+  `unsupported_version`, `account` → `account_mismatch`, that `to` is itself, `from` is not, and `time` is within 120
+  seconds of its clock → `bad_signal`, then looks up `from` among the devices it trusts ([PER-3]) → `bad_signal` and
+  verifies `sig` with that device's `auth` key → `bad_signature`. *Rationale:* the description carries the DTLS
+  certificate fingerprint, so a signed description binds the connection to the two devices; the server and a TURN
+  relay cannot take part in it. Neither `box` key travels ([HED-12]).
+- **[PER-2]** **Channel.** The devices open one ordered, reliable data channel named `rootpass/1`. Each message is the
+  canonical JSON of a request or a reply, sent in chunks of at most 16 KiB, at most 16 MiB in all → `too_large`. The
+  offering device asks and the answering device serves, with the same meaning as the server's endpoints:
+  `{"t": "stores"}` → `{stores: [{store, epoch, rev}]}`; `{"t": "get", store}` → `{head, epochs, records}`;
+  `{"t": "put", store, head, present, records, epochs?}` → `{rev}`, or an error `{code}`. The answering device treats a
+  `put` like a server write ([SRV-6], [SRV-7]) against its own newest head and, beyond what a server checks, opens the
+  head and checks every record it lists ([HED-11]) before it adopts the head ([HED-3]); then it keeps the head as its
+  agreed head ([CLI-8]). On `fork` the offering device asks `{"t": "pull", store}`, and the answering device syncs that
+  store against the offering device as in [CLI-8] with the roles turned.
+- **[PER-3]** **Whom a device serves.** A device trusts as peers the devices listed in the body of a store it holds,
+  with the `auth` key listed there, and serves `get`, `put` and `pull` of a store only to a device that has an entry in
+  that store's `keys` → `not_enrolled`; `stores` lists only those stores. A revoked device is in no newer head, so it
+  receives nothing written after its revocation. A device that holds no store yet (right after enrollment, [ENR-4])
+  trusts the `auth` keys of the devices registered at the server; what it receives is still verified as a head that
+  opens with its own confidential `box` key ([HED-8], [HED-12]).
+- **[PER-4]** **Client.** In direct mode a client syncs only while it is unlocked: it collects its signals every few
+  seconds, offers a connection to the other devices of its stores after a change and when the user asks, and answers
+  offers. When two devices offer to each other at once, the offer of the device with the lower id (by bytes) is kept
+  and the other device drops its own. Recovery with the kit ([UNL-4]) then needs a store from another device or an
+  export file, so the client reminds the user to export ([EXP-2]).
 
 ---
 
@@ -556,7 +616,7 @@ THREAT_MODEL.md AR-P2.
   "items": [ … ] } ] }`, where `epochs` holds the epoch records ([ROT-4]) from epoch 2 up to the head's. It
   is already encrypted, holds no `R`, `D` or `K`, and is opened like a server copy ([UNL-4]). A device imports a store
   from it only by [HED-3]: an export never rolls a device back.
-- **[EXP-2]** In local-only mode (no server), a client reminds the user to export regularly and shows when the last
+- **[EXP-2]** In local-only mode (no server) and in direct mode ([SRV-16]), a client reminds the user to export regularly and shows when the last
   export was made, since the devices and the export files are the only copies.
 - **[EXP-3]** **Plaintext export** (CSV or JSON for another password manager) is allowed only after the rootcard password
   is entered again, and the client warns that the file is unprotected.
@@ -700,6 +760,7 @@ does not open, `bad_field`, `bad_key`, `bad_signature`, `account_mismatch`, `too
 | `bad_enrollment` | An enrollment request fails to decrypt or is malformed |
 | `bad_import` | An import file is not a supported format, is encrypted or is malformed |
 | `bad_totp` | A TOTP URI or secret is malformed or out of range |
+| `bad_signal` | A signal for direct sync is not for this device, too old or from an unknown device |
 
 ---
 

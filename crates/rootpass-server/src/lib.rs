@@ -1,7 +1,8 @@
 //! # rootpass-server
 //!
 //! The rootpass sync server (SPEC §11): per identity, the newest head of each store, its epoch records and the item
-//! records it lists, device registrations and sessions, and enrollment mailboxes. It sees ciphertext only ([SRV-1]).
+//! records it lists, device registrations and sessions, enrollment mailboxes and signals for direct sync. It sees
+//! ciphertext only ([SRV-1]); in direct mode it keeps no store at all ([SRV-16]).
 //!
 //! The server is a state machine: [`Server::handle`] (through [`http::route`]) takes a request, the time and a random
 //! source, and changes [`State`]. The application stores the state ([`State::to_value`]) after every change and gives
@@ -20,8 +21,9 @@ use rootcard::log::{LogOrder, VerifyOptions, compare_logs, verify_log};
 use rootpass::head::{EpochRecord, Head, check_successor};
 use rootpass::item::ItemRecord;
 use rootpass::keys::StoreId;
+pub use state::Mode;
 pub use state::State;
-use state::{Challenge, Identity, Mailbox, Session, StoredStore};
+use state::{Challenge, Identity, Mailbox, Session, Signal, StoredStore};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Challenge lifetime ([SRV-3]).
@@ -32,6 +34,10 @@ pub const SESSION_SECONDS: i64 = 12 * 3600;
 pub const MAILBOX_SECONDS: i64 = 600;
 /// Largest mailbox message ([SRV-8]).
 pub const MAILBOX_LIMIT: usize = rootpass::enroll::REQUEST_LIMIT;
+/// Signal lifetime ([SRV-17]).
+pub const SIGNAL_SECONDS: i64 = 60;
+/// Signals queued per receiving device ([SRV-17]).
+pub const SIGNAL_QUEUE: usize = 16;
 /// Largest request body ([SRV-11]).
 pub const MAX_BODY: usize = 8 * 1024 * 1024;
 /// Rate limit window and the requests per window per identity and per address for sign-in endpoints ([SRV-10]).
@@ -50,6 +56,8 @@ pub struct Config {
     pub max_stores: usize,
     /// Bytes of heads and records per identity ([SRV-15] `quota`).
     pub max_bytes: usize,
+    /// STUN and TURN servers for direct sync, as WebRTC `RTCIceServer` objects ([SRV-18]).
+    pub ice: Vec<Value>,
 }
 
 impl Config {
@@ -60,6 +68,7 @@ impl Config {
             realms: vec!["global".into()],
             max_stores: 16,
             max_bytes: 64 * 1024 * 1024,
+            ice: Vec::new(),
         }
     }
 }
@@ -213,6 +222,10 @@ impl Server {
         s.challenges.retain(|_, c| c.expires > now);
         s.sessions.retain(|_, x| x.expires > now);
         s.mailboxes.retain(|_, m| m.expires > now);
+        for q in s.signals.values_mut() {
+            q.retain(|x| x.expires > now);
+        }
+        s.signals.retain(|_, q| !q.is_empty());
         let window = now.div_euclid(RATE_WINDOW);
         s.rates.retain(|_, (w, _)| *w == window);
     }
@@ -286,6 +299,7 @@ impl Server {
                 instance,
                 devices: BTreeMap::new(),
                 stores: BTreeMap::new(),
+                mode: Mode::Copy,
             });
         id.log = newest;
         if id.instance != instance {
@@ -293,6 +307,7 @@ impl Server {
             id.instance = instance;
             id.devices.clear();
             self.state.sessions.retain(|_, s| s.account != account);
+            self.state.signals.retain(|(a, _), _| *a != account);
         }
         Ok(account)
     }
@@ -405,6 +420,7 @@ impl Server {
         self.state
             .sessions
             .retain(|_, s| !(s.account == account && s.device == device));
+        self.state.signals.remove(&(account, device));
         Ok(Map::new().into())
     }
 
@@ -471,6 +487,9 @@ impl Server {
         if head.store != store_id {
             return Err(rootpass::Error::StoreMismatch.into());
         }
+        if self.identity(auth)?.mode == Mode::Direct {
+            return Err(ApiError::new(409, "direct"));
+        }
         let (max_stores, max_bytes) = (self.config.max_stores, self.config.max_bytes);
         let id = self.identity(auth)?;
         let used: usize = id
@@ -506,12 +525,28 @@ impl Server {
                     return Err(ApiError::new(507, "quota"));
                 }
                 // A store that was created and changed offline arrives at a later rev; its chain before the first upload
-                // is the devices' to check ([HED-3]). A later epoch needs the epoch records from the start.
-                if head.epoch != 1 {
+                // is the devices' to check ([HED-3]). A later epoch (a store uploaded again after direct sync,
+                // [SRV-16]) needs the epoch records from epoch 2, chained from the first record's previous key, as a new
+                // store at epoch 1 is taken on first use too.
+                let mut chain = Vec::new();
+                let mut key = None;
+                for epoch in 2..=head.epoch {
+                    let rec = if epoch == head.epoch {
+                        head.epoch_record()
+                    } else {
+                        epochs_sent.iter().find(|e| e.epoch == epoch).copied()
+                    }
+                    .ok_or(rootpass::Error::BadRotation)?;
+                    let prev = key.unwrap_or(rec.rotation.prev_key);
+                    rec.verify_after(&auth.account, &store_id, epoch - 1, &prev)?;
+                    key = Some(rec.key);
+                    chain.push(rec);
+                }
+                if key.is_some_and(|k| k != head.key) {
                     return Err(rootpass::Error::BadRotation.into());
                 }
                 head.verify(&auth.account, &store_id, None, &[])?;
-                (Vec::new(), BTreeMap::new())
+                (chain, BTreeMap::new())
             }
         };
         // Epoch records from the stored epoch up to the head's ([ROT-4]); the head carries its own.
@@ -606,7 +641,70 @@ impl Server {
         self.state.identities.remove(&account);
         self.state.sessions.retain(|_, s| s.account != account);
         self.state.mailboxes.retain(|(a, _), _| *a != account);
+        self.state.signals.retain(|(a, _), _| *a != account);
         Ok(Map::new().into())
+    }
+
+    /// `GET /v0/settings` ([SRV-16]).
+    pub fn settings(&mut self, auth: &Auth) -> ApiResult<Value> {
+        let mode = self.identity(auth)?.mode;
+        Ok(Map::new().with("mode", mode.name()).into())
+    }
+
+    /// `PUT /v0/settings` ([SRV-16]): `direct` only once the identity holds no store. → `not_empty`
+    pub fn put_settings(&mut self, auth: &Auth, body: &Value) -> ApiResult<Value> {
+        let m = obj(body)?;
+        members(m, &["mode"])?;
+        let mode = Mode::parse(string(m, "mode")?).ok_or(BAD_FIELD)?;
+        let id = self.identity(auth)?;
+        if mode == Mode::Direct && !id.stores.is_empty() {
+            return Err(ApiError::new(409, "not_empty"));
+        }
+        id.mode = mode;
+        Ok(Map::new().with("mode", mode.name()).into())
+    }
+
+    /// `POST /v0/signals/<device>` ([SRV-17]): queue an opaque signal for another registered device of the identity.
+    pub fn post_signal(&mut self, auth: &Auth, to: &str, body: &Value, now: i64) -> ApiResult<Value> {
+        let to = fixed::<16>(to).map_err(|_| NOT_FOUND)?;
+        let m = obj(body)?;
+        members(m, &["msg"])?;
+        let msg = base64url_decode(string(m, "msg")?).map_err(|_| BAD_FIELD)?;
+        if msg.is_empty() || msg.len() > rootpass::peer::SIGNAL_LIMIT {
+            return Err(ApiError::new(413, "too_large"));
+        }
+        if to == auth.device || !self.identity(auth)?.devices.contains_key(&to) {
+            return Err(NOT_FOUND);
+        }
+        let q = self.state.signals.entry((auth.account.clone(), to)).or_default();
+        if q.len() >= SIGNAL_QUEUE {
+            return Err(ApiError::new(429, "rate_limited"));
+        }
+        q.push(Signal {
+            from: auth.device,
+            msg,
+            expires: now + SIGNAL_SECONDS,
+        });
+        Ok(Map::new().into())
+    }
+
+    /// `GET /v0/signals` ([SRV-17]): the signals queued for this device, once.
+    pub fn take_signals(&mut self, auth: &Auth) -> Value {
+        let q = self
+            .state
+            .signals
+            .remove(&(auth.account.clone(), auth.device))
+            .unwrap_or_default();
+        let list: Vec<Value> = q
+            .iter()
+            .map(|s| Map::new().with("from", b64(&s.from)).with("msg", b64(&s.msg)).into())
+            .collect();
+        Map::new().with("signals", list).into()
+    }
+
+    /// `GET /v0/ice` ([SRV-18]).
+    pub fn ice(&self) -> Value {
+        Map::new().with("servers", self.config.ice.clone()).into()
     }
 }
 

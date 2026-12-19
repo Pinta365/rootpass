@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 /// Prefixes only rootpass defines; rootcard's own (CRY, DS, IMP, CNV, …) are referenced too and not checked here.
 const OWN: &[&str] = &[
-    "CLI", "DEV", "ENR", "EXP", "FLD", "HED", "ITM", "KIT", "LIM", "PAD", "RC", "ROT", "SRV", "TOT", "UNL",
+    "CLI", "DEV", "ENR", "EXP", "FLD", "HED", "ITM", "KIT", "LIM", "PAD", "PER", "RC", "ROT", "SRV", "TOT", "UNL",
 ];
 
 fn ids(text: &str, defined: bool) -> Vec<String> {

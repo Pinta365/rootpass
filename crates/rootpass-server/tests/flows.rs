@@ -431,6 +431,33 @@ fn rotation() {
     let epochs = v.as_object().unwrap().get("epochs").unwrap().as_array().unwrap();
     assert_eq!(epochs.len(), 1);
     assert_eq!(rootpass::head::EpochRecord::from_value(&epochs[0]).unwrap().epoch, 2);
+
+    // [SRV-6] [SRV-16]: a rotated store uploaded to a server that lacks it (after direct sync) needs its epoch
+    // records chained from epoch 2; without them, or with a broken chain, it is refused.
+    let recs2 = store.rotate(&[], &recs, &mut t.rng).unwrap();
+    store.commit(&mut t.rng).unwrap();
+    let mut fresh = T::new(b"server-rotation-again");
+    let (_, v) = fresh.register(&who, &dev);
+    let token2 = str_of(&v, "token").to_string();
+    let e2 = epochs[0].clone();
+    let body = |epochs: Vec<Value>| {
+        let mut m = put_body(&store, &recs2).as_object().unwrap().clone();
+        m.insert("epochs", epochs.into());
+        Value::from(m)
+    };
+    let (s, v) = fresh.call("PUT", &path, Some(&token2), Some(put_body(&store, &recs2)));
+    assert_eq!((s, code(&v)), (400, "bad_rotation"));
+    let mut broken = e2.as_object().unwrap().clone();
+    broken.insert("sig", base64url_encode(&[1u8; 64]).into());
+    let (s, v) = fresh.call("PUT", &path, Some(&token2), Some(body(vec![broken.into()])));
+    assert_eq!((s, code(&v)), (400, "bad_rotation"));
+    let (s, v) = fresh.call("PUT", &path, Some(&token2), Some(body(vec![e2])));
+    assert_eq!(s, 200, "{v:?}");
+    let (_, v) = fresh.call("GET", &path, Some(&token2), None);
+    assert_eq!(
+        v.as_object().unwrap().get("epochs").unwrap().as_array().unwrap().len(),
+        2
+    );
 }
 
 /// [SRV-8]: a mailbox holds one message for 10 minutes, per identity, and is emptied when read.
@@ -521,4 +548,136 @@ fn new_instance_drops_devices() {
     // A proof by the old instance's key, with the old log, is checked against the newest log → stale_version.
     let (s, v) = t.register(&who, &a);
     assert_eq!((s, code(&v)), (400, "stale_version"));
+}
+
+/// [SRV-16]: the sync mode; `direct` needs an empty identity and then refuses head writes; it survives a restart and
+/// a state file without a mode loads as `copy`.
+#[test]
+fn direct_mode() {
+    let mut t = T::new(b"server-direct");
+    let who = identity(&mut t.rng);
+    let (dev, _) = device(&mut t.rng, &who.account);
+    let (_, v) = t.register(&who, &dev);
+    let token = str_of(&v, "token").to_string();
+    let (s, v) = t.call("GET", "/v0/settings", Some(&token), None);
+    assert_eq!((s, str_of(&v, "mode")), (200, "copy"));
+    let direct: Value = Map::new().with("mode", "direct").into();
+    let copy: Value = Map::new().with("mode", "copy").into();
+    let (s, v) = t.call("PUT", "/v0/settings", Some(&token), Some(direct.clone()));
+    assert_eq!((s, str_of(&v, "mode")), (200, "direct"));
+    let bad: Value = Map::new().with("mode", "relay").into();
+    assert_eq!(t.call("PUT", "/v0/settings", Some(&token), Some(bad)).0, 400);
+    assert_eq!(t.call("GET", "/v0/settings", None, None).0, 401);
+
+    let store = OpenStore::create(&who.account, "Personal", &dev, "Laptop", false, None, T0, &mut t.rng).unwrap();
+    let path = format!("/v0/stores/{}", base64url_encode(&store.head().store));
+    let (s, v) = t.call("PUT", &path, Some(&token), Some(put_body(&store, &[])));
+    assert_eq!((s, code(&v)), (409, "direct"));
+    assert!(t.server.state.identities[&who.account].stores.is_empty());
+
+    // The mode is durable; a file from before [SRV-16] means copy.
+    let saved = t.server.state.to_value();
+    let loaded = State::from_value(&saved).unwrap();
+    assert_eq!(loaded.identities[&who.account].mode, rootpass_server::Mode::Direct);
+    let text = String::from_utf8(canonical(&saved))
+        .unwrap()
+        .replace(",\"mode\":\"direct\"", "");
+    let old = State::from_value(&parse_json(text.as_bytes()).unwrap()).unwrap();
+    assert_eq!(old.identities[&who.account].mode, rootpass_server::Mode::Copy);
+
+    // Back to copy, upload, and direct is refused while a store is held.
+    assert_eq!(t.call("PUT", "/v0/settings", Some(&token), Some(copy)).0, 200);
+    assert_eq!(t.call("PUT", &path, Some(&token), Some(put_body(&store, &[]))).0, 200);
+    let (s, v) = t.call("PUT", "/v0/settings", Some(&token), Some(direct));
+    assert_eq!((s, code(&v)), (409, "not_empty"));
+}
+
+/// [SRV-17] [SRV-18]: signals between registered devices of one identity, held briefly and handed out once; the
+/// operator's ICE servers.
+#[test]
+fn signals() {
+    let mut t = T::new(b"server-signals");
+    t.server.config.ice = vec![Map::new().with("urls", "stun:stun.example:3478").into()];
+    let who = identity(&mut t.rng);
+    let (a, _) = device(&mut t.rng, &who.account);
+    let (b, _) = device(&mut t.rng, &who.account);
+    let (stranger, _) = device(&mut t.rng, &who.account);
+    let (_, v) = t.register(&who, &a);
+    let ta = str_of(&v, "token").to_string();
+    let (_, v) = t.register(&who, &b);
+    let tb = str_of(&v, "token").to_string();
+    let to_b = format!("/v0/signals/{}", base64url_encode(&b.id));
+    let msg = |m: &[u8]| -> Value { Map::new().with("msg", base64url_encode(m)).into() };
+
+    assert_eq!(t.call("POST", &to_b, Some(&ta), Some(msg(b"offer"))).0, 200);
+    let (s, v) = t.call("GET", "/v0/signals", Some(&tb), None);
+    assert_eq!(s, 200);
+    let list = v.as_object().unwrap().get("signals").unwrap().as_array().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(str_of(&list[0], "from"), base64url_encode(&a.id));
+    assert_eq!(str_of(&list[0], "msg"), base64url_encode(b"offer"));
+    // Handed out once; nothing for the sender.
+    let (_, v) = t.call("GET", "/v0/signals", Some(&tb), None);
+    assert!(
+        v.as_object()
+            .unwrap()
+            .get("signals")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let (_, v) = t.call("GET", "/v0/signals", Some(&ta), None);
+    assert!(
+        v.as_object()
+            .unwrap()
+            .get("signals")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    // Not to oneself, not to an unregistered device, not too large, not unlimited, not without a session.
+    let to_a = format!("/v0/signals/{}", base64url_encode(&a.id));
+    assert_eq!(t.call("POST", &to_a, Some(&ta), Some(msg(b"x"))).0, 404);
+    let to_stranger = format!("/v0/signals/{}", base64url_encode(&stranger.id));
+    assert_eq!(t.call("POST", &to_stranger, Some(&ta), Some(msg(b"x"))).0, 404);
+    let big = vec![0u8; rootpass::peer::SIGNAL_LIMIT + 1];
+    assert_eq!(t.call("POST", &to_b, Some(&ta), Some(msg(&big))).0, 413);
+    assert_eq!(t.call("POST", &to_b, None, Some(msg(b"x"))).0, 401);
+    for _ in 0..rootpass_server::SIGNAL_QUEUE {
+        assert_eq!(t.call("POST", &to_b, Some(&ta), Some(msg(b"x"))).0, 200);
+    }
+    let (s, v) = t.call("POST", &to_b, Some(&ta), Some(msg(b"x")));
+    assert_eq!((s, code(&v)), (429, "rate_limited"));
+    // Expired signals are gone; signals are never written to the state file.
+    assert!(
+        !String::from_utf8(canonical(&t.server.state.to_value()))
+            .unwrap()
+            .contains("signals")
+    );
+    t.now += rootpass_server::SIGNAL_SECONDS;
+    let (_, v) = t.call("GET", "/v0/signals", Some(&tb), None);
+    assert!(
+        v.as_object()
+            .unwrap()
+            .get("signals")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    // A removed device loses its queue.
+    assert_eq!(t.call("POST", &to_b, Some(&ta), Some(msg(b"x"))).0, 200);
+    let remove = format!("/v0/devices/{}/remove", base64url_encode(&b.id));
+    assert_eq!(t.call("POST", &remove, Some(&ta), Some(Map::new().into())).0, 200);
+    assert!(t.server.state.signals.is_empty());
+
+    let (s, v) = t.call("GET", "/v0/ice", Some(&ta), None);
+    assert_eq!(s, 200);
+    let servers = v.as_object().unwrap().get("servers").unwrap().as_array().unwrap();
+    assert_eq!(str_of(&servers[0], "urls"), "stun:stun.example:3478");
+    assert_eq!(t.call("GET", "/v0/ice", None, None).0, 401);
 }
