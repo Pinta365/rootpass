@@ -149,6 +149,8 @@ $('signin').addEventListener('submit', async (ev) => {
     status('Creating this device\'s passkey…');
     const { device, meta } = await setUpDevice({ account: session.account, r, label: f.get('label'), strict: f.get('strict') });
     await db.put('meta', 'identity', { account: session.account, handle: f.get('handle'), home: session.home });
+    // [RC-6]: the rootcard log and instance this device was confirmed in, with the password just entered.
+    await db.put('meta', 'rootcard', { events: session.log(), instance: session.instance(), at: now() });
 
     if (f.get('mode') === 'recover') {
       const kit = f.get('kit').trim();

@@ -3,7 +3,8 @@
 // ([FLD-4]).
 import { loadCore, random } from './core.js';
 import { b64, unlockDevice, unb64 } from './device.js';
-import { signIn } from './rootcard-client.js';
+import { compareLogs, fetchLog, signIn } from './rootcard-client.js';
+import { REASONS, passwordReason } from './instance.js';
 import { generatePassword } from './generator.js';
 import { TYPES, buildItem, compare, extraFields, firstUrl, isConflict, matches, noteIsSecret } from './items.js';
 import { fieldValues, itemMatches, originOf } from './autofill.js';
@@ -279,15 +280,54 @@ async function commit() {
   if (head) await db.put('heads', storeId, head);
 }
 
+let rcSession; // the rootcard session of an unlock that asked for the password, until the device is confirmed
+
 async function readR() {
-  // Strict mode ([UNL-2]): R from the rootcard vault with the rootcard password.
+  // [UNL-2] strict mode, or the password is due ([RC-6], [UNL-3]): R from the rootcard vault with the password.
   const identity = await db.get('meta', 'identity');
   const s = await signIn({ base: identity.home, handle: identity.handle, password: $('unlock').password.value });
   $('unlock').password.value = '';
+  rcSession = s;
+  return core.seedFromValue(JSON.stringify(s.seedValue()));
+}
+
+// [RC-6], [UNL-3]: whether this unlock needs the rootcard password. Online, the identity's log is fetched from its
+// home and compared with the one this device confirmed; offline, only the interval applies.
+async function passwordDue() {
+  const meta = await db.get('meta', 'device');
+  if (meta?.strict) return undefined; // strict mode asks every time anyway
+  const identity = await db.get('meta', 'identity');
+  const confirmed = await db.get('meta', 'rootcard');
+  let relation;
+  let instance;
   try {
-    return core.seedFromValue(JSON.stringify(s.seedValue()));
+    const fresh = await fetchLog({ base: identity.home, account: identity.account });
+    instance = fresh.state.instance?.hash;
+    relation = confirmed?.events ? await compareLogs(confirmed.events, fresh.events) : undefined;
+  } catch {
+    // Offline or the home is unreachable: [UNL-1] step 3 applies only when online.
+  }
+  return passwordReason({ confirmed, relation, instance, now: now() });
+}
+
+// After the password: record the confirmation and, after a new instance, register the device at the sync server
+// again with a rootcard proof ([SRV-4]).
+async function confirmDevice(reason) {
+  const s = rcSession;
+  rcSession = undefined;
+  if (!s) return;
+  try {
+    await db.put('meta', 'rootcard', { events: s.log(), instance: s.instance(), at: now() });
+    const identity = await db.get('meta', 'identity');
+    if (s.home !== identity.home) await db.put('meta', 'identity', { ...identity, home: s.home });
+    const cfg = await db.get('meta', 'sync');
+    if (cfg?.registered && (reason === 'instance' || reason === 'fork')) {
+      const reg = server(cfg.url);
+      await reg.register(s, device);
+      api = reg;
+    }
   } finally {
-    await s.close();
+    await s.close().catch(() => {});
   }
 }
 
@@ -296,7 +336,16 @@ $('unlock').addEventListener('submit', async (ev) => {
   core = await loadCore();
   try {
     status('Unlocking…');
-    ({ device } = await unlockDevice(readR));
+    const reason = await passwordDue();
+    if (reason && !$('unlock').password.value) {
+      $('strict-pw').hidden = false;
+      $('unlock').password.focus();
+      status(REASONS[reason]);
+      return;
+    }
+    ({ device } = await unlockDevice(readR, { forceR: !!reason }));
+    await confirmDevice(reason);
+    if (!(await db.get('meta', 'device')).strict) $('strict-pw').hidden = true;
     const heads = await db.all('heads');
     if (heads.length === 0) throw new Error('no store');
     store = core.Store.open(heads[0], device); // [UNL-1] step 4
@@ -316,6 +365,8 @@ $('unlock').addEventListener('submit', async (ev) => {
     await showBackup();
     scheduleSync(0);
   } catch (e) {
+    await rcSession?.close().catch(() => {});
+    rcSession = undefined;
     lock();
     status(`Unlock failed: ${e.message}`);
   }

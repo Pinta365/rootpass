@@ -83,6 +83,14 @@ The spec comes before the code, and no real passwords go in before an external r
      HMAC; the extension adds a key or link, makes a new key, shows the live code, copies it and fills it from the
      popup into a code field of a matching page; RFC 6238 vectors through WebCrypto
    - [x] Card and identity fill from the popup ([CLI-10]): https top frames only, by autofill token or field name
+   - [x] Instance changes and re-entry in the extension ([RC-6], [UNL-3]): the verified rootcard log is kept from setup;
+     at unlock a new instance, a fork, an unconfirmed device or 30 days ask for the rootcard password, which re-reads
+     `R`, checks the pin and registers the device at the server again after a new instance ([SRV-4]); tested end to end
+   - [x] Rule audit before the review: every rule id referenced exists and is defined once ([CNV-2]); fresh wraps
+     ([HED-9]); manifest, CSP and no remote code ([CLI-2], [CLI-6]); text-only display ([ITM-5]); hidden secrets
+     ([FLD-4]). Rules still checked by review rather than tests: [CLI-4] (clipboard timer), [CRY-3] (key use counts),
+     [IMP-1] (erasure, AR-P10), [EXP-2] (reminder UI), [DEV-4] (Android Keystore, see docs/ANDROID.md); [EXP-3]
+     (plaintext export) and [RC-5], [ROT-3], [KIT-4] (kit replacement) are not built yet
    - [x] Kit recovery recovers the stores the kit opens and counts the others instead of failing
    - [x] Per-rule accept and reject vectors (SPEC §16, `spec/vectors/reject.json`); they found that opening a store
      reported a changed body as `unlock_failed` instead of `bad_body` ([HED-10]), now fixed

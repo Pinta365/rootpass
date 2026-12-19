@@ -25,6 +25,20 @@ function caller(base) {
 }
 
 /**
+ * Fetch and verify the identity's public rootcard log from `base` (rootcard [FET-1]) without signing in, for the
+ * instance check at unlock ([RC-6]). Returns `{ events, state }`.
+ */
+export async function fetchLog({ base, account, realm = 'global' }) {
+  const { events } = await caller(base)('GET', `/id/${account}/log`);
+  const state = await rc.verifyLog(events, { realms: [realm], now: now() });
+  if (state.account !== account) throw new rc.RootcardError('account_mismatch');
+  return { events, state };
+}
+
+/** How a fetched log relates to a stored one (rootcard [VER-4]): 'same', 'newer', 'older' or 'fork'. */
+export const compareLogs = (stored, fetched) => rc.compareLogs(stored, fetched);
+
+/**
  * Sign in with a handle and the rootcard password: verify the log, fetch the vault with a lock proof, unlock it and log
  * in at the home (rootcard [FET-1], [VLT-8], [LGN-1]). `lockLabel` picks a password slot; the first one otherwise.
  * Returns a session that holds the account key: call `close()` as soon as R is read or written ([RC-7]).
@@ -75,6 +89,10 @@ export async function signIn({ base, handle, password, realm = 'global', lockLab
     /** The verified rootcard log, for the sync server ([SRV-3]). */
     log() {
       return events;
+    },
+    /** The hash of the current rootcard instance ([RC-6]). */
+    instance() {
+      return state.instance.hash;
     },
     /** An account proof for the sync server ([SRV-3]): `challenge` raw bytes, `recipient` the server's origin. */
     async prove(challenge, recipient) {

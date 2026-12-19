@@ -13,7 +13,7 @@ use rootpass::device::DeviceKeys;
 use rootpass::head::{EpochRecord, Head};
 use rootpass::item::ItemRecord;
 use rootpass::store::{NewDevice, OpenStore};
-use rootpass::{enroll, export, import, kit, pad, seed};
+use rootpass::{enroll, export, import, kit, pad, seed, totp};
 
 const NOW: i64 = 1_800_000_000;
 const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../spec/vectors/reject.json");
@@ -500,6 +500,64 @@ fn generate() -> Value {
         Some("bad_import"),
     ));
 
+    let ti = |text: &str| Map::new().with("text", text);
+    v.push(vector(
+        "a TOTP URI",
+        "totp_parse",
+        &["TOT-1"],
+        ti("otpauth://totp/Example:alice?secret=JBSWY3DPEHPK3PXP&issuer=Example"),
+        None,
+    ));
+    v.push(vector(
+        "a bare setup key",
+        "totp_parse",
+        &["TOT-1"],
+        ti("jbsw y3dp ehpk 3pxp"),
+        None,
+    ));
+    for (name, text) in [
+        ("an HOTP URI", "otpauth://hotp/x?secret=JBSWY3DP&counter=1"),
+        ("no secret", "otpauth://totp/x?issuer=a"),
+        (
+            "a repeated parameter",
+            "otpauth://totp/x?secret=JBSWY3DP&secret=JBSWY3DP",
+        ),
+        ("five digits", "otpauth://totp/x?secret=JBSWY3DP&digits=5"),
+        ("a period over 300 s", "otpauth://totp/x?secret=JBSWY3DP&period=301"),
+        ("an unknown hash", "otpauth://totp/x?secret=JBSWY3DP&algorithm=MD5"),
+        ("a character outside base32", "otpauth://totp/x?secret=JBSWY3D1"),
+    ] {
+        v.push(vector(name, "totp_parse", &["TOT-1"], ti(text), Some("bad_totp")));
+    }
+    let tc = |mac: &str, digits: i64| {
+        Map::new()
+            .with("mac", mac)
+            .with("algorithm", "SHA1")
+            .with("digits", digits)
+    };
+    let mac1 = "75a48a19d4cbe100644e8ac1397eea747a2d33ab";
+    v.push(vector(
+        "RFC 4226 counter 1, 6 digits: 287082",
+        "totp_code",
+        &["TOT-2"],
+        tc(mac1, 6).with("code", "287082"),
+        None,
+    ));
+    v.push(vector(
+        "RFC 4226 counter 1, 8 digits: 94287082",
+        "totp_code",
+        &["TOT-2"],
+        tc(mac1, 8).with("code", "94287082"),
+        None,
+    ));
+    v.push(vector(
+        "an HMAC of the wrong length",
+        "totp_code",
+        &["TOT-2"],
+        tc(&mac1[..38], 6),
+        Some("bad_totp"),
+    ));
+
     Map::new()
         .with("v", 1i64)
         .with("description", "Accept and reject vectors per rule (SPEC §16)")
@@ -561,6 +619,18 @@ fn run(op: &str, m: &Map) -> Result<(), &'static str> {
         "parse_code" => enroll::parse_code(s(m, "text")).map(drop),
         "export_parse" => export::parse(s(m, "file").as_bytes(), account).map(drop),
         "import_parse" => import::parse(s(m, "file").as_bytes(), NOW).map(drop),
+        "totp_parse" => totp::parse(s(m, "text")).map(drop),
+        "totp_code" => {
+            let mac = hex_decode(s(m, "mac")).unwrap();
+            let digits = m.get("digits").and_then(Value::as_int).unwrap() as u32;
+            totp::code(&mac, totp::Algorithm::Sha1, digits).and_then(|c| {
+                if m.get("code").and_then(Value::as_str).is_none_or(|want| want == c) {
+                    Ok(())
+                } else {
+                    Err(rootpass::Error::BadTotp)
+                }
+            })
+        }
         _ => panic!("unknown op {op}"),
     };
     r.map_err(|e| e.code())
