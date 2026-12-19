@@ -437,8 +437,8 @@ Enrollment adds a device's entry to every store. It needs an enrolled, unlocked 
 device (the **applicant**), and a channel the user controls between them.
 
 - **[ENR-1]** The applicant first obtains `R` with the rootcard password ([RC-2]) and derives its keys ([DEV-5]).
-- **[ENR-2]** One of the two devices shows an **enrollment code** `t`, 16 random bytes, as a QR code and as 26 Crockford
-  base32 characters; the user scans it or types it on the other device. `t` is valid for one enrollment and at most
+- **[ENR-2]** One of the two devices shows an **enrollment code** `t`, 16 random bytes, as 26 Crockford base32
+  characters (and MAY show it as a QR code too); the user types it, or scans it, on the other device. `t` is valid for one enrollment and at most
   10 minutes.
 - **[ENR-3]** The applicant sends the **enrollment request** `{ "v": 1, "account": …, "device": …, "box": …, "auth": …,
   "label": …, "weak"?: true }`, encrypted with `AES-256-GCM(HKDF(t, "", frame("rootpass/enroll/key/v1", canonical({ "account": … }))),
@@ -833,8 +833,11 @@ the file alone. A second implementation passes both files.
    strict mode ([UNL-2]) is offered for users who want the password at every unlock.
 2. **Re-entry interval.** *Decided (2026-12-19):* 30 days by default and as the maximum; shorter only by the user's
    choice ([UNL-3]).
-3. **Enrollment without a server** in local-only mode: a request in a QR code shown by the applicant and scanned by the
-   approver works only when the approver has a camera.
+3. **Enrollment without a server.** *Decided (2026-12-19):* not in v1. In local-only mode a second device is set up
+   from an export file, the rootcard password and the kit ([UNL-4]), which already works without a server or a camera;
+   enrollment by code needs a server's mailbox ([ENR-3]). Showing and scanning the code as a QR code is left for later:
+   it needs a QR encoder in the extension and a camera library in the Android app, and the 26-character code works
+   without either.
 4. **Concurrent edits.** *Decided (owner, 2026-12-18):* the later edit wins and the other is kept as a visibly marked
    conflict copy ([CLI-8], [FLD-6]).
 5. **Quotas and retention.** *Decided (2026-12-19):* quotas are the operator's setting, by default 16 stores and
