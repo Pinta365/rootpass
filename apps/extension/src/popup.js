@@ -2,19 +2,23 @@
 // match the current tab, and a fill runs only when the user picks one here ([CLI-5], [CLI-10], [TOT-2]), through activeTab in the tab's top frame or a frame of its origin.
 import { loadCore } from './core.js';
 import { get } from './db.js';
+import { ERROR } from './ui.js';
 import { capturePage, fillCode, fillFields, fillPage, originOf } from './autofill.js';
 
 const status = document.getElementById('status');
+// Messages that report a failure show as an error banner.
+new MutationObserver(() => status.classList.toggle('error', ERROR.test(status.textContent))).observe(status, { childList: true });
 const list = document.getElementById('matches');
 const others = document.getElementById('others');
 const openPage = (page) => chrome.tabs.create({ url: chrome.runtime.getURL(`src/${page}`) });
 const ask = (msg) => chrome.runtime.sendMessage(msg).catch(() => undefined);
 
-function addButton(text, onClick) {
+function addButton(text, onClick, cls) {
   const b = document.createElement('button');
   b.textContent = text;
+  if (cls) b.className = cls;
   b.addEventListener('click', onClick);
-  list.after(b);
+  document.getElementById('actions').append(b);
 }
 
 try {
@@ -22,9 +26,9 @@ try {
   const device = await get('meta', 'device');
   if (!device) {
     status.textContent = 'Not set up yet.';
-    addButton('Set up', () => openPage('setup.html'));
+    addButton('Set up', () => openPage('setup.html'), 'primary');
   } else {
-    addButton('Open rootpass', () => openPage('vault.html'));
+    addButton('Open rootpass', () => openPage('vault.html'), 'primary');
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     const origin = originOf(tab?.url ?? '');
     const found = origin ? await ask({ kind: 'matches', url: tab.url }) : undefined;
@@ -113,4 +117,5 @@ try {
   }
 } catch (e) {
   status.textContent = `The core did not load (${e.message}).`;
+  status.className = 'error';
 }

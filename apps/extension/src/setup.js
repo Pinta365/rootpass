@@ -1,4 +1,5 @@
 import { loadCore, random } from './core.js';
+import { ERROR } from './ui.js';
 import { signIn } from './rootcard-client.js';
 import { setUpDevice } from './device.js';
 import { PRF_HELP } from './prf.js';
@@ -10,7 +11,10 @@ import { canonicalString } from './vendor/rootcard/src/index.js';
 import { qrMatrix, qrSvg } from './qr.js';
 
 const $ = (id) => document.getElementById(id);
-const status = (t) => { $('status').textContent = t; };
+const status = (t) => {
+  $('status').textContent = t;
+  $('status').classList.toggle('error', ERROR.test(t));
+};
 const now = () => Math.floor(Date.now() / 1000);
 
 for (const r of document.querySelectorAll('input[name=mode]')) {

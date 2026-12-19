@@ -2,6 +2,7 @@
 // and on demand; the keeper (keeper.js) keeps the device unlocked for the popup until its own idle time ([CLI-3]). Values are shown as text only ([ITM-5]); secrets are hidden until revealed
 // ([FLD-4]).
 import { loadCore, random } from './core.js';
+import { ERROR } from './ui.js';
 import { b64, unlockDevice, unb64 } from './device.js';
 import { compareLogs, fetchLog, signIn } from './rootcard-client.js';
 import { REASONS, passwordReason } from './instance.js';
@@ -21,7 +22,10 @@ import * as db from './db.js';
 import { canonicalString } from './vendor/rootcard/src/index.js';
 
 const $ = (id) => document.getElementById(id);
-const status = (t) => { $('status').textContent = t; };
+const status = (t) => {
+  $('status').textContent = t;
+  $('status').classList.toggle('error', ERROR.test(t));
+};
 const now = () => Math.floor(Date.now() / 1000);
 const CLIPBOARD_MS = 30_000;
 

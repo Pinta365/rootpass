@@ -1,8 +1,13 @@
 <!doctype html>
 <meta charset="utf-8">
 <title>rootpass: WebAuthn PRF check</title>
-<h1>WebAuthn PRF check</h1>
-<p>Checks that a passkey with the PRF extension works from this extension page ([DEV-2]). Nothing is stored.</p>
-<button id="run">Run check</button>
-<pre id="out"></pre>
+<link rel="stylesheet" href="style.css">
+<main>
+  <header class="brand"><img src="../icons/icon-48.png" alt=""><h1>WebAuthn PRF check</h1></header>
+  <section class="card">
+    <p>Checks that a passkey with the PRF extension works from this extension page ([DEV-2]). Nothing is stored.</p>
+    <button id="run" class="primary">Run check</button>
+    <pre id="out"></pre>
+  </section>
+</main>
 <script type="module" src="prf-check.js"></script>
