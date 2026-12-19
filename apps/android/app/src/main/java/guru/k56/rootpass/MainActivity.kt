@@ -952,6 +952,16 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
         Banner(error, Tone.ERROR)
         StatusText(status)
 
+        SectionCard("Autofill") {
+            val afm = activity.getSystemService(AutofillManager::class.java)
+            Text(if (afm?.hasEnabledAutofillServices() == true) "Rootpass is the autofill service." else "Choose Rootpass as the autofill service to fill logins in apps and browsers.")
+            if (afm?.hasEnabledAutofillServices() != true) {
+                OutlinedButton(onClick = {
+                    activity.startActivity(Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, Uri.fromParts("package", activity.packageName, null)))
+                }) { Text("Turn on autofill") }
+            }
+        }
+
         SectionCard("Sync") {
             if (registered) {
                 val host = cfg?.optString("url")?.removePrefix("https://")
@@ -1163,15 +1173,6 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
             })
         }
 
-        SectionCard("Autofill") {
-            val afm = activity.getSystemService(AutofillManager::class.java)
-            Text(if (afm?.hasEnabledAutofillServices() == true) "Rootpass is the autofill service." else "Choose Rootpass as the autofill service to fill logins in apps and browsers.")
-            if (afm?.hasEnabledAutofillServices() != true) {
-                OutlinedButton(onClick = {
-                    activity.startActivity(Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, Uri.fromParts("package", activity.packageName, null)))
-                }) { Text("Turn on autofill") }
-            }
-        }
         val shown = newKit
         if (shown != null) {
             KitConfirm(shown, title = "Your new emergency kit", failed = "Could not replace the kit", cancel = {
