@@ -828,7 +828,12 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
 
         SectionCard("Sync") {
             if (registered) {
-                Text("On. Your devices keep each other up to date through ${cfg?.optString("url")?.removePrefix("https://")}, which only sees encrypted data.")
+                val host = cfg?.optString("url")?.removePrefix("https://")
+                if (cfg?.optString("mode") == "direct") {
+                    Text("On, directly between your devices while they are unlocked. $host only introduces them and keeps no copy.")
+                } else {
+                    Text("On. Your devices keep each other up to date through $host, which only sees encrypted data.")
+                }
                 if (Vault.syncState.isNotEmpty()) {
                     Text(Vault.syncState, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

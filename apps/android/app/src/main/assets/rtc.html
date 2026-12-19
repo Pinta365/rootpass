@@ -1,0 +1,85 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'">
+<script>
+// WebRTC for direct sync (SPEC §11.5), run in a hidden WebView by Rtc.kt. This page only moves bytes: it makes and
+// takes session descriptions and carries data-channel frames. Signing and checking the descriptions ([PER-1]), the
+// link protocol ([PER-2]) and every store check are done by the app. It loads nothing and talks only over the message
+// port the app hands it.
+'use strict';
+const GATHER_MS = 4000;
+const conns = new Map(); // cid → { pc, ch }
+let port;
+
+const send = (m) => port.postMessage(JSON.stringify(m));
+const b64 = (u8) => { let s = ''; for (const x of u8) s += String.fromCharCode(x); return btoa(s); };
+const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+
+function gathered(pc) {
+  if (pc.iceGatheringState === 'complete') return Promise.resolve();
+  return new Promise((resolve) => {
+    pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') resolve(); });
+    setTimeout(resolve, GATHER_MS);
+  });
+}
+
+function wire(cid, ch) {
+  const c = conns.get(cid);
+  if (!c) { ch.close(); return; }
+  c.ch = ch;
+  ch.binaryType = 'arraybuffer';
+  ch.addEventListener('open', () => send({ ev: 'open', cid, label: ch.label }));
+  ch.addEventListener('message', (e) => {
+    if (e.data instanceof ArrayBuffer) send({ ev: 'data', cid, data: b64(new Uint8Array(e.data)) });
+  });
+  ch.addEventListener('close', () => close(cid));
+  if (ch.readyState === 'open') send({ ev: 'open', cid, label: ch.label });
+}
+
+function close(cid) {
+  const c = conns.get(cid);
+  if (!c) return;
+  conns.delete(cid);
+  try { c.ch?.close(); } catch {}
+  try { c.pc.close(); } catch {}
+  send({ ev: 'closed', cid });
+}
+
+async function handle(m) {
+  const { op, cid } = m;
+  try {
+    if (op === 'offer') {
+      const pc = new RTCPeerConnection({ iceServers: m.ice ?? [] });
+      conns.set(cid, { pc });
+      wire(cid, pc.createDataChannel('rootpass/1', { ordered: true }));
+      await pc.setLocalDescription(await pc.createOffer());
+      await gathered(pc);
+      send({ ev: 'sdp', cid, sdp: pc.localDescription.sdp });
+    } else if (op === 'answer') {
+      const pc = new RTCPeerConnection({ iceServers: m.ice ?? [] });
+      conns.set(cid, { pc });
+      pc.addEventListener('datachannel', (e) => wire(cid, e.channel), { once: true });
+      await pc.setRemoteDescription({ type: 'offer', sdp: m.sdp });
+      await pc.setLocalDescription(await pc.createAnswer());
+      await gathered(pc);
+      send({ ev: 'sdp', cid, sdp: pc.localDescription.sdp });
+    } else if (op === 'accept') {
+      await conns.get(cid).pc.setRemoteDescription({ type: 'answer', sdp: m.sdp });
+    } else if (op === 'send') {
+      conns.get(cid).ch.send(unb64(m.data));
+    } else if (op === 'close') {
+      close(cid);
+    }
+  } catch (e) {
+    send({ ev: 'error', cid, msg: String(e && e.name || e) });
+    close(cid);
+  }
+}
+
+window.addEventListener('message', (e) => {
+  if (port || e.data !== 'rootpass-rtc' || e.ports.length !== 1) return;
+  port = e.ports[0];
+  port.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch { return; } handle(m); };
+  send({ ev: 'ready' });
+});
+</script>

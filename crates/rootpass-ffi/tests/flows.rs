@@ -337,3 +337,50 @@ fn totp_through_the_binding() {
     let made = totp_generate("Shop".into(), "me".into()).unwrap();
     assert_eq!(totp_secret(made).unwrap().len(), 20);
 }
+
+#[test]
+fn signals_for_direct_sync() {
+    let account = identity().state.account;
+    let r = seed_generate().unwrap();
+    let a = Device::create(r.clone(), vec![1; 32], account.clone()).unwrap();
+    let b = Device::create(r, vec![2; 32], account.clone()).unwrap();
+    let (a_id, b_id) = (a.id().unwrap(), b.id().unwrap());
+    let sid = vec![9u8; 16];
+    let msg = a
+        .sign_signal(
+            account.clone(),
+            b_id.clone(),
+            sid.clone(),
+            "offer".into(),
+            "v=0".into(),
+            NOW,
+        )
+        .unwrap();
+    let key = format!(
+        "ed25519:{}",
+        rootcard::encoding::base64url_encode(&a.auth_public().unwrap())
+    );
+    let peers = format!(r#"{{"{}":"{key}"}}"#, rootcard::encoding::base64url_encode(&a_id));
+    let got = verify_signal(msg.clone(), account.clone(), b_id.clone(), NOW + 5, peers.clone()).unwrap();
+    let v = parse_json(got.as_bytes()).unwrap();
+    let m = v.as_object().unwrap();
+    assert_eq!(m.get("kind").unwrap().as_str(), Some("offer"));
+    assert_eq!(m.get("sdp").unwrap().as_str(), Some("v=0"));
+    // Not for us, too old, from a device we do not trust, or a bad kind.
+    assert_eq!(
+        code(verify_signal(msg.clone(), account.clone(), a_id, NOW, peers.clone()).unwrap_err()),
+        "bad_signal"
+    );
+    assert_eq!(
+        code(verify_signal(msg.clone(), account.clone(), b_id.clone(), NOW + 600, peers).unwrap_err()),
+        "bad_signal"
+    );
+    assert_eq!(
+        code(verify_signal(msg, account.clone(), b_id.clone(), NOW, "{}".into()).unwrap_err()),
+        "bad_signal"
+    );
+    assert!(
+        a.sign_signal(account, b_id, sid, "hello".into(), String::new(), NOW)
+            .is_err()
+    );
+}

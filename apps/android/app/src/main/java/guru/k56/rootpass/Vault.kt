@@ -20,6 +20,10 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import guru.k56.rootpass.core.CoreException
+import guru.k56.rootpass.peer.Link
+import guru.k56.rootpass.peer.Peers
+import guru.k56.rootpass.peer.Rtc
+import java.util.concurrent.ConcurrentHashMap
 import guru.k56.rootpass.core.compareLogs
 import guru.k56.rootpass.core.Device
 import guru.k56.rootpass.core.Store
@@ -62,7 +66,9 @@ object Vault {
     var storeId: String? = null
         private set
     private var records: MutableMap<String, String> = mutableMapOf()
+    @Volatile
     private var api: SyncServer? = null
+    private lateinit var appContext: Context
 
     /** Decrypted items by id, for the UI. Replaced whole on every change. */
     var items by mutableStateOf<Map<String, JSONObject>>(emptyMap())
@@ -80,6 +86,7 @@ object Vault {
 
     fun init(context: Context) {
         if (::db.isInitialized) return
+        appContext = context.applicationContext
         db = Db(context.applicationContext)
         sync = Sync(db)
     }
@@ -101,6 +108,7 @@ object Vault {
     /** Erase the store key, the device keys and every decrypted item ([CLI-3]). */
     fun lock(message: String = "Locked.") {
         main.removeCallbacks(idle)
+        stopDirect()
         store?.erase()
         store?.destroy()
         device?.erase()
@@ -468,6 +476,11 @@ object Vault {
             return
         }
         if (store == null) return
+        if (refreshMode(cfg) == "direct") {
+            runDirect(cfg)
+            return
+        }
+        stopDirect()
         setSyncState("Syncing…")
         val outcome = withContext(Dispatchers.IO) {
             mutex.withLock {
@@ -503,8 +516,9 @@ object Vault {
                         "The server no longer knows this phone. Connect again with your rootcard password."
                     } else if (e.code == "direct") {
                         // [SRV-16]: another device switched the identity to direct sync; the server keeps no copy.
-                        "Your devices now sync directly with each other, which this app cannot do yet. " +
-                            "Changes made here stay on this phone: export a backup file."
+                        db.put("meta", "sync", cfg.put("mode", "direct").toString())
+                        scheduleSync(0)
+                        "Switching to direct sync…"
                     } else {
                         syncFailed(e.code)
                     }
@@ -527,6 +541,238 @@ object Vault {
             publish()
             setSyncState(outcome)
         }
+    }
+
+    // -- Direct sync (SPEC §11.5, [PER-1]–[PER-4]) ----------------------------------------------------------------------
+
+    @Volatile
+    private var rtc: Rtc? = null
+
+    @Volatile
+    private var net: Peers? = null
+    private val links = ConcurrentHashMap<String, Link>()
+
+    @Volatile
+    private var directRunning = false
+
+    @Volatile
+    private var directAgain = false
+
+    /** The server's mode for this identity ([SRV-16]); offline, the last one known. */
+    private suspend fun refreshMode(cfg: JSONObject): String = withContext(Dispatchers.IO) {
+        try {
+            val mode = serverApi(cfg).call("GET", "/settings").optString("mode", "copy")
+            if (mode != cfg.optString("mode", "copy")) db.put("meta", "sync", cfg.put("mode", mode).toString())
+            mode
+        } catch (_: Exception) {
+            cfg.optString("mode", "copy")
+        }
+    }
+
+    /** The server client that signs in again once if the session ended. */
+    private fun serverApi(cfg: JSONObject) = object : StoreApi {
+        override fun call(method: String, path: String, body: String?): JSONObject = try {
+            session(cfg, false).call(method, path, body)
+        } catch (e: HttpError) {
+            if (e.code != "unauthorized") throw e
+            session(cfg, true).call(method, path, body)
+        }
+    }
+
+    /** [PER-3]: the peers this device trusts are the other devices of its store, with their auth keys. */
+    private fun trusted(): Map<String, String> = try {
+        val s = store
+        val me = device?.id()?.let(::b64)
+        if (s == null || me == null) {
+            emptyMap()
+        } else {
+            val devs = JSONObject(s.body()).getJSONObject("devices")
+            devs.keyList().filter { it != me }.associateWith { devs.getJSONObject(it).getString("auth") }
+        }
+    } catch (_: Exception) {
+        emptyMap()
+    }
+
+    /** Answer a peer's request ([PER-2], [PER-3]); runs on a link's thread. */
+    private fun serve(peer: String, req: JSONObject): JSONObject {
+        if (!mutex.tryLock()) throw SyncError("busy")
+        var changed = false
+        val reply = try {
+            val (s, d, sid) = try {
+                requireOpen()
+            } catch (_: IllegalStateException) {
+                throw SyncError("locked")
+            }
+            if (!JSONObject(s.body()).getJSONObject("devices").has(peer)) throw SyncError("not_enrolled")
+            val t = req.optString("t")
+            if (t == "stores") {
+                val head = JSONObject(s.head())
+                val entry = JSONObject().put("store", sid).put("epoch", head.get("epoch")).put("rev", head.get("rev"))
+                JSONObject().put("stores", JSONArray().put(entry))
+            } else {
+                if (req.optString("store") != sid) throw SyncError("not_found")
+                val account = account() ?: throw SyncError("locked")
+                try {
+                    when (t) {
+                        "get" -> sync.storeReply(s, sid, records)
+                        "put" -> {
+                            val (recs, r) = sync.acceptPut(d, account, sid, s, records, req)
+                            changed = recs !== records
+                            records = recs
+                            r
+                        }
+                        "pull" -> {
+                            val l = links[peer]?.takeUnless { it.closed } ?: throw SyncError("closed")
+                            val res = sync.syncStore(l, d, account, sid, s, records) { store = it }
+                            records = res.records
+                            changed = true
+                            JSONObject().put("outcome", res.outcome)
+                        }
+                        else -> throw SyncError("bad_field")
+                    }
+                } catch (e: CoreException) {
+                    // A core error after the store was handed over leaves it unusable: lock, and unlock to retry.
+                    main.post { lock("Sync failed (${e.code()}), so Rootpass locked to be safe. Unlock to try again.") }
+                    throw e
+                }
+            }
+        } finally {
+            mutex.unlock()
+        }
+        if (changed) {
+            scope.launch {
+                publish()
+                setSyncState("Got changes directly from another device at ${timeNow()}.")
+            }
+        }
+        return reply
+    }
+
+    private fun timeNow() = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date())
+
+    /** Start collecting signals and answering offers; off the main thread. */
+    private fun startDirect(cfg: JSONObject): Peers? {
+        net?.let { return it }
+        val (_, d, _) = try {
+            requireOpen()
+        } catch (_: IllegalStateException) {
+            return null
+        }
+        val account = account() ?: return null
+        val r = rtc ?: Rtc.start(appContext).also { rtc = it }
+        val n = Peers(r, d, account, serverApi(cfg), ::trusted, ::serve) { peer, l ->
+            links.put(peer, l)?.close()
+        }
+        net = n
+        n.start()
+        return n
+    }
+
+    private fun stopDirect() {
+        net?.stop()
+        net = null
+        for (l in links.values) l.close()
+        links.clear()
+        rtc?.destroy()
+        rtc = null
+    }
+
+    private suspend fun runDirect(cfg: JSONObject) {
+        if (directRunning) {
+            directAgain = true
+            return
+        }
+        directRunning = true
+        try {
+            directOnce(cfg)
+        } catch (e: CoreException) {
+            lock("Sync failed (${e.code()}), so Rootpass locked to be safe. Unlock to try again.")
+        } finally {
+            directRunning = false
+        }
+        if (directAgain && store != null) {
+            directAgain = false
+            scheduleSync(0)
+        }
+    }
+
+    private suspend fun directOnce(cfg: JSONObject) {
+        val n = withContext(Dispatchers.IO) {
+            try {
+                startDirect(cfg)
+            } catch (e: SyncError) {
+                null
+            }
+        }
+        if (n == null) {
+            setSyncState("Direct sync needs Android System WebView, which is missing or turned off.")
+            return
+        }
+        val peers = trusted().keys
+        if (peers.isEmpty()) {
+            setSyncState("Directly: no other device yet.")
+            return
+        }
+        setSyncState("Looking for your other devices…")
+        val done = mutableListOf<String>()
+        val away = mutableListOf<String>()
+        for (peer in peers) {
+            var l: Link? = null
+            try {
+                l = withContext(Dispatchers.IO) { n.connect(peer) }
+                links[peer] = l
+                done += syncWithPeer(l)
+            } catch (e: SyncError) {
+                away += e.code()
+            } catch (e: HttpError) {
+                away += e.code
+            } finally {
+                l?.close()
+                if (l != null) links.remove(peer, l)
+            }
+        }
+        val sid = storeId ?: return
+        withContext(Dispatchers.IO) {
+            try {
+                sync.finishRevocations(serverApi(cfg), sid)
+            } catch (_: Exception) {
+            }
+            if (done.isNotEmpty() && away.isEmpty()) sync.finishKit(sid)
+        }
+        // [PER-4]: changes that no device took yet are offered again while unlocked.
+        val dirty = (db.get("meta", "dirty:$sid")?.let(::JSONObject)?.length() ?: 0) > 0
+        if (away.isNotEmpty() && dirty) scheduleSync(30_000)
+        publish()
+        setSyncState(
+            if (done.isNotEmpty()) {
+                "Synced directly with ${done.size} device${if (done.size == 1) "" else "s"} at ${timeNow()}."
+            } else {
+                "Directly: no other device reachable at ${timeNow()}. Devices sync when both are unlocked."
+            },
+        )
+    }
+
+    /** Sync with one peer over an open link: as with a server, and on a fork let the peer merge onto ours ([PER-2]). */
+    private suspend fun syncWithPeer(l: Link): String = withContext(Dispatchers.IO) {
+        val sid = storeId ?: throw SyncError("locked")
+        val stores = l.ask(JSONObject().put("t", "stores")).optJSONArray("stores") ?: JSONArray()
+        if ((0 until stores.length()).none { stores.getJSONObject(it).optString("store") == sid }) return@withContext "not shared"
+        val outcome = mutex.withLock {
+            val (s, d, _) = requireOpen()
+            val account = account() ?: throw SyncError("locked")
+            try {
+                val res = sync.syncStore(l, d, account, sid, s, records) { store = it }
+                records = res.records
+                res.outcome
+            } catch (e: Exception) {
+                val code = if (e is HttpError) e.code else e.code()
+                if (code != "stale" && code != "fork") throw e
+                null
+            }
+        }
+        if (outcome != null) return@withContext outcome
+        l.ask(JSONObject().put("t", "pull").put("store", sid))
+        "merged there"
     }
 
     /** Register this device at a server with the rootcard password ([SRV-3]), then sync. */
@@ -617,8 +863,12 @@ object Vault {
             1L -> "Last backup file: yesterday."
             else -> "Last backup file: $days days ago."
         }
-        if (syncConfig()?.optBoolean("registered") != true && (days == null || days > 30)) {
+        val cfg = syncConfig()
+        if (cfg?.optBoolean("registered") != true && (days == null || days > 30)) {
             s += " Sync is off, so this phone has the only copy: export a backup file now."
+        } else if (cfg?.optString("mode") == "direct" && (days == null || days > 30)) {
+            // [PER-4]: in direct mode no server keeps a copy, and recovery with the kit needs an export file.
+            s += " No server keeps a copy (direct sync): export a backup file now."
         }
         return s
     }

@@ -25,7 +25,7 @@ sh scripts/build-rust.sh                   # the core for arm64 and x86_64, and 
 `ROOTPASS_TEST_IDENTITY` (the output of `cargo run -p rootpass-ffi --example test_identity`) are set, as CI does.
 
 Instrumented tests (`app/src/androidTest`) run on an emulator or a phone with a screen-lock PIN of `1234`:
-`./gradlew connectedDebugAndroidTest`. They check the core through JNA on the device, the Keystore key behind `D`
+`./gradlew connectedDebugAndroidTest`. They check the core through JNA on the device, direct sync's WebRTC between two WebViews, the Keystore key behind `D`
 ([DEV-4]: no export, user verification for every use, the system prompt answered with the PIN) and the setup screen.
 CI's job `android-device` runs them on an API 36 x86_64 emulator. With another PIN only the prompt test fails.
 
@@ -99,5 +99,6 @@ no separate upload key is registered, the bundle is accepted as signed.
 | `DeviceHalf.kt` | `D` under the Keystore key, opened by the system prompt with a `CryptoObject` |
 | `Sync.kt` | rootpassd client and the sync of [CLI-8], a port of the extension's `sync.js` |
 | `Items.kt`, `Totp.kt` | Item fields (docs/ITEMS.md), origin matching ([ITM-4]), generator, TOTP codes |
+| `peer/` | Direct sync ([PER-1]–[PER-4]): WebRTC in a hidden WebView running `assets/rtc.html` (it only moves frames), the link protocol and signals in Kotlin |
 | `autofill/` | Field detection, the Autofill Service, Digital Asset Links for apps, the screen that returns a dataset and the save screen ([CLI-9]) |
 | `Db.kt` | App-private files under `noBackupFilesDir`, replaced atomically; no cloud backup or device transfer |

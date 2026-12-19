@@ -16,8 +16,13 @@ interface AccountProver {
     fun prove(challenge: ByteArray, recipient: String): JSONObject
 }
 
+/** Where a store syncs to: rootpassd, or another device over a direct link ([PER-2]). Errors are [HttpError]s. */
+interface StoreApi {
+    fun call(method: String, path: String, body: String? = null): JSONObject
+}
+
 /** A client for one rootpassd origin ([SRV-11]), like the extension's `server()` in sync.js. */
-class SyncServer(url: String) {
+class SyncServer(url: String) : StoreApi {
     val origin: String = Http.origin(url) ?: throw SyncError("bad_url")
 
     init {
@@ -28,7 +33,7 @@ class SyncServer(url: String) {
 
     val signedIn get() = token != null
 
-    fun call(method: String, path: String, body: String? = null): JSONObject {
+    override fun call(method: String, path: String, body: String?): JSONObject {
         val text = Http.call("$origin/v0$path", method, body, token)
         return if (text.isEmpty()) JSONObject() else JSONObject(text)
     }
@@ -143,7 +148,7 @@ class Sync(private val db: Kv) {
     }
 
     /** Tell the server to forget revoked devices once the rotation is uploaded ([SRV-4]). */
-    fun finishRevocations(api: SyncServer, storeId: String) {
+    fun finishRevocations(api: StoreApi, storeId: String) {
         val key = "revoke:$storeId"
         val list = db.get("meta", key)?.let(::JSONArray) ?: JSONArray()
         for (i in 0 until list.length()) {
@@ -174,7 +179,7 @@ class Sync(private val db: Kv) {
      * [replace]). Returns the records the store lists and the outcome.
      */
     fun syncStore(
-        api: SyncServer,
+        api: StoreApi,
         device: Device,
         account: String,
         storeId: String,
@@ -337,5 +342,71 @@ class Sync(private val db: Kv) {
             return Result(recs, "merged")
         }
         throw SyncError("busy")
+    }
+
+    /** A peer's `get` ([PER-2]): the store as a server would answer it. */
+    fun storeReply(store: Store, storeId: String, records: Map<String, String>): JSONObject {
+        val head = store.head()
+        val recs = JSONArray()
+        for (id in listed(store).keyList()) recs.put(JSONObject(records[id] ?: throw SyncError("incomplete")))
+        return JSONObject().put("head", JSONObject(head)).put("epochs", knownEpochs(storeId, head)).put("records", recs)
+    }
+
+    /**
+     * A peer's `put` ([PER-2]): checked like a server write ([SRV-6], [SRV-7]) against this device's newest head, then
+     * opened and checked record by record ([HED-11]) before it is adopted in place ([HED-3]). Returns the records the
+     * store lists and the reply. → SyncError `stale`, `fork`, `incomplete` and verification codes. On a failed adopt
+     * the store is closed.
+     */
+    fun acceptPut(
+        device: Device,
+        account: String,
+        storeId: String,
+        store: Store,
+        records: MutableMap<String, String>,
+        body: JSONObject,
+    ): Pair<MutableMap<String, String>, JSONObject> {
+        val sentHead = body.getJSONObject("head")
+        val reply = JSONObject().put("rev", sentHead.get("rev"))
+        val local = store.head()
+        val head = canon(sentHead)
+        if (head == local) return records to reply
+        val known = knownEpochs(storeId, local)
+        val list = (0 until known.length()).map { known.getJSONObject(it) }.toMutableList()
+        val sent = body.optJSONArray("epochs") ?: JSONArray()
+        for (i in 0 until sent.length()) {
+            val e = sent.getJSONObject(i)
+            if (list.none { it.getLong("epoch") == e.getLong("epoch") }) list.add(e)
+        }
+        val epochs = canon(JSONArray(list.sortedBy { it.getLong("epoch") }))
+        try {
+            verifyHead(head, local, epochs, account, unb64(storeId))
+        } catch (e: CoreException) {
+            throw SyncError(e.code())
+        }
+        val given = mutableMapOf<String, String>()
+        val rr = body.optJSONArray("records") ?: JSONArray()
+        for (i in 0 until rr.length()) {
+            val r = rr.getJSONObject(i)
+            given[r.getString("id")] = canon(r)
+        }
+        // Check the records with a separate view first ([HED-11]).
+        val probe = Store.open(head, device)
+        val recs = mutableMapOf<String, String>()
+        try {
+            for (id in listed(probe).keyList()) {
+                val r = given[id] ?: records[id]
+                if (r == null || readOr(probe, r) == null) throw SyncError("incomplete")
+                recs[id] = r
+            }
+        } finally {
+            probe.erase()
+            probe.destroy()
+        }
+        store.adopt(head, device, epochs)
+        db.put("epochs", storeId, epochs)
+        saveRecords(storeId, recs)
+        agreed(storeId, head)
+        return recs to reply
     }
 }

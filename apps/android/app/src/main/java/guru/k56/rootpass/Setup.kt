@@ -21,6 +21,9 @@ import guru.k56.rootpass.core.seedGenerate
 import guru.k56.rootpass.core.seedPin
 import guru.k56.rootpass.core.seedToValue
 import guru.k56.rootpass.core.verifyHead
+import guru.k56.rootpass.peer.Link
+import guru.k56.rootpass.peer.Peers
+import guru.k56.rootpass.peer.Rtc
 import java.security.SecureRandom
 
 enum class SetupMode { NEW, JOIN, RECOVER }
@@ -147,7 +150,7 @@ class Setup(private val db: Kv) {
                     }
                     session = null
                     seed.wipe()
-                    val n = join(a, device, account, f.label.trim(), progress, showCode)
+                    val n = join(activity, a, device, account, f.label.trim(), progress, showCode)
                     withContext(Dispatchers.IO) { a.logout() }
                     device.erase()
                     return "Rootpass is set up with $n store${if (n == 1) "" else "s"}."
@@ -203,6 +206,7 @@ class Setup(private val db: Kv) {
      * the code, and wait until a store lists this device.
      */
     private suspend fun join(
+        context: android.content.Context,
         api: SyncServer,
         device: Device,
         account: String,
@@ -219,24 +223,77 @@ class Setup(private val db: Kv) {
         t.wipe()
         progress("Waiting for approval…")
         val deadline = System.currentTimeMillis() + 10 * 60 * 1000
+        var net: Peers? = null
+        var rtc: Rtc? = null
+        val known = java.util.concurrent.ConcurrentHashMap<String, String>()
         try {
             while (System.currentTimeMillis() < deadline) {
                 delay(2000)
-                val joined = withContext(Dispatchers.IO) { pull(api, device, account) }
+                val joined = withContext(Dispatchers.IO) {
+                    if (api.call("GET", "/settings").optString("mode") == "direct") {
+                        if (net == null) {
+                            rtc = Rtc.start(context)
+                            net = Peers(rtc!!, device, account, api, { known.toMap() }, { _, _ -> throw SyncError("not_enrolled") })
+                                .also { it.start() }
+                        }
+                        pullDirect(net!!, api, device, account, known)
+                    } else {
+                        pull(api, device, account)
+                    }
+                }
                 if (joined > 0) return joined
             }
         } finally {
             showCode(null)
+            net?.stop()
+            rtc?.destroy()
         }
         throw IllegalStateException("The code expired. Start again.")
     }
 
     internal fun pull(api: SyncServer, device: Device, account: String): Int {
         val stores = api.call("GET", "/stores").getJSONArray("stores")
+        val copies = (0 until stores.length()).map { api.call("GET", "/stores/${stores.getJSONObject(it).getString("store")}") }
+        return adopt(copies, device, account)
+    }
+
+    /**
+     * [PER-3]: in direct mode ([SRV-16]) the server keeps no store, so a joining device asks the other devices. Before it
+     * holds a store it trusts the devices registered at the server; what it receives is still checked as a head that
+     * opens with its own box key. It serves nothing itself.
+     */
+    internal fun pullDirect(net: Peers, api: SyncServer, device: Device, account: String, known: MutableMap<String, String>): Int {
+        val me = b64(device.id())
+        val devices = api.call("GET", "/devices").getJSONArray("devices")
+        known.clear()
+        for (i in 0 until devices.length()) {
+            val d = devices.getJSONObject(i)
+            if (d.getString("id") != me) known[d.getString("id")] = d.getString("auth")
+        }
+        val copies = mutableListOf<JSONObject>()
+        for (peer in known.keys.toList()) {
+            var l: Link? = null
+            try {
+                l = net.connect(peer)
+                val stores = l.ask(JSONObject().put("t", "stores")).getJSONArray("stores")
+                for (i in 0 until stores.length()) {
+                    copies.add(l.ask(JSONObject().put("t", "get").put("store", stores.getJSONObject(i).getString("store"))))
+                }
+            } catch (_: Exception) {
+                // Not approved yet, or not unlocked: the next round tries again.
+            } finally {
+                l?.close()
+            }
+        }
+        return adopt(copies, device, account)
+    }
+
+    /** Keep every store copy that lists this device ([ENR-4]); returns how many. */
+    private fun adopt(copies: List<JSONObject>, device: Device, account: String): Int {
         var joined = 0
-        for (i in 0 until stores.length()) {
-            val sid = stores.getJSONObject(i).getString("store")
-            val remote = api.call("GET", "/stores/$sid")
+        for (remote in copies) {
+            val sid = remote.getJSONObject("head").getString("store")
+            if (db.get("heads", sid) != null) continue
             val head = canon(remote.getJSONObject("head"))
             val epochs = canon(remote.getJSONArray("epochs"))
             val store = try {
@@ -245,6 +302,7 @@ class Setup(private val db: Kv) {
             } catch (_: CoreException) {
                 continue // not enrolled in this store (yet)
             }
+            val keep = mutableMapOf<String, String>()
             try {
                 val listed = JSONObject(store.body()).getJSONObject("items")
                 val recs = remote.getJSONArray("records")
@@ -253,12 +311,13 @@ class Setup(private val db: Kv) {
                     if (!listed.has(rec.getString("id"))) continue
                     val c = canon(rec)
                     store.read(c) // [HED-11]: only records the head lists, with its hash
-                    db.put("records", "$sid/${rec.getString("id")}", c)
+                    keep[rec.getString("id")] = c
                 }
             } finally {
                 store.erase()
                 store.destroy()
             }
+            for ((id, c) in keep) db.put("records", "$sid/$id", c)
             db.put("heads", sid, head)
             db.put("epochs", sid, epochs)
             db.put("meta", "base:$sid", head)

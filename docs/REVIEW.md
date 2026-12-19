@@ -33,7 +33,7 @@ unnoticed. The goals, attackers and accepted risks are in [THREAT_MODEL.md](THRE
 | Enrollment | `crates/rootpass/src/enroll.rs`, `store.rs` | ENR-1…ENR-4, SRV-8 | 128-bit code, sealed request through a mailbox |
 | Export and import | `crates/rootpass/src/export.rs`, `import.rs` | EXP-1…EXP-5 | Import parses other managers' plaintext exports; fuzzed |
 | Server | `crates/rootpass-server/` | SRV-1…SRV-18 | Untrusted by design; check that the clients do not need to trust it |
-| Direct sync | `crates/rootpass/src/peer.rs`, `apps/extension/src/peer.js`, `sync.js` (`acceptPut`) | PER-1…PER-4, SRV-16…SRV-18 | Signed WebRTC descriptions through the server, a data channel between unlocked devices; each side checks heads as from a server |
+| Direct sync | `crates/rootpass/src/peer.rs`, `apps/extension/src/peer.js`, `sync.js` (`acceptPut`); Android `peer/` (`Rtc.kt` with `assets/rtc.html`, `Link.kt`, `Peers.kt`), `Sync.kt` (`acceptPut`) | PER-1…PER-4, SRV-16…SRV-18 | Signed WebRTC descriptions through the server, a data channel between unlocked devices; each side checks heads as from a server |
 | TOTP | `crates/rootpass/src/totp.rs`, `apps/extension/src/totp.js` | TOT-1…TOT-3 | URI parsing and truncation in the core; HMAC from the platform, the one primitive outside rootcard CRY-1 |
 | WASM binding | `crates/rootpass-wasm/src/lib.rs` | CLI-1 | Randomness from WebCrypto through a callback, checked non-zero |
 | UniFFI binding | `crates/rootpass-ffi/` | CLI-1 | Generated `unsafe` scaffolding (AR-P17) |

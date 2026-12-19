@@ -184,6 +184,36 @@ impl Device {
         })
     }
 
+    /// A signed signal for direct sync ([PER-1]): `kind` is `offer` or `answer`; returns its canonical JSON bytes.
+    pub fn sign_signal(
+        &self,
+        account: String,
+        to: Vec<u8>,
+        sid: Vec<u8>,
+        kind: String,
+        sdp: String,
+        time: i64,
+    ) -> R<Vec<u8>> {
+        let kind = match kind.as_str() {
+            "offer" => rootpass::peer::Kind::Offer,
+            "answer" => rootpass::peer::Kind::Answer,
+            _ => return Err(bad_field()),
+        };
+        self.with(|k| {
+            rootpass::peer::Signal {
+                account,
+                from: k.id,
+                to: arr(&to)?,
+                sid: arr(&sid)?,
+                kind,
+                sdp,
+                time,
+            }
+            .sign(k)
+            .map_err(err)
+        })
+    }
+
     /// An enrollment request for this device under code `t` ([ENR-3]).
     pub fn enrollment_request(&self, t: Vec<u8>, account: String, label: String, weak: bool) -> R<Vec<u8>> {
         self.with(|k| {
@@ -396,6 +426,30 @@ pub fn verify_head(head: String, previous: String, epochs: String, account: Stri
     };
     h.verify(&account, &arr(&store)?, p.as_ref(), &parse_epochs(&epochs)?)
         .map_err(err)
+}
+
+/// Verify a received signal ([PER-1]). `peers` is canonical JSON `{ "<device id>": "ed25519:…" }` of the devices this
+/// device trusts ([PER-3]). Returns `{from, sid, kind, sdp}` as JSON.
+#[uniffi::export]
+pub fn verify_signal(bytes: Vec<u8>, account: String, me: Vec<u8>, now: i64, peers: String) -> R<String> {
+    let peers = json(&peers)?;
+    let peers = peers.as_object().ok_or_else(bad_field)?;
+    let s = rootpass::peer::verify_signal(&bytes, &account, &arr(&me)?, now, |d| {
+        let id = rootcard::encoding::base64url_encode(d);
+        let key = peers.get(&id)?.as_str()?;
+        rootcard::keys::parse_key(key, rootcard::keys::KeyType::Ed25519).ok()
+    })
+    .map_err(err)?;
+    let kind = match s.kind {
+        rootpass::peer::Kind::Offer => "offer",
+        rootpass::peer::Kind::Answer => "answer",
+    };
+    let m = Map::new()
+        .with("from", rootcard::encoding::base64url_encode(&s.from))
+        .with("sid", rootcard::encoding::base64url_encode(&s.sid))
+        .with("kind", kind)
+        .with("sdp", s.sdp.as_str());
+    Ok(map_string(&m))
 }
 
 /// A new kit code, written form ([KIT-1]).
