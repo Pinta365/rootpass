@@ -234,6 +234,17 @@ object Items {
         }
         val note = values["note"] ?: ""
         if (note.isNotEmpty()) fields.put("note", note)
+        // [FLD-9]: when the password last changed, for password health. An unchanged password keeps its date, or has
+        // none and counts from `created`.
+        fields.remove("password_changed")
+        if (type == "login" && fields.optString("password").isNotEmpty()) {
+            val was = prevFields?.opt("password_changed")
+            if (prevFields?.optString("password") != fields.optString("password")) {
+                fields.put("password_changed", now)
+            } else if (was is Number && was.toDouble() == was.toLong().toDouble()) {
+                fields.put("password_changed", was.toLong())
+            }
+        }
         val item = if (previous != null) JSONObject(previous.toString()) else JSONObject()
         item.put("v", 1).put("type", type).put("created", previous?.optLong("created", now) ?: now)
             .put("modified", now).put("fields", fields)

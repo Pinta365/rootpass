@@ -167,4 +167,19 @@ class ItemsTest {
             }
         }
     }
+
+    /** [FLD-9]: password_changed is set when the password changes, kept otherwise, dropped with the password. */
+    @Test
+    fun passwordChangedDate() {
+        val a = Items.build("login", mapOf("title" to "T", "password" to "one"), 100, null)
+        assertEquals(100L, a.getJSONObject("fields").getLong("password_changed"))
+        val b = Items.build("login", mapOf("title" to "T2", "password" to "one"), 200, a)
+        assertEquals(100L, b.getJSONObject("fields").getLong("password_changed"))
+        val c = Items.build("login", mapOf("title" to "T2", "password" to "two"), 300, b)
+        assertEquals(300L, c.getJSONObject("fields").getLong("password_changed"))
+        val d = Items.build("login", mapOf("title" to "T2"), 400, c)
+        assertFalse(d.getJSONObject("fields").has("password_changed"))
+        val legacy = JSONObject(a.toString()).also { it.getJSONObject("fields").remove("password_changed") }
+        assertFalse(Items.build("login", mapOf("title" to "T", "password" to "one"), 500, legacy).getJSONObject("fields").has("password_changed"))
+    }
 }
