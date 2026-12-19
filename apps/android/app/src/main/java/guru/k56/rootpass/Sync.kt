@@ -99,7 +99,23 @@ class Sync(private val db: Kv) {
         for ((id, r) in records) db.put("records", "$storeId/$id", r)
     }
 
+    /** The epoch records known for a store, with the head's own ([ROT-4]); sent with an upload ([SRV-6]). */
+    fun knownEpochs(storeId: String, head: String): JSONArray {
+        val known = db.get("epochs", storeId)?.let(::JSONArray) ?: JSONArray()
+        val h = JSONObject(head)
+        val rotated = h.optJSONObject("rotated") ?: return known
+        val epoch = h.getLong("epoch")
+        for (i in 0 until known.length()) if (known.getJSONObject(i).getLong("epoch") == epoch) return known
+        val list = (0 until known.length()).map { known.getJSONObject(it) }.toMutableList()
+        list.add(
+            JSONObject().put("epoch", epoch).put("key", h.get("key")).put("prev_key", rotated.get("prev_key"))
+                .put("from", rotated.get("from")).put("sig", rotated.get("sig")),
+        )
+        return JSONArray(list.sortedBy { it.getLong("epoch") })
+    }
+
     private fun agreed(storeId: String, head: String) {
+        db.put("epochs", storeId, canon(knownEpochs(storeId, head)))
         db.put("meta", "base:$storeId", head)
         db.put("meta", "dirty:$storeId", "{}")
         db.put("heads", storeId, head)
@@ -183,7 +199,8 @@ class Sync(private val db: Kv) {
                     val r = JSONObject(recs[id] ?: throw SyncError("incomplete"))
                     if (have?.get(id) != "${r.get("epoch")}/${r.get("rev")}") send.put(r)
                 }
-                val body = "{\"head\":$head,\"present\":${JSONArray(present)},\"records\":$send}"
+                val epochs = knownEpochs(storeId, head)
+                val body = "{\"head\":$head,\"present\":${JSONArray(present)},\"records\":$send,\"epochs\":$epochs}"
                 return try {
                     api.call("PUT", path, body)
                     "ok"

@@ -348,16 +348,22 @@ object Vault {
         return a
     }
 
+    private fun syncFailed(code: String) = when (code) {
+        "fetch_failed" -> "Could not reach the server. Will try again later."
+        "busy" -> "The server was busy. Will try again later."
+        else -> "Sync failed ($code). Will try again later."
+    }
+
     private suspend fun setSyncState(s: String) = withContext(Dispatchers.Main) { syncState = s }
 
     suspend fun runSync() {
         val cfg = syncConfig()
         if (cfg == null || !cfg.optBoolean("registered")) {
-            setSyncState("off")
+            setSyncState("")
             return
         }
         if (store == null) return
-        setSyncState("syncing…")
+        setSyncState("Syncing…")
         val outcome = withContext(Dispatchers.IO) {
             mutex.withLock {
                 try {
@@ -376,25 +382,36 @@ object Vault {
                     }
                     records = res.records
                     sync.finishRevocations(a, sid)
-                    "with ${cfg.getString("url")}: ${res.outcome} at ${java.text.DateFormat.getTimeInstance().format(java.util.Date())}"
+                    val what = when (res.outcome) {
+                        "uploaded" -> "Uploaded this phone's copy"
+                        "pushed" -> "Sent your changes"
+                        "pulled" -> "Got changes from your other devices"
+                        "merged" -> "Merged changes from your other devices"
+                        else -> "Up to date"
+                    }
+                    "$what at ${java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date())}."
                 } catch (e: HttpError) {
                     if (e.code == "unauthorized") {
                         api = null
                         db.put("meta", "sync", JSONObject().put("url", cfg.getString("url")).put("registered", false).toString())
-                        "sign in again with your rootcard password"
+                        "The server no longer knows this phone. Connect again with your rootcard password."
+                    } else if (e.code == "direct") {
+                        // [SRV-16]: another device switched the identity to direct sync; the server keeps no copy.
+                        "Your devices now sync directly with each other, which this app cannot do yet. " +
+                            "Changes made here stay on this phone: export a backup file."
                     } else {
-                        "failed: ${e.code}"
+                        syncFailed(e.code)
                     }
                 } catch (e: SyncError) {
-                    "failed: ${e.code()}"
+                    syncFailed(e.code())
                 } catch (e: IllegalStateException) {
-                    "failed: ${e.code()}"
+                    syncFailed(e.code())
                 } catch (e: CoreException) {
                     // A core error in the middle of a sync can leave the open store unusable: lock, unlock to retry.
                     if (e.code() == "not_enrolled") {
-                        lock("This device was removed from the store on another device.")
+                        lock("This phone was removed from Rootpass on another device.")
                     } else {
-                        lock("Sync failed (${e.code()}); locked. Unlock to try again.")
+                        lock("Sync failed (${e.code()}), so Rootpass locked to be safe. Unlock to try again.")
                     }
                     null
                 }
@@ -488,8 +505,15 @@ object Vault {
     fun backupState(): String {
         val last = db.get("meta", "lastExport")?.toLongOrNull()
         val days = last?.let { (now() - it) / 86400 }
-        var s = if (days == null) "never exported" else "last export ${if (days == 0L) "today" else "$days days ago"}"
-        if (syncConfig()?.optBoolean("registered") != true && (days == null || days > 30)) s += ": no server copy, export now"
+        var s = when (days) {
+            null -> "No backup file yet."
+            0L -> "Last backup file: today."
+            1L -> "Last backup file: yesterday."
+            else -> "Last backup file: $days days ago."
+        }
+        if (syncConfig()?.optBoolean("registered") != true && (days == null || days > 30)) {
+            s += " Sync is off, so this phone has the only copy: export a backup file now."
+        }
         return s
     }
 
