@@ -12,9 +12,15 @@ class HttpError(val code: String, val status: Int, val body: String? = null) : E
  * canonical JSON. Only `https` is allowed (the manifest forbids cleartext too).
  */
 object Http {
+    /** JVM tests only: also allow `http://127.0.0.1` (a local rootpassd). Never set in the app. */
+    @Volatile
+    internal var loopbackForTests = false
+
+    private fun loopback(u: URL) = loopbackForTests && u.protocol == "http" && u.host == "127.0.0.1"
+
     fun call(url: String, method: String, body: String? = null, token: String? = null): String {
         val u = URL(url)
-        if (u.protocol != "https") throw HttpError("bad_url", 0)
+        if (u.protocol != "https" && !loopback(u)) throw HttpError("bad_url", 0)
         val c = u.openConnection() as HttpURLConnection
         try {
             c.requestMethod = method
@@ -54,11 +60,12 @@ object Http {
     /** The origin of an https URL (`https://host[:port]`), or null. */
     fun origin(url: String): String? = try {
         val u = URI(url.trim())
-        if (u.scheme != "https" || u.host.isNullOrEmpty() || u.userInfo != null) {
+        val test = loopbackForTests && u.scheme == "http" && u.host == "127.0.0.1"
+        if ((u.scheme != "https" && !test) || u.host.isNullOrEmpty() || u.userInfo != null) {
             null
         } else {
             val port = if (u.port == -1 || u.port == 443) "" else ":${u.port}"
-            "https://${u.host.lowercase()}$port"
+            "${u.scheme}://${u.host.lowercase()}$port"
         }
     } catch (_: Exception) {
         null

@@ -9,6 +9,13 @@ import org.rootcard.rootpass.core.verifyHead
 
 class SyncError(code: String) : Exception(code)
 
+/** What the server needs to register a device ([SRV-3]): the identity, its verified log and an account proof. */
+interface AccountProver {
+    val account: String
+    fun log(): JSONArray
+    fun prove(challenge: ByteArray, recipient: String): JSONObject
+}
+
 /** A client for one rootpassd origin ([SRV-11]), like the extension's `server()` in sync.js. */
 class SyncServer(url: String) {
     val origin: String = Http.origin(url) ?: throw SyncError("bad_url")
@@ -27,7 +34,7 @@ class SyncServer(url: String) {
     }
 
     /** First sign-in of this device with a rootcard account proof ([SRV-3], [SRV-4]). */
-    fun register(rootcard: RootcardSession, device: Device) {
+    fun register(rootcard: AccountProver, device: Device) {
         val challenge = call("POST", "/challenge", JSONObject().put("account", rootcard.account).toString()).getString("challenge")
         val proof = rootcard.prove(unb64(challenge), origin)
         val body = JSONObject()
@@ -67,7 +74,7 @@ class SyncServer(url: String) {
  * `base:<store>` (the last head both sides agreed on) and `dirty:<store>` (ids of items changed since). Every head
  * from the server is verified against the newest head held before use ([HED-2], [HED-3]).
  */
-class Sync(private val db: Db) {
+class Sync(private val db: Kv) {
     class Result(val records: MutableMap<String, String>, val outcome: String)
 
     fun listed(store: Store): JSONObject = JSONObject(store.body()).getJSONObject("items")

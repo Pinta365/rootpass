@@ -21,6 +21,9 @@ sh scripts/build-rust.sh                   # the core for arm64 and x86_64, and 
 ./gradlew testDebugUnitTest lintDebug assembleDebug
 ```
 
+`SyncFlowTest` runs the app's sync against a local rootpassd when `ROOTPASS_TEST_SERVER=http://127.0.0.1:<port>` and
+`ROOTPASS_TEST_IDENTITY` (the output of `cargo run -p rootpass-ffi --example test_identity`) are set, as CI does.
+
 The APK is `app/build/outputs/apk/debug/app-debug.apk`. CI builds the same and uploads it as the artifact
 `rootpass-android-debug` on every push to main.
 

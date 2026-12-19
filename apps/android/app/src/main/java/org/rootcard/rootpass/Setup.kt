@@ -59,7 +59,7 @@ class KitStep(
  * the device half under the Keystore ([DEV-4]) and the device keys ([DEV-5]), then start a new rootpass, join one
  * through the mailbox ([ENR-1]–[ENR-3]) or recover with the kit ([UNL-4]).
  */
-class Setup(private val db: Db) {
+class Setup(private val db: Kv) {
     /**
      * Run the setup up to the point where the user is needed again. Returns a [KitStep] for a new rootpass, or a
      * message when done. `showCode` shows the enrollment code while a join waits for approval.
@@ -217,7 +217,7 @@ class Setup(private val db: Db) {
         throw IllegalStateException("The code expired. Start again.")
     }
 
-    private fun pull(api: SyncServer, device: Device, account: String): Int {
+    internal fun pull(api: SyncServer, device: Device, account: String): Int {
         val stores = api.call("GET", "/stores").getJSONArray("stores")
         var joined = 0
         for (i in 0 until stores.length()) {

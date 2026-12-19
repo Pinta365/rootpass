@@ -13,10 +13,10 @@ import java.net.URLEncoder
  */
 class RootcardSession private constructor(
     private val rc: Rootcard,
-    val account: String,
+    override val account: String,
     val home: String,
     private val token: String,
-) {
+) : AccountProver {
     companion object {
         const val API_VERSION = "v1"
 
@@ -69,10 +69,10 @@ class RootcardSession private constructor(
     }
 
     /** The verified rootcard log, JSON array, for the sync server ([SRV-3]). */
-    fun log(): JSONArray = JSONArray(rc.log())
+    override fun log(): JSONArray = JSONArray(rc.log())
 
     /** An account proof for the sync server ([SRV-3]). */
-    fun prove(challenge: ByteArray, recipient: String): JSONObject = JSONObject(rc.prove(challenge, recipient))
+    override fun prove(challenge: ByteArray, recipient: String): JSONObject = JSONObject(rc.prove(challenge, recipient))
 
     /** Log out and erase the account key and vault key ([RC-7]). */
     fun close() {

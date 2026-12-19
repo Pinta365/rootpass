@@ -103,8 +103,10 @@ The spec comes before the code, and no real passwords go in before an external r
      one-time codes; values only after the user's tap
    - [x] CI builds the debug APK as the artifact `rootpass-android-debug`; one signing key from a secret
      (docs/ANDROID.md)
-   - [ ] Run the app on real devices and an emulator in CI (the build machine has no KVM); end-to-end tests against
-     rootpassd and a rootcard dev host
+   - [x] The app's sync and server client against a real rootpassd on the JVM, two devices: upload, enrollment,
+     concurrent edit with a conflict copy, revocation ([CLI-8], [ENR-4], [FLD-6], [ROT-1]); `SyncFlowTest` in CI
+   - [ ] Run the app on real devices and an emulator in CI (the build machine has no KVM); the rootcard sign-in
+     against a rootcard dev host
    - [x] Trusted browsers pinned to their signing certificates ([CLI-9], AR-P16)
    - [ ] Digital Asset Links for apps (AR-P15)
    - [ ] Enrollment by QR code; import ([EXP-4]) in the app; save a login when a form is submitted

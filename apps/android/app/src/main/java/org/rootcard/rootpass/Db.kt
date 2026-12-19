@@ -6,6 +6,14 @@ import java.io.File
 import java.net.URLDecoder
 import java.net.URLEncoder
 
+/** The key-value tables the app keeps (the shape of the extension's IndexedDB); [Db] on the device. */
+interface Kv {
+    fun get(table: String, key: String): String?
+    fun put(table: String, key: String, value: String)
+    fun del(table: String, key: String)
+    fun all(table: String): Map<String, String>
+}
+
 /**
  * App-private storage, in the shape of the extension's IndexedDB: tables of string values by key, one file each,
  * replaced atomically. Tables: `meta` (device, identity, sync settings, per-store `base:`/`dirty:`/`revoke:`), `heads`
@@ -13,7 +21,7 @@ import java.net.URLEncoder
  * here is ciphertext or public, except the device meta, which holds `D` under the Keystore key ([DEV-4]) and `R` under
  * a key from `D` ([UNL-1]).
  */
-class Db(context: Context) {
+class Db(context: Context) : Kv {
     private val root = File(context.noBackupFilesDir, "db")
 
     private fun file(table: String, key: String): File {
@@ -23,14 +31,14 @@ class Db(context: Context) {
     }
 
     @Synchronized
-    fun get(table: String, key: String): String? {
+    override fun get(table: String, key: String): String? {
         val f = file(table, key)
         if (!f.exists()) return null
         return AtomicFile(f).readFully().toString(Charsets.UTF_8)
     }
 
     @Synchronized
-    fun put(table: String, key: String, value: String) {
+    override fun put(table: String, key: String, value: String) {
         val af = AtomicFile(file(table, key))
         val out = af.startWrite()
         try {
@@ -43,13 +51,13 @@ class Db(context: Context) {
     }
 
     @Synchronized
-    fun del(table: String, key: String) {
+    override fun del(table: String, key: String) {
         AtomicFile(file(table, key)).delete()
     }
 
     /** Every value of a table, by key. */
     @Synchronized
-    fun all(table: String): Map<String, String> {
+    override fun all(table: String): Map<String, String> {
         val dir = File(root, table)
         val files = dir.listFiles() ?: return emptyMap()
         return files.filter { !it.name.endsWith(".new") && !it.name.endsWith(".bak") }

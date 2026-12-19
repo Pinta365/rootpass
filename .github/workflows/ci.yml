@@ -108,8 +108,13 @@ jobs:
       - name: Build the core for Android and its Kotlin binding
         working-directory: apps/android
         run: sh scripts/build-rust.sh
-      - name: Build the core for the host (JVM tests of the binding)
-        run: cargo build -p rootpass-ffi --release
+      - name: The core for the host, a local rootpassd and a test identity (JVM tests of the binding and of sync)
+        run: |
+          cargo build -p rootpass-ffi -p rootpass-server --release
+          cargo run -q -p rootpass-ffi --example test_identity > "$RUNNER_TEMP/identity.json"
+          ROOTPASSD_PORT=8799 target/release/rootpassd > "$RUNNER_TEMP/rootpassd.log" 2>&1 &
+          echo "ROOTPASS_TEST_SERVER=http://127.0.0.1:8799" >> "$GITHUB_ENV"
+          echo "ROOTPASS_TEST_IDENTITY=$RUNNER_TEMP/identity.json" >> "$GITHUB_ENV"
       - name: Signing key (optional secret, docs/ANDROID.md)
         env:
           KEYSTORE_B64: ${{ secrets.ROOTPASS_ANDROID_KEYSTORE }}
