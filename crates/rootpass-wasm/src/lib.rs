@@ -288,6 +288,21 @@ impl Store {
         Ok(d.label)
     }
 
+    /// Replace the kit entry with the kit box `kit_box` ([KIT-4]); after [`Store::rotate`] it is wrapped for the new
+    /// epoch.
+    #[wasm_bindgen(js_name = setKit)]
+    pub fn set_kit(&mut self, kit_box: &[u8], now: f64, random: &js_sys::Function) -> Result<(), JsError> {
+        self.0
+            .set_kit(&arr::<32>(kit_box)?, now as i64, &mut checked(random)?)
+            .map_err(err)
+    }
+
+    /// Whether the store's kit is the one with box `kit_box` ([KIT-4]).
+    #[wasm_bindgen(js_name = hasKit)]
+    pub fn has_kit(&self, kit_box: &[u8]) -> bool {
+        self.0.body().kit.map(|(b, _)| b[..] == *kit_box).unwrap_or(false)
+    }
+
     /// Revoke devices (ids concatenated, 16 bytes each) and rotate the key ([ROT-1]). `records` is a JSON array of
     /// every listed item record. Returns the new records as a JSON array.
     pub fn rotate(&mut self, revoke: &[u8], records: &str, random: &js_sys::Function) -> Result<String, JsError> {

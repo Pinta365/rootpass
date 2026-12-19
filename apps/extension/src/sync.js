@@ -99,6 +99,11 @@ export async function finishRevocations(api, storeId) {
   await db.put('meta', key, []);
 }
 
+/** Forget a pending new kit once a sync agreed on a head that holds it ([KIT-4]). */
+export async function finishKit(storeId) {
+  await db.del('meta', `kit:${storeId}`);
+}
+
 /** Record an item change for the next sync. */
 export async function markDirty(storeId, id) {
   const key = `dirty:${storeId}`;
@@ -261,10 +266,13 @@ export async function syncStore(api, ctx) {
     }
     let head = fresh.commit(random) ?? remoteHead;
     for (const id of [...recs.keys()]) if (!listed(fresh)[id]) recs.delete(id);
-    // A revocation made here is made again on top of the server's head ([ROT-1]).
+    // A revocation or a new kit made here is made again on top of the server's head ([ROT-1], [KIT-4]).
     const revoke = ((await db.get('meta', `revoke:${storeId}`)) ?? []).filter((d) => JSON.parse(fresh.body()).devices[d]);
-    if (revoke.length > 0) {
+    const kit = await db.get('meta', `kit:${storeId}`);
+    const kitBox = kit && !fresh.hasKit(unb64(kit)) ? unb64(kit) : undefined;
+    if (revoke.length > 0 || kitBox) {
       const rotated = rotateStore(fresh, revoke, recs);
+      if (kitBox) fresh.setKit(kitBox, Math.floor(Date.now() / 1000), random);
       recs.clear();
       for (const [id, r] of rotated) recs.set(id, r);
       head = fresh.commit(random);

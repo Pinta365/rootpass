@@ -266,6 +266,37 @@ fn kit_recovery() {
     );
 }
 
+/// [KIT-4], [ROT-3]: a new kit rotates the store key and replaces the kit wrap; the old kit opens nothing new.
+#[test]
+fn kit_replacement() {
+    let mut s = setup(b"kit-replace");
+    let old = kit::generate(&mut s.rng);
+    let old_box = kit::kit_box(&old, &s.r, &s.account);
+    let mut store = OpenStore::create(&s.account, "S", &s.a, "A", false, Some(old_box), NOW, &mut s.rng).unwrap();
+    let rec = store.put_item(None, &login("x"), &mut s.rng).unwrap();
+    let h1 = store.commit(&mut s.rng).unwrap().unwrap().clone();
+
+    let new = kit::generate(&mut s.rng);
+    let new_box = kit::kit_box(&new, &s.r, &s.account);
+    let records = store.rotate(&[], &[rec], &mut s.rng).unwrap();
+    store.set_kit(&new_box, NOW + 1, &mut s.rng).unwrap();
+    let h2 = store.commit(&mut s.rng).unwrap().unwrap().clone();
+    assert_eq!(h2.epoch, h1.epoch + 1);
+    assert_eq!(store.body().kit, Some((new_box, NOW + 1)));
+    assert!(check_successor(&h1, &h2, &[]).unwrap());
+
+    // The new kit opens the new epoch and reads the re-encrypted item; the old kit does not.
+    let by_new = OpenStore::open_with_kit(reparse(&h2), &kit::kit_secret(&new, &s.r, &s.account)).unwrap();
+    assert_eq!(by_new.read(&records[0]).unwrap(), login("x"));
+    assert!(OpenStore::open_with_kit(reparse(&h2), &kit::kit_secret(&old, &s.r, &s.account)).is_err());
+    // The device still opens it.
+    assert!(OpenStore::open(reparse(&h2), &s.a).is_ok());
+    // set_kit on a dirty store before a rotation: the rotation refuses, so the order is rotate, then set_kit.
+    let mut again = OpenStore::open(reparse(&h2), &s.a).unwrap();
+    again.set_kit(&old_box, NOW + 2, &mut s.rng).unwrap();
+    assert_eq!(again.rotate(&[], &records, &mut s.rng).err(), Some(Error::Stale));
+}
+
 /// [EXP-1], [SRV-5], [SRV-9]
 #[test]
 fn export_and_server_messages() {
