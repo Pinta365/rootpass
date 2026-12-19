@@ -47,10 +47,11 @@ on every CI runner. To give all builds one key:
 
    ```bash
    keytool -genkeypair -v -keystore rootpass.jks -storetype PKCS12 -alias rootpass \
-     -keyalg EC -groupname secp256r1 -validity 10000 -dname "CN=rootpass, O=rootcard"
+     -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=rootpass, O=rootcard"
    ```
 
-   PKCS12 uses one password for the store and the key.
+   PKCS12 uses one password for the store and the key. RSA 4096 because Google Play App Signing takes RSA keys;
+   10 000 days is past Play's minimum validity.
 2. **Add it to CI** as repository secrets (Settings → Secrets and variables → Actions):
    - `ROOTPASS_ANDROID_KEYSTORE`: `base64 -w0 rootpass.jks`
    - `ROOTPASS_ANDROID_KEYSTORE_PASSWORD`: the password
@@ -66,7 +67,11 @@ on every CI runner. To give all builds one key:
 another app (for example an earlier app of the owner's). It also ties them together: whoever gets the key can ship an
 update of every app it signs, and apps from one signer can be granted each other's signature permissions. For a
 password manager a key of its own is the safer choice. On Google Play, Play App Signing keeps a separate app signing
-key per app and the developer only holds an upload key, so reuse matters little there; F-Droid signs with its own key
+key per app and the developer only holds an upload key, so reuse matters little there. To let Play builds update
+the CI test builds in place (same package and signature), give Play this key as the app signing key when the app is
+created there ("Use a different key" → export with Google's PEPK tool) and register a separate upload key; if Play
+generates its own app signing key, Play builds and CI builds of the same package cannot replace each other. Debug
+builds use the package `org.rootcard.rootpass.debug`, so they never collide with a Play install; F-Droid signs with its own key
 unless the build is reproducible.
 
 ## How it fits together
