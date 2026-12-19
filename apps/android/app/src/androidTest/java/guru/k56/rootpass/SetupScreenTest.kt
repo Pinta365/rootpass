@@ -1,0 +1,28 @@
+package guru.k56.rootpass
+
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** A fresh install opens on the setup screen, and its modes switch the form ([KIT-2], [ENR-1], [UNL-4]). */
+@RunWith(AndroidJUnit4::class)
+class SetupScreenTest {
+    @get:Rule
+    val rule = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun freshInstallShowsSetup() {
+        rule.onNodeWithText("Start a new Rootpass").assertIsDisplayed()
+        rule.onNodeWithText("Create Rootpass").assertExists()
+        rule.onNodeWithText("Recover with the emergency kit").performClick()
+        rule.onNodeWithText("Kit code").assertExists()
+        rule.onNodeWithText("Recover").assertExists()
+        rule.onNodeWithText("Add this phone").performClick()
+        rule.onNodeWithText("Continue").assertExists()
+    }
+}

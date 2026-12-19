@@ -24,6 +24,11 @@ sh scripts/build-rust.sh                   # the core for arm64 and x86_64, and 
 `SyncFlowTest` runs the app's sync against a local rootpassd when `ROOTPASS_TEST_SERVER=http://127.0.0.1:<port>` and
 `ROOTPASS_TEST_IDENTITY` (the output of `cargo run -p rootpass-ffi --example test_identity`) are set, as CI does.
 
+Instrumented tests (`app/src/androidTest`) run on an emulator or a phone with a screen-lock PIN of `1234`:
+`./gradlew connectedDebugAndroidTest`. They check the core through JNA on the device, the Keystore key behind `D`
+([DEV-4]: no export, user verification for every use, the system prompt answered with the PIN) and the setup screen.
+CI's job `android-device` runs them on an API 36 x86_64 emulator. With another PIN only the prompt test fails.
+
 The APK is `app/build/outputs/apk/debug/app-debug.apk`. CI builds the same and uploads it as the artifact
 `rootpass-android-debug` on every push to main.
 

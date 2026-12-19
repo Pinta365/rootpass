@@ -16,6 +16,7 @@ android {
         // Play needs a higher versionCode for every upload: CI passes its run number ([docs/ANDROID.md]).
         versionCode = System.getenv("ROOTPASS_VERSION_CODE")?.toIntOrNull() ?: 1
         versionName = "0.1.2"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
@@ -80,6 +81,11 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.json)
     testImplementation(libs.jna)
+    androidTestImplementation(libs.test.runner)
+    androidTestImplementation(libs.test.ext.junit)
+    androidTestImplementation(platform(libs.compose.bom))
+    androidTestImplementation(libs.compose.ui.test)
+    androidTestImplementation(libs.uiautomator)
 }
 
 // JVM tests load the core built for the host (`cargo build -p rootpass-ffi --release`) when it exists.
