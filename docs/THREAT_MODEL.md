@@ -153,7 +153,7 @@ it still lacks `D` (G-P1).
 - **AR-P9: Online availability of strict mode.** Strict mode needs the home (or a local copy of the rootcard vault) at
   every unlock.
 - **AR-P10: Decrypted items are not zeroized** in the core yet ([IMP-1]): they are JSON values that are freed but not
-  overwritten. Bounded by autolock ([CLI-3]); tracked in PLAN.md "Known gaps".
+  overwritten. Bounded by autolock ([CLI-3]); tracked in issue #13.
 - **AR-P11: rootpassd's own HTTP server.** The binary speaks plain HTTP/1.1 one connection at a time and relies on
   a TLS proxy in front of it; a slow client delays others. Its state file holds ciphertext, public keys and rootcard
   logs (no secrets), and a restart signs every device out.

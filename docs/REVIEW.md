@@ -1,8 +1,8 @@
 # rootpass: guide for the external review
 
-Phase 7 of [PLAN.md](PLAN.md): an external review of the spec and the core before anyone stores a real password. This
+Issue [#4](https://github.com/rootcard/rootpass/issues/4): an external review of the spec and the core before anyone stores a real password. This
 page tells a reviewer what to read, what is in scope and what we most want checked. Findings that are not fixed at
-once go into PLAN.md and THREAT_MODEL.md (AGENTS.md rule 7).
+once become `security` issues and go into THREAT_MODEL.md (AGENTS.md rule 7).
 
 ## What rootpass claims
 
@@ -81,10 +81,10 @@ against a local rootcard host and rootpassd; the variables it needs are at the t
 Most rules have accept and reject tests or vectors; a test checks that every rule id referenced in the repository is
 defined once. These are left to review instead: [CLI-4] (clipboard timer), [CRY-3] (key use counts), [IMP-1] (erasure,
 AR-P10), [EXP-2] (backup reminder UI), [CNV-4], [SRV-2] (operational). [EXP-3], [RC-5], [ROT-3] and [KIT-4] are not
-built yet (PLAN.md).
+built yet (#14, #15, #16).
 
 ## Known weaknesses
 
 Listed so nobody spends time rediscovering them: the accepted risks in THREAT_MODEL.md (AR-P1…), the known gaps in
-PLAN.md, and decrypted items that are not zeroized (AR-P10). Reports go to the owner as described in the repository's
+DECISIONS.md and the open `security` issues, and decrypted items that are not zeroized (AR-P10). Reports go to the owner as described in the repository's
 security policy.

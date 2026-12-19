@@ -3,7 +3,8 @@
 rootpass is an end-to-end encrypted password manager unlocked with a rootcard identity: a Rust core, a sync server, a
 Chrome/Edge extension and an Android app, in one monorepo. Security is the product. Read before changing anything:
 
-1. [docs/PLAN.md](docs/PLAN.md): phases, the current phase and what is decided
+1. [docs/DECISIONS.md](docs/DECISIONS.md): what is decided; the roadmap is the GitHub issues, triaged and
+   prioritized as [docs/TRIAGE.md](docs/TRIAGE.md) says (take work from the top of its queue)
 2. [spec/SPEC.md](spec/SPEC.md): the normative format. Code follows the spec, never the other way round
 3. [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md): goals, attackers, threats and accepted risks
 4. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): components and the dependency budget
@@ -38,8 +39,9 @@ Run them before every commit. CI runs them too.
 6. **Every rule has a test** (accept and reject), every parser a fuzz target, every security fix a regression vector.
 7. **Documentation is part of the change.** Keep `README.md` (short: what rootpass is, its review status, how to
    install a test build) and the documents it links current in the same commit as the change that affects them.
-   A spec rule that changes updates THREAT_MODEL.md if a threat or mitigation changes; a plan item that is done is
-   ticked in PLAN.md with the rule ids; a review finding not fixed now goes into PLAN.md and THREAT_MODEL.md.
+   A spec rule that changes updates THREAT_MODEL.md if a threat or mitigation changes; work that finishes an issue
+   closes it (`Closes #n`) with the rule ids; new open work becomes a labelled issue, never a roadmap file; a review
+   finding not fixed now becomes a `security` issue and goes into THREAT_MODEL.md.
 8. **Dependencies:** new crates need a reason in the PR and must pass `cargo deny`. CI actions are pinned to full
    commit SHAs with the tag in a comment.
 9. **Language:** code, comments, docs and commits in English. `rustfmt` with `max_width = 120`.
