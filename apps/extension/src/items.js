@@ -32,6 +32,24 @@ export const TYPES = {
       { name: 'birthdate', label: 'Birth date (YYYY-MM-DD)', pattern: /^\d{4}-\d{2}-\d{2}$/, hint: 'YYYY-MM-DD' },
     ],
   },
+  ssh_key: {
+    label: 'SSH key',
+    fields: [
+      { name: 'public_key', label: 'Public key', multiline: true, pattern: /^\s*(ssh|ecdsa|sk)-[\w@.-]+ [A-Za-z0-9+/=]+/, hint: 'the one-line form, such as ssh-ed25519 AAAA…' },
+      { name: 'private_key', label: 'Private key', secret: true, multiline: true, pattern: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/, hint: 'the whole block from -----BEGIN … PRIVATE KEY-----' },
+      { name: 'passphrase', label: 'Passphrase', secret: true },
+      { name: 'fingerprint', label: 'Fingerprint' },
+    ],
+  },
+  pki_key: {
+    label: 'PKI key and certificate',
+    fields: [
+      { name: 'certificate', label: 'Certificate', multiline: true, pattern: /-----BEGIN CERTIFICATE-----/, hint: 'a PEM block from -----BEGIN CERTIFICATE-----' },
+      { name: 'chain', label: 'Chain', multiline: true, pattern: /-----BEGIN CERTIFICATE-----/, hint: 'PEM certificates' },
+      { name: 'private_key', label: 'Private key', secret: true, multiline: true, pattern: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/, hint: 'the whole block from -----BEGIN … PRIVATE KEY-----' },
+      { name: 'passphrase', label: 'Passphrase', secret: true },
+    ],
+  },
 };
 
 export const TITLE_MAX = 256;

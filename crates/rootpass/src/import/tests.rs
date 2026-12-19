@@ -256,8 +256,11 @@ fn bitwarden_json() {
         [("Social security number".into(), "19000101-0000".into(), true)]
     );
     let key = &i.items[4];
-    assert_eq!(top(key, "type"), Some(&Value::from("note")));
-    assert_eq!(custom(key)[0], ("Private key".into(), "-----BEGIN".into(), true));
+    assert_eq!(top(key, "type"), Some(&Value::from("ssh_key")));
+    assert_eq!(f(key, "private_key"), "-----BEGIN");
+    assert_eq!(f(key, "public_key"), "ssh-ed25519 AAA");
+    assert_eq!(f(key, "fingerprint"), "SHA256:x");
+    assert!(custom(key).is_empty());
 }
 
 const PROTON: &str = r#"{"version":"1.21.0","userId":"u","encrypted":false,"vaults":{"v1":{"name":"Personal","items":[
@@ -270,14 +273,16 @@ const PROTON: &str = r#"{"version":"1.21.0","userId":"u","encrypted":false,"vaul
  {"itemId":"i3","state":2,"data":{"type":"note","metadata":{"name":"Trashed","note":"x"}}},
  {"itemId":"i4","state":1,"data":{"type":"alias","metadata":{"name":"Alias","note":""},"content":{}}},
  {"itemId":"i5","state":1,"data":{"type":"identity","metadata":{"name":"ID","note":""},"content":{"fullName":"A B",
-  "birthdate":"1990-01-31","streetAddress":"Street 1","city":"City"}}}
+  "birthdate":"1990-01-31","streetAddress":"Street 1","city":"City"}}},
+ {"itemId":"i6","state":1,"data":{"type":"sshKey","metadata":{"name":"Server","note":""},"content":{
+  "privateKey":"-----BEGIN OPENSSH PRIVATE KEY-----","publicKey":"ssh-ed25519 AAAA me"}}}
 ]}}}"#;
 
 #[test]
 fn proton_json() {
     let i = run(PROTON);
     assert_eq!(i.format, Format::ProtonJson);
-    assert_eq!(i.items.len(), 3);
+    assert_eq!(i.items.len(), 4);
     assert_eq!(i.skipped, 2);
     let mail = &i.items[0];
     assert_eq!(f(mail, "username"), "me");
@@ -297,6 +302,10 @@ fn proton_json() {
     let id = &i.items[2];
     assert_eq!(f(id, "birthdate"), "1990-01-31");
     assert_eq!(f(id, "address"), "Street 1\nCity");
+    let ssh = &i.items[3];
+    assert_eq!(top(ssh, "type"), Some(&Value::from("ssh_key")));
+    assert_eq!(f(ssh, "private_key"), "-----BEGIN OPENSSH PRIVATE KEY-----");
+    assert_eq!(f(ssh, "public_key"), "ssh-ed25519 AAAA me");
 }
 
 #[test]

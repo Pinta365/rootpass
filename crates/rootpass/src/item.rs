@@ -14,7 +14,7 @@ pub const ITEM_LIMIT: usize = 64 * 1024;
 pub const RECORD_LIMIT: usize = ITEM_LIMIT * 4 / 3 + 1024;
 
 /// The item types of format version 1 ([ITM-3]).
-pub const TYPES: &[&str] = &["login", "note", "card", "identity", "passkey"];
+pub const TYPES: &[&str] = &["login", "note", "card", "identity", "ssh_key", "pki_key", "passkey"];
 
 /// An encrypted item ([ITM-1]).
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -264,7 +264,12 @@ function fieldRow(f, value) {
   input.autocomplete = 'off';
   input.value = value ?? '';
   if (f.multiline) input.rows = 3;
-  if (f.secret) {
+  if (f.secret && f.multiline) {
+    // [FLD-4]: a hidden key block is masked until shown.
+    input.className = 'secret masked';
+    input.rows = 6;
+    input.spellcheck = false;
+  } else if (f.secret) {
     input.type = 'password';
     input.className = 'secret';
   } else if (!f.multiline) {
@@ -273,18 +278,27 @@ function fieldRow(f, value) {
   label.append(input);
   const tools = document.createElement('span');
   tools.className = 'tools';
-  if (f.secret) tools.append(button('Show', (e) => {
+  if (f.secret && f.multiline) tools.append(button('Show', (e) => {
+    const hidden = input.classList.toggle('masked');
+    e.target.textContent = hidden ? 'Show' : 'Hide';
+  }));
+  else if (f.secret) tools.append(button('Show', (e) => {
     input.type = input.type === 'password' ? 'text' : 'password';
     e.target.textContent = input.type === 'password' ? 'Show' : 'Hide';
   }));
   if (f.generate) tools.append(button('Generate', () => { input.value = generatePassword(); }));
   if (f.kind === 'totp') {
     // [TOT-3]: a new key, for a service that lets the user set one up; the form's title and username label it.
-    tools.append(button('New key', () => {
+    // Offered only while the field is empty, so an existing key is not replaced by accident.
+    const newKey = button('New key', () => {
       const form = $('editor');
       input.value = core.totpGenerate(form.elements.title.value, form.elements.username?.value ?? '', random);
       input.dispatchEvent(new Event('input'));
-    }));
+    });
+    newKey.classList.add('new-key');
+    newKey.hidden = !!input.value.trim();
+    input.addEventListener('input', () => { newKey.hidden = !!input.value.trim(); });
+    tools.append(newKey);
     const shown = document.createElement('span');
     shown.id = 'totp-now';
     shown.className = 'secret';

@@ -730,7 +730,8 @@ fn bitwarden_json(top: &Map, out: &mut Out) -> Result<()> {
         let ty = it.get("type").and_then(Value::as_int).unwrap_or(0);
         let kind = match ty {
             1 => "login",
-            2 | 5 => "note",
+            2 => "note",
+            5 => "ssh_key",
             3 => "card",
             4 => "identity",
             _ => {
@@ -812,9 +813,9 @@ fn bitwarden_json(top: &Map, out: &mut Out) -> Result<()> {
             }
             5 => {
                 if let Some(k) = obj(it, "sshKey") {
-                    d.custom("Private key", s(k, "privateKey"), true);
-                    d.custom("Public key", s(k, "publicKey"), false);
-                    d.custom("Fingerprint", s(k, "keyFingerprint"), false);
+                    d.set("private_key", s(k, "privateKey"));
+                    d.set("public_key", s(k, "publicKey"));
+                    d.set("fingerprint", s(k, "keyFingerprint"));
                 }
             }
             _ => {}
@@ -867,6 +868,7 @@ fn proton_json(top: &Map, out: &mut Out) -> Result<()> {
                 "note" => "note",
                 "creditCard" => "card",
                 "identity" => "identity",
+                "sshKey" => "ssh_key",
                 _ => {
                     out.skipped += 1;
                     continue;
@@ -941,6 +943,10 @@ fn proton_json(top: &Map, out: &mut Out) -> Result<()> {
                     ] {
                         d.custom(label, s(c, k), secret);
                     }
+                }
+                "ssh_key" => {
+                    d.set("private_key", s(c, "privateKey"));
+                    d.set("public_key", s(c, "publicKey"));
                 }
                 _ => {}
             }

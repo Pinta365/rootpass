@@ -104,3 +104,16 @@ test('[FLD-7] orders by name, change or creation, and shows the dates', () => {
   assert.match(datesText(b, 'en'), /^Created [^·]+$/);
   assert.equal(datesText(undefined), '');
 });
+
+test('[FLD-2] SSH and PKI keys: key blocks are checked, kept whole and secret', () => {
+  const priv = '-----BEGIN OPENSSH PRIVATE KEY-----\nb3Blbg==\n-----END OPENSSH PRIVATE KEY-----\n';
+  const ssh = buildItem('ssh_key', { title: 'Server', public_key: 'ssh-ed25519 AAAAC3Nz me@host', private_key: priv }, 5);
+  assert.equal(ssh.type, 'ssh_key');
+  assert.equal(ssh.fields.private_key, priv);
+  assert.throws(() => buildItem('ssh_key', { title: 'x', private_key: 'not a key' }, 5), /Private key/);
+  assert.throws(() => buildItem('ssh_key', { title: 'x', public_key: 'AAAA' }, 5), /Public key/);
+  const cert = '-----BEGIN CERTIFICATE-----\nMII=\n-----END CERTIFICATE-----';
+  const pki = buildItem('pki_key', { title: 'TLS', certificate: cert, private_key: '-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----' }, 5);
+  assert.equal(pki.fields.certificate, cert);
+  assert.throws(() => buildItem('pki_key', { title: 'x', certificate: 'nope' }, 5), /Certificate/);
+});

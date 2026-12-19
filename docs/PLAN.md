@@ -102,6 +102,7 @@ The spec comes before the code, and no real passwords go in before an external r
      T-P24, AR-P20, AR-P21. Android side still to do
    - [x] Item dates shown and sortable, taken from the source on import ([FLD-7], [EXP-5]); a one-time code view in
      the extension ([TOT-2])
+   - [x] Item types `ssh_key` and `pki_key` ([FLD-2], [ITM-3]), imported from Bitwarden and Proton Pass ([EXP-5])
    - [ ] Direct sync in the Android app (WebRTC library or a relay through rootpassd; to decide with the app thread)
    - [ ] A durable store for many identities (the state file is rewritten whole on every change)
 5. **Android app.** The same core through UniFFI, autofill, enrollment by QR. ← current

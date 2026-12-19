@@ -370,7 +370,7 @@ A failed tag → `bad_item`. Each encryption uses a fresh nonce.
 
 - **[ITM-3]** The decrypted item has the schema `{ "v": 1, "type": <type>, "created": t, "modified": t, "folder"?:
   "<folder id>", "favorite"?: true, "fields": { … } }`, with `type` one of `login`, `note`, `card`, `identity`,
-  `passkey`. The fields of each type are defined in [docs/ITEMS.md](../docs/ITEMS.md) (rules [FLD-1]–[FLD-5]), which is
+  `ssh_key`, `pki_key`, `passkey`. The fields of each type are defined in [docs/ITEMS.md](../docs/ITEMS.md) (rules [FLD-1]–[FLD-5]), which is
   normative. Unknown types and fields are kept and synced unchanged but not shown. → `bad_item`
   for a schema error.
 - **[ITM-4]** A `login` item's addresses are a list of `{ "url": "<absolute https URL, or http for a saved http site>",
@@ -630,7 +630,7 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   user exports CSV from KeePass instead. `rootpass/export/v1` is reserved for a password-protected export format (open
   question §17).
 - **[EXP-5]** **Mapping.** Each entry becomes one item (docs/ITEMS.md) with the type that matches it (login, note, card,
-  identity; a Bitwarden SSH key becomes a note). The title is trimmed and cut at 256 UTF-16 code units; an empty title
+  identity; a Bitwarden or Proton Pass SSH key becomes `ssh_key`). The title is trimmed and cut at 256 UTF-16 code units; an empty title
   becomes the host of the first address, or `Untitled`. Addresses that are `http` or `https` URLs without user info
   become `urls` with `match: "origin"` (scheme and host lowercased; a bare host name such as `example.com` gets
   `https://`); any other address is kept as a custom field. A TOTP value that is an `otpauth://` URI becomes `totp`;

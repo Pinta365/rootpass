@@ -13,6 +13,8 @@ the fields below when they write an item and show only fields they know. Rule id
 | `note` | none besides `title` and `note` | `note` |
 | `card` | `holder`, `number` (digits only), `expiry` (`MM/YY`), `cvc`, `pin` | `number`, `cvc`, `pin` |
 | `identity` | `name`, `email`, `phone`, `address`, `birthdate` (`YYYY-MM-DD`) | none |
+| `ssh_key` | `public_key` (OpenSSH one-line form), `private_key` (OpenSSH or PEM block), `passphrase`, `fingerprint` | `private_key`, `passphrase` |
+| `pki_key` | `certificate` (PEM), `chain` (PEM certificates), `private_key` (PEM block), `passphrase` | `private_key`, `passphrase` |
 | `passkey` | reserved for phase 6 | all |
 
 - **[FLD-3]** `custom` is an optional list of `{ "name": <string>, "value": <string>, "secret"?: true }` on every type.

@@ -384,6 +384,24 @@ try {
         li.querySelector('button.link').click(); const v = document.getElementById('editor').elements.totp.value;
         document.getElementById('cancel').click(); return copyCode + ' ' + v; })()`);
       check('a login with a TOTP is stored normalized and offers Copy code', stored === 'true otpauth://totp/?secret=JBSWY3DPEHPK3PXP', stored);
+      // [TOT-3]: a new key is offered only while the field is empty.
+      const newKey = await evaluate(tab, `(() => { [...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === 'With code').click();
+        const withKey = document.querySelector('#editor .new-key').hidden; document.getElementById('cancel').click();
+        document.getElementById('new-type').value = 'login'; document.getElementById('new').click();
+        const empty = document.querySelector('#editor .new-key').hidden; document.getElementById('cancel').click();
+        return withKey + ' ' + empty; })()`);
+      check('New key shows only for an empty one-time code field', newKey === 'true false', newKey);
+      // [FLD-2]: an SSH key item with its private key masked.
+      await evaluate(tab, `(() => { document.getElementById('new-type').value = 'ssh_key'; document.getElementById('new').click();
+        const f = document.getElementById('editor'); f.elements.title.value = 'Server key';
+        f.elements.public_key.value = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5 me@host';
+        f.elements.private_key.value = '-----BEGIN OPENSSH PRIVATE KEY-----\\nb3Blbg==\\n-----END OPENSSH PRIVATE KEY-----';
+        f.requestSubmit(); })()`);
+      const ssh = await waitFor(tab, `document.getElementById('status').textContent === 'Saved.' && (() => {
+        [...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === 'Server key').click();
+        const t = document.getElementById('editor').elements.private_key; const r = t.classList.contains('masked') + ' ' + t.value.split('\\n').length;
+        document.getElementById('cancel').click(); document.getElementById('new-type').value = 'login'; return r; })()`, 5000);
+      check('an SSH key is saved with its private key masked', ssh === 'true 3', String(ssh));
       // The code view ([TOT-2]): every login with a TOTP and its live code; the search narrows it.
       await evaluate(tab, "document.getElementById('search').value = 'With'; document.getElementById('codes-toggle').click()");
       const codes = await waitFor(tab, `(() => { const rows = [...document.querySelectorAll('#code-list .code-row')];
@@ -398,7 +416,7 @@ try {
         const s = document.getElementById('sort'); s.value = 'modified'; s.dispatchEvent(new Event('change'));
         const first = document.querySelector('#items li button.link').textContent; s.value = 'name'; s.dispatchEvent(new Event('change'));
         return d + ' | ' + first; })()`);
-      check('the editor shows the dates and the list orders by change', /^Created .+ \| With code$/.test(dates), dates);
+      check('the editor shows the dates and the list orders by change', /^Created .+ \| Server key$/.test(dates), dates);
       await evaluate(tab, `(() => { document.getElementById('new').click(); const f = document.getElementById('editor');
         f.elements.title.value = 'Bad code'; f.elements.totp.value = 'otpauth://hotp/x?secret=JBSWY3DP'; f.requestSubmit(); })()`);
       const refused = await waitFor(tab, "/One-time code/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 5000);
