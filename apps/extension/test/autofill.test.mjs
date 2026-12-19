@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fieldValues, itemMatches, originOf } from '../src/autofill.js';
+import { fieldValues, itemMatches, originOf, savePlan } from '../src/autofill.js';
 
 const login = (url, match = 'origin') => ({ type: 'login', fields: { title: 't', urls: [{ url, match }] } });
 
@@ -48,4 +48,16 @@ test('[CLI-10] card and identity values by autofill token', () => {
     'street-address': '1 Road\nTown', 'address-line1': '1 Road',
   });
   assert.deepEqual(fieldValues({ type: 'login', fields: { password: 'x' } }), {});
+});
+
+test('[CLI-11] a captured login updates the login for its origin and username, or makes a new one', () => {
+  const items = new Map([
+    ['a', { type: 'login', fields: { title: 'A', username: 'me', urls: [{ url: 'https://example.com', match: 'origin' }] } }],
+    ['b', { type: 'login', fields: { title: 'B', username: 'me', urls: [{ url: 'https://www.example.com', match: 'origin' }] } }],
+    ['n', { type: 'note', fields: { title: 'N' } }],
+  ]);
+  assert.deepEqual(savePlan(items, { origin: 'https://example.com', username: 'me' }), { update: 'a' });
+  assert.deepEqual(savePlan(items, { origin: 'https://www.example.com', username: 'me' }), { update: 'b' });
+  assert.deepEqual(savePlan(items, { origin: 'https://example.com', username: 'other' }), { create: true });
+  assert.deepEqual(savePlan(items, { origin: 'https://evil.example', username: 'me' }), { create: true });
 });

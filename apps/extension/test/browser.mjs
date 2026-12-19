@@ -530,6 +530,27 @@ try {
       const card = await evaluate(shop, `(${body})(location.origin, ${JSON.stringify(values)}) + ' ' + [num, hid, holder, mm, yy, cvc, mail, note].map((x) => x.value).join('|')`);
       check('card fill fills by token and name, not hidden or other fields', card === '5 4111111111111111||Ada L|03|29|123||', card);
 
+      // [CLI-11]: Save login reads the typed values once; the vault's editor opens with them, nothing is saved yet.
+      const { capturePage } = await import('../src/autofill.js');
+      const typed = await page(`data:text/html,<form><input id=u type=email value="astra"><input id=h type=password value=hidden style=display:none><input id=p type=password value="n3w-pass"></form>`);
+      const got = await evaluate(typed, `JSON.stringify((${capturePage.toString()})(location.origin))`);
+      check('Save login reads the visible fields', got === '{"username":"astra","password":"n3w-pass"}', got);
+      check('Save login refuses another origin', await evaluate(typed, `(${capturePage.toString()})('https://example.com')`) === 'origin');
+      const offered = async (origin, username) => {
+        await evaluate(tab, `(() => { document.getElementById('cancel').click(); document.getElementById('status').textContent = '';
+          chrome.storage.session.set({ save: { origin: ${JSON.stringify(origin)}, username: ${JSON.stringify(username)}, password: 'n3w-pass', at: Date.now() } }); })()`);
+        const r = await waitFor(tab, `!document.getElementById('editor').hidden && /^Check/.test(document.getElementById('status').textContent)
+          && [document.getElementById('editor-title').textContent, document.getElementById('editor').elements.title.value,
+          document.getElementById('editor').elements.password.value].join(' | ')`, 10000);
+        const left = await evaluate(tab, "chrome.storage.session.get('save').then((x) => !x.save)");
+        await evaluate(tab, "document.getElementById('cancel').click(); document.getElementById('status').textContent = ''");
+        return `${r} | ${left}`;
+      };
+      const upd = await offered('https://example.com', 'astra');
+      check('a saved login for the page is offered as an update', /^Edit login \| .+ \| n3w-pass \| true$/.test(upd), upd);
+      const fresh = await offered('https://new.example', 'astra');
+      check('another page is offered as a new login', fresh === 'New login | new.example | n3w-pass | true', fresh);
+
       // [KIT-4], [ROT-3]: a new kit rotates the store key; so does the New store key button (two clicks).
       const epoch = () => evaluate(tab, "(async () => { const db = await import('./db.js'); return JSON.parse((await db.all('heads'))[0]).epoch; })()");
       const count = () => evaluate(tab, "document.querySelectorAll('#items li button.link').length");

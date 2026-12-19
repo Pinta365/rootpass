@@ -2,7 +2,7 @@
 // match the current tab, and a fill runs only when the user picks one here ([CLI-5], [CLI-10], [TOT-2]), through activeTab in the tab's top frame.
 import { loadCore } from './core.js';
 import { get } from './db.js';
-import { fillCode, fillFields, fillPage, originOf } from './autofill.js';
+import { capturePage, fillCode, fillFields, fillPage, originOf } from './autofill.js';
 
 const status = document.getElementById('status');
 const list = document.getElementById('matches');
@@ -32,6 +32,23 @@ try {
       const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [0] }, func, args });
       return res?.result;
     };
+    if (origin) {
+      // [CLI-11]: read the login typed on this page once, and confirm it in the vault's editor.
+      addButton('Save login from this page', async () => {
+        const got = await run(capturePage, [origin]).catch(() => 'origin');
+        if (typeof got !== 'object') {
+          status.textContent = got === 'no_field' ? 'Type the password on the page first, then save.' : 'The page changed. Try again.';
+          return;
+        }
+        await chrome.storage.session.set({ save: { origin, username: got.username, password: got.password, at: Date.now() } });
+        // An open vault page takes it at once; otherwise a new one does after unlock.
+        const [vault] = await chrome.runtime.getContexts({ contextTypes: ['TAB'] })
+          .then((c) => c.filter((x) => x.documentUrl?.startsWith(chrome.runtime.getURL('src/vault.html'))));
+        if (vault) await chrome.tabs.update(vault.tabId, { active: true });
+        else await openPage('vault.html');
+        window.close();
+      });
+    }
     const entry = (target, label, sub, onClick) => {
       const li = document.createElement('li');
       const b = document.createElement('button');

@@ -7,6 +7,7 @@ import { compareLogs, fetchLog, signIn } from './rootcard-client.js';
 import { REASONS, passwordReason } from './instance.js';
 import { generatePassword } from './generator.js';
 import { ASKS, IDLE_MS, answer } from './answer.js';
+import { SAVE_WAIT_MS, savePlan } from './autofill.js';
 import {
   TYPES, buildItem, inFilter, compare, datesText, customFields, urlLines, isConflict, matches, noteIsSecret,
 } from './items.js';
@@ -65,6 +66,33 @@ function lock() {
   api?.logout();
   api = undefined;
 }
+
+// [CLI-11]: a login the popup read from a page waits in session storage; the editor opens with it for the user to
+// check and save. Nothing is written until they do.
+async function takeSave() {
+  if (!store) return;
+  const { save } = await chrome.storage.session.get('save');
+  if (!save) return;
+  await chrome.storage.session.remove('save');
+  if (Date.now() - save.at > SAVE_WAIT_MS) return;
+  const plan = savePlan(items, save);
+  if (plan.update) {
+    edit(plan.update);
+    $('editor').elements.password.value = save.password;
+    status(`Check the new password for ${save.username || save.origin} and save it.`);
+  } else {
+    edit(undefined, 'login');
+    const f = $('editor').elements;
+    f.title.value = new URL(save.origin).hostname;
+    f.username.value = save.username;
+    f.password.value = save.password;
+    f.url.value = save.origin;
+    status(`Check the new login for ${save.origin} and save it.`);
+  }
+}
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'session' && changes.save?.newValue) takeSave().catch(() => {});
+});
 
 // The keeper keeps this device unlocked for the popup after this page closes ([CLI-3], [CLI-5]); see keeper.js.
 const keeper = (msg) => chrome.runtime.sendMessage({ ...msg, to: 'keeper' }).catch(() => undefined);
@@ -693,6 +721,7 @@ $('unlock').addEventListener('submit', async (ev) => {
     await showBackup();
     await refreshMode();
     scheduleSync(0);
+    await takeSave();
   } catch (e) {
     await rcSession?.close().catch(() => {});
     rcSession = undefined;

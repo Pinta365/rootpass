@@ -54,6 +54,42 @@ export function fillPage(expectedOrigin, username, password) {
 }
 
 /**
+ * Runs in the page's isolated world through chrome.scripting, after the user chose Save login in the popup ([CLI-11]).
+ * Reads the first visible password field that holds a value and the visible text or email field before it, in the top
+ * frame of `expectedOrigin` only. Returns `{ username, password }`, 'origin' or 'no_field'.
+ */
+export function capturePage(expectedOrigin) {
+  if (window.top !== window || location.origin !== expectedOrigin) return 'origin';
+  const visible = (el) => {
+    const r = el.getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' && Number(cs.opacity) > 0;
+  };
+  const pw = [...document.querySelectorAll('input[type=password]')].filter(visible).find((el) => el.value);
+  if (!pw) return 'no_field';
+  const scope = pw.form ?? document;
+  const user = [...scope.querySelectorAll('input[type=text], input[type=email], input:not([type])')]
+    .filter(visible)
+    .filter((el) => el.compareDocumentPosition(pw) & Node.DOCUMENT_POSITION_FOLLOWING)
+    .at(-1);
+  return { username: (user?.value ?? '').trim().slice(0, 256), password: pw.value.slice(0, 1024) };
+}
+
+/** How long a login captured for saving waits for the vault page ([CLI-11]). */
+export const SAVE_WAIT_MS = 5 * 60 * 1000;
+
+/**
+ * What the vault's editor does with a captured login ([CLI-11]): update the password of the login for the same origin
+ * and username, or create one. `items` maps ids to decrypted items. Pure; tested in test/autofill.test.mjs.
+ */
+export function savePlan(items, { origin, username }) {
+  for (const [id, it] of items) {
+    if (it.type === 'login' && itemMatches(it, `${origin}/`) && (it.fields.username ?? '') === username) return { update: id };
+  }
+  return { create: true };
+}
+
+/**
  * The values a card or identity fills, keyed by HTML autofill token ([CLI-10]). Pure; tested in
  * test/autofill.test.mjs.
  */

@@ -720,6 +720,12 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   `address-level2`, `country-name`, `bday`) or, for fields without a token, whose name, id or label names it. A card
   number or CVC goes only into a field identified as such. The client shows the page's origin before the user picks.
   Card fields in a frame of another origin (a payment provider) are not filled (THREAT_MODEL.md AR-P13).
+- **[CLI-11]** **Saving a login (extension).** Without host permissions the extension does not watch forms. When the
+  user chooses Save login in the popup for the current tab, it reads, once and in the top frame of that tab's origin,
+  the first visible password field that holds a value and the visible text or email field before it. The values wait
+  in the browser's session storage (memory only, extension pages only) for at most five minutes, and the vault page's
+  editor opens with them: an update of the login for the same origin and username, or a new login for that origin.
+  Nothing is saved until the user saves it there.
 
 ### 13.1 One-time codes
 
