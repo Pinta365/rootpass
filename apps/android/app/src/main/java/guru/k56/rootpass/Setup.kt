@@ -1,4 +1,4 @@
-package org.rootcard.rootpass
+package guru.k56.rootpass
 
 import android.app.Activity
 import kotlinx.coroutines.Dispatchers
@@ -6,21 +6,21 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import org.rootcard.rootpass.core.CoreException
-import org.rootcard.rootpass.core.Device
-import org.rootcard.rootpass.core.Store
-import org.rootcard.rootpass.core.enrollmentCode
-import org.rootcard.rootpass.core.enrollmentCodeText
-import org.rootcard.rootpass.core.enrollmentMailbox
-import org.rootcard.rootpass.core.exportParse
-import org.rootcard.rootpass.core.kitBox
-import org.rootcard.rootpass.core.kitGenerate
-import org.rootcard.rootpass.core.seedCacheSeal
-import org.rootcard.rootpass.core.seedFromValue
-import org.rootcard.rootpass.core.seedGenerate
-import org.rootcard.rootpass.core.seedPin
-import org.rootcard.rootpass.core.seedToValue
-import org.rootcard.rootpass.core.verifyHead
+import guru.k56.rootpass.core.CoreException
+import guru.k56.rootpass.core.Device
+import guru.k56.rootpass.core.Store
+import guru.k56.rootpass.core.enrollmentCode
+import guru.k56.rootpass.core.enrollmentCodeText
+import guru.k56.rootpass.core.enrollmentMailbox
+import guru.k56.rootpass.core.exportParse
+import guru.k56.rootpass.core.kitBox
+import guru.k56.rootpass.core.kitGenerate
+import guru.k56.rootpass.core.seedCacheSeal
+import guru.k56.rootpass.core.seedFromValue
+import guru.k56.rootpass.core.seedGenerate
+import guru.k56.rootpass.core.seedPin
+import guru.k56.rootpass.core.seedToValue
+import guru.k56.rootpass.core.verifyHead
 import java.security.SecureRandom
 
 enum class SetupMode { NEW, JOIN, RECOVER }

@@ -1,4 +1,4 @@
-package org.rootcard.rootpass
+package guru.k56.rootpass
 
 import android.app.Activity
 import android.content.Context
@@ -17,16 +17,16 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import org.rootcard.rootpass.core.CoreException
-import org.rootcard.rootpass.core.Device
-import org.rootcard.rootpass.core.Store
-import org.rootcard.rootpass.core.enrollmentCodeParse
-import org.rootcard.rootpass.core.enrollmentMailbox
-import org.rootcard.rootpass.core.enrollmentOpen
-import org.rootcard.rootpass.core.exportBuild
-import org.rootcard.rootpass.core.seedCacheOpen
-import org.rootcard.rootpass.core.seedCheckPin
-import org.rootcard.rootpass.core.seedFromValue
+import guru.k56.rootpass.core.CoreException
+import guru.k56.rootpass.core.Device
+import guru.k56.rootpass.core.Store
+import guru.k56.rootpass.core.enrollmentCodeParse
+import guru.k56.rootpass.core.enrollmentMailbox
+import guru.k56.rootpass.core.enrollmentOpen
+import guru.k56.rootpass.core.exportBuild
+import guru.k56.rootpass.core.seedCacheOpen
+import guru.k56.rootpass.core.seedCheckPin
+import guru.k56.rootpass.core.seedFromValue
 
 /** A device entry of the open store's body, for the Devices screen. */
 data class DeviceEntry(val id: String, val label: String, val added: Long, val weak: Boolean, val self: Boolean)

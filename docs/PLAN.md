@@ -90,10 +90,10 @@ The spec comes before the code, and no real passwords go in before an external r
    - [ ] QR codes for the enrollment code; enrollment without a server (SPEC §17 question 3)
    - [ ] A durable store for many identities (the state file is rewritten whole on every change)
 5. **Android app.** The same core through UniFFI, autofill, enrollment by QR. ← current
-   - [x] `crates/rootpass-ffi` (UniFFI, `org.rootcard.rootpass.core`): the `rootpass-wasm` functions, the rootcard
+   - [x] `crates/rootpass-ffi` (UniFFI, `guru.k56.rootpass.core`): the `rootpass-wasm` functions, the rootcard
      side in Rust ([RC-2], [RC-3], [SRV-3]), the R cache ([UNL-1]) and TOTP ([TOT-1]–[TOT-3]); flow tests in
      `tests/flows.rs`, and JVM tests of the generated Kotlin against the host library
-   - [x] `apps/android` (`org.rootcard.rootpass`, minSdk 30): setup (new, join through the mailbox, recover with the kit
+   - [x] `apps/android` (`guru.k56.rootpass`, minSdk 30): setup (new, join through the mailbox, recover with the kit
      from the server or an export file) ([ENR-1]–[ENR-4], [UNL-4]), `D` under a Keystore key behind biometrics or the
      screen lock, StrongBox where present ([DEV-4]), everyday and strict unlock ([UNL-1], [UNL-2]), lock on idle and
      screen off ([CLI-3]), items with search, edit, delete, generator, conflict marks ([FLD-6]), clipboard clear and

@@ -1,4 +1,4 @@
-package org.rootcard.rootpass.autofill
+package guru.k56.rootpass.autofill
 
 import android.app.PendingIntent
 import android.content.Context
@@ -12,9 +12,9 @@ import android.service.autofill.FillResponse
 import android.service.autofill.SaveCallback
 import android.service.autofill.SaveRequest
 import android.widget.RemoteViews
-import org.rootcard.rootpass.Items
-import org.rootcard.rootpass.R
-import org.rootcard.rootpass.Vault
+import guru.k56.rootpass.Items
+import guru.k56.rootpass.R
+import guru.k56.rootpass.Vault
 
 /**
  * The Android Autofill Service ([CLI-5], [CLI-9]). It never puts a secret in a fill response: every suggestion is an

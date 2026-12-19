@@ -1,4 +1,4 @@
-package org.rootcard.rootpass.autofill
+package guru.k56.rootpass.autofill
 
 import android.app.Activity
 import android.content.Intent
@@ -31,13 +31,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
-import org.rootcard.rootpass.Field
-import org.rootcard.rootpass.Items
-import org.rootcard.rootpass.R
-import org.rootcard.rootpass.Theme
-import org.rootcard.rootpass.Totp
-import org.rootcard.rootpass.UnlockScreen
-import org.rootcard.rootpass.Vault
+import guru.k56.rootpass.Field
+import guru.k56.rootpass.Items
+import guru.k56.rootpass.R
+import guru.k56.rootpass.Theme
+import guru.k56.rootpass.Totp
+import guru.k56.rootpass.UnlockScreen
+import guru.k56.rootpass.Vault
 
 /**
  * Runs when the user taps a rootpass suggestion ([CLI-5], [CLI-9]): unlocks if needed, then returns the dataset for
@@ -46,11 +46,11 @@ import org.rootcard.rootpass.Vault
  */
 class AutofillActivity : ComponentActivity() {
     companion object {
-        const val EXTRA_TARGET_PACKAGE = "org.rootcard.rootpass.target_package"
-        const val EXTRA_ORIGIN = "org.rootcard.rootpass.origin"
-        const val EXTRA_KINDS = "org.rootcard.rootpass.kinds"
-        const val EXTRA_IDS = "org.rootcard.rootpass.ids"
-        const val EXTRA_ITEM = "org.rootcard.rootpass.item"
+        const val EXTRA_TARGET_PACKAGE = "guru.k56.rootpass.target_package"
+        const val EXTRA_ORIGIN = "guru.k56.rootpass.origin"
+        const val EXTRA_KINDS = "guru.k56.rootpass.kinds"
+        const val EXTRA_IDS = "guru.k56.rootpass.ids"
+        const val EXTRA_ITEM = "guru.k56.rootpass.item"
 
         /** The second line of a suggestion: never a secret ([FLD-4]). */
         fun subtitle(item: JSONObject): String {

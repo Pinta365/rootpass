@@ -1,8 +1,8 @@
-package org.rootcard.rootpass
+package guru.k56.rootpass
 
 import org.json.JSONArray
 import org.json.JSONObject
-import org.rootcard.rootpass.core.Rootcard
+import guru.k56.rootpass.core.Rootcard
 import java.net.URLEncoder
 
 /**

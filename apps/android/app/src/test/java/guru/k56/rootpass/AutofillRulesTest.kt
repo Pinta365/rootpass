@@ -1,13 +1,13 @@
-package org.rootcard.rootpass
+package guru.k56.rootpass
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.rootcard.rootpass.autofill.TRUSTED_BROWSERS
-import org.rootcard.rootpass.autofill.trustedBrowser
-import org.rootcard.rootpass.autofill.webOrigin
+import guru.k56.rootpass.autofill.TRUSTED_BROWSERS
+import guru.k56.rootpass.autofill.trustedBrowser
+import guru.k56.rootpass.autofill.webOrigin
 
 /** [CLI-9]: a page origin only from a trusted browser that reports the scheme. */
 class AutofillRulesTest {

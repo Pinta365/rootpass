@@ -1,4 +1,4 @@
-package org.rootcard.rootpass
+package guru.k56.rootpass
 
 import android.content.Intent
 import android.net.Uri
@@ -62,7 +62,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.rootcard.rootpass.core.totpGenerate
+import guru.k56.rootpass.core.totpGenerate
 
 /**
  * rootpass's own screens: setup, unlock, the item list and editor, and settings (sync, devices, export). Every screen

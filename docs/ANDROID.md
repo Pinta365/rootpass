@@ -1,6 +1,6 @@
 # rootpass: the Android app
 
-`apps/android` is the Android client (package `org.rootcard.rootpass`, debug builds `org.rootcard.rootpass.debug`,
+`apps/android` is the Android client (package `guru.k56.rootpass`, debug builds `guru.k56.rootpass.debug`,
 Android 11 / API 30 and newer). It runs the Rust core through UniFFI (`crates/rootpass-ffi`), keeps the device half
 `D` under an Android Keystore key behind biometrics or the screen lock ([DEV-4]), syncs with rootpassd
 (`https://pass.56k.guru` by default) and fills logins, cards, identities and one-time codes through the Android
@@ -74,8 +74,15 @@ key per app and the developer only holds an upload key, so reuse matters little 
 the CI test builds in place (same package and signature), give Play this key as the app signing key when the app is
 created there ("Use a different key" → export with Google's PEPK tool) and register a separate upload key; if Play
 generates its own app signing key, Play builds and CI builds of the same package cannot replace each other. Debug
-builds use the package `org.rootcard.rootpass.debug`, so they never collide with a Play install; F-Droid signs with its own key
+builds use the package `guru.k56.rootpass.debug`, so they never collide with a Play install; F-Droid signs with its own key
 unless the build is reproducible.
+
+**Release bundle for Play.** With the secrets set, the CI job also runs `bundleRelease` and `assembleRelease`, verifies
+both signatures and uploads the artifact `rootpass-android-release` (`app-release.aab` for Play, `app-release.apk`
+for sideloading). `versionCode` is the CI run number (`ROOTPASS_VERSION_CODE`, 1 locally), so every bundle can be
+uploaded over the previous one; `versionName` is the workspace version. Without the secrets, no release artifact is
+built. Upload the `.aab` in Play Console (internal testing first); if Play holds this key as the app signing key and
+no separate upload key is registered, the bundle is accepted as signed.
 
 ## How it fits together
 

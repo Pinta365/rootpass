@@ -1,10 +1,10 @@
-package org.rootcard.rootpass
+package guru.k56.rootpass
 
 import org.json.JSONObject
-import org.rootcard.rootpass.core.totpCode
-import org.rootcard.rootpass.core.totpCounter
-import org.rootcard.rootpass.core.totpParse
-import org.rootcard.rootpass.core.totpSecret
+import guru.k56.rootpass.core.totpCode
+import guru.k56.rootpass.core.totpCounter
+import guru.k56.rootpass.core.totpParse
+import guru.k56.rootpass.core.totpSecret
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 

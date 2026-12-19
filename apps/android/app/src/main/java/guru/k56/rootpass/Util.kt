@@ -1,8 +1,8 @@
-package org.rootcard.rootpass
+package guru.k56.rootpass
 
 import org.json.JSONArray
 import org.json.JSONObject
-import org.rootcard.rootpass.core.canonicalJson
+import guru.k56.rootpass.core.canonicalJson
 
 /** base64url without padding, as rootcard and rootpass write bytes. */
 fun b64(bytes: ByteArray): String = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)

@@ -1,4 +1,4 @@
-package org.rootcard.rootpass
+package guru.k56.rootpass
 
 import org.json.JSONArray
 import org.json.JSONObject

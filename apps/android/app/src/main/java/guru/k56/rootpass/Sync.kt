@@ -1,11 +1,11 @@
-package org.rootcard.rootpass
+package guru.k56.rootpass
 
 import org.json.JSONArray
 import org.json.JSONObject
-import org.rootcard.rootpass.core.CoreException
-import org.rootcard.rootpass.core.Device
-import org.rootcard.rootpass.core.Store
-import org.rootcard.rootpass.core.verifyHead
+import guru.k56.rootpass.core.CoreException
+import guru.k56.rootpass.core.Device
+import guru.k56.rootpass.core.Store
+import guru.k56.rootpass.core.verifyHead
 
 class SyncError(code: String) : Exception(code)
 

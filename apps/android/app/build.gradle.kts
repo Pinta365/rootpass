@@ -4,16 +4,17 @@ plugins {
 }
 
 android {
-    namespace = "org.rootcard.rootpass"
+    namespace = "guru.k56.rootpass"
     compileSdk = 37
     compileSdkMinor = 2
 
     defaultConfig {
-        applicationId = "org.rootcard.rootpass"
+        applicationId = "guru.k56.rootpass"
         // API 30: BiometricPrompt with BIOMETRIC_STRONG | DEVICE_CREDENTIAL and a CryptoObject ([DEV-4]).
         minSdk = 30
         targetSdk = 37
-        versionCode = 1
+        // Play needs a higher versionCode for every upload: CI passes its run number ([docs/ANDROID.md]).
+        versionCode = System.getenv("ROOTPASS_VERSION_CODE")?.toIntOrNull() ?: 1
         versionName = "0.0.2"
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")

@@ -128,7 +128,19 @@ jobs:
         env:
           ROOTPASS_KEYSTORE_PASSWORD: ${{ secrets.ROOTPASS_ANDROID_KEYSTORE_PASSWORD }}
           ROOTPASS_KEY_ALIAS: ${{ secrets.ROOTPASS_ANDROID_KEY_ALIAS }}
+          ROOTPASS_VERSION_CODE: ${{ github.run_number }}
         run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
+      - name: Signed release bundle for Play (only with the signing key)
+        if: env.ROOTPASS_KEYSTORE != ''
+        working-directory: apps/android
+        env:
+          ROOTPASS_KEYSTORE_PASSWORD: ${{ secrets.ROOTPASS_ANDROID_KEYSTORE_PASSWORD }}
+          ROOTPASS_KEY_ALIAS: ${{ secrets.ROOTPASS_ANDROID_KEY_ALIAS }}
+          ROOTPASS_VERSION_CODE: ${{ github.run_number }}
+        run: |
+          ./gradlew --no-daemon lintRelease bundleRelease assembleRelease
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk
+          jarsigner -verify app/build/outputs/bundle/release/app-release.aab | grep -q "jar verified"
       - name: Remove the signing key
         if: always()
         run: rm -f "$RUNNER_TEMP/rootpass.jks"
@@ -136,5 +148,13 @@ jobs:
         with:
           name: rootpass-android-debug
           path: apps/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.ROOTPASS_KEYSTORE != ''
+        with:
+          name: rootpass-android-release
+          path: |
+            apps/android/app/build/outputs/bundle/release/app-release.aab
+            apps/android/app/build/outputs/apk/release/app-release.apk
           retention-days: 30
 

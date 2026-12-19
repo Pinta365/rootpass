@@ -1,4 +1,4 @@
-package org.rootcard.rootpass.autofill
+package guru.k56.rootpass.autofill
 
 import android.app.assist.AssistStructure
 import android.text.InputType
@@ -195,5 +195,5 @@ fun webOrigin(pkg: String, scheme: String?, domain: String?): String? {
     if (pkg !in TRUSTED_BROWSERS || domain.isNullOrEmpty() || scheme.isNullOrEmpty()) return null
     val s = scheme.lowercase()
     if (s != "https" && s != "http") return null
-    return org.rootcard.rootpass.Items.originOf("$s://$domain")
+    return guru.k56.rootpass.Items.originOf("$s://$domain")
 }

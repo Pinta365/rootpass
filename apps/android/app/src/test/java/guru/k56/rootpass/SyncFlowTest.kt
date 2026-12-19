@@ -1,4 +1,4 @@
-package org.rootcard.rootpass
+package guru.k56.rootpass
 
 import org.json.JSONArray
 import org.json.JSONObject
@@ -6,12 +6,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
-import org.rootcard.rootpass.core.CoreException
-import org.rootcard.rootpass.core.Device
-import org.rootcard.rootpass.core.Rootcard
-import org.rootcard.rootpass.core.Store
-import org.rootcard.rootpass.core.enrollmentCode
-import org.rootcard.rootpass.core.seedGenerate
+import guru.k56.rootpass.core.CoreException
+import guru.k56.rootpass.core.Device
+import guru.k56.rootpass.core.Rootcard
+import guru.k56.rootpass.core.Store
+import guru.k56.rootpass.core.enrollmentCode
+import guru.k56.rootpass.core.seedGenerate
 import java.io.File
 
 /**

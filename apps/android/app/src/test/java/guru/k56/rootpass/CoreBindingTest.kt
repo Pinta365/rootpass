@@ -1,16 +1,16 @@
-package org.rootcard.rootpass
+package guru.k56.rootpass
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
-import org.rootcard.rootpass.core.CoreException
-import org.rootcard.rootpass.core.Device
-import org.rootcard.rootpass.core.Store
-import org.rootcard.rootpass.core.seedCacheOpen
-import org.rootcard.rootpass.core.seedCacheSeal
-import org.rootcard.rootpass.core.seedGenerate
+import guru.k56.rootpass.core.CoreException
+import guru.k56.rootpass.core.Device
+import guru.k56.rootpass.core.Store
+import guru.k56.rootpass.core.seedCacheOpen
+import guru.k56.rootpass.core.seedCacheSeal
+import guru.k56.rootpass.core.seedGenerate
 import java.io.File
 
 /**

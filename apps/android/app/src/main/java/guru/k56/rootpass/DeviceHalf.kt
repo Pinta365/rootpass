@@ -1,4 +1,4 @@
-package org.rootcard.rootpass
+package guru.k56.rootpass
 
 import android.app.Activity
 import android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG

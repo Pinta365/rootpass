@@ -1,4 +1,4 @@
-package org.rootcard.rootpass
+package guru.k56.rootpass
 
 import java.net.HttpURLConnection
 import java.net.URI
