@@ -22,7 +22,7 @@ The spec comes before the code, and no real passwords go in before an external r
 
 1. **Spec and threat model.**
    - [x] First draft of `spec/SPEC.md` and `docs/THREAT_MODEL.md`
-   - [ ] Owner review of the draft and the open questions (SPEC §17)
+   - [ ] Owner review of the draft and the open questions (SPEC §17; questions 1, 2 and 4 decided)
    - [x] Verify WebAuthn PRF from an extension page ([DEV-2]): works in Chrome 158 (headless, CDP virtual
      authenticator with PRF), checked in CI by `apps/extension/test/browser.mjs`
    - [ ] The same in Edge and with real authenticators (Windows Hello, a security key) (owner)

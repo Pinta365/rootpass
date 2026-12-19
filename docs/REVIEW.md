@@ -74,7 +74,7 @@ against a local rootcard host and rootpassd; the variables it needs are at the t
 9. **Direct sync.** Can the server, a TURN relay or a revoked device take part in a direct connection, or make a
    device adopt something it would refuse from a server? (PER-1…PER-4, T-P24, AR-P21)
 10. **Import and TOTP.** The import parser against hostile files (T-P19) and the otpauth parser.
-11. **The open questions** in SPEC §17, especially strict mode as default and the re-entry interval.
+11. **The open questions** in SPEC §17, and the decisions there on strict mode as default and the re-entry interval.
 
 ## Rules not covered by a test
 

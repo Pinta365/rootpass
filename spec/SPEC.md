@@ -376,6 +376,9 @@ A failed tag → `bad_item`. Each encryption uses a fresh nonce.
 - **[ITM-4]** A `login` item's addresses are a list of `{ "url": "<absolute https URL, or http for a saved http site>",
   "match": "origin" | "site" }`. `origin` (the default) matches scheme, host and port exactly; `site` matches the same
   scheme and registrable domain (by the Public Suffix List the client ships). Autofill uses only these rules ([CLI-5]).
+  There is no implicit `www` rule: `https://www.example.com` and `https://example.com` are different origins, and a
+  user who signs in on both saves both addresses. A client that ships no Public Suffix List treats `site` as `origin`
+  (the stricter rule), never as a looser one.
   An address the user types without a scheme (`npmjs.org`, `example.com:8443`) is stored with `https://`; any other
   scheme is refused with a message, never silently.
 - **[ITM-5]** Values are displayed only as text and never interpreted as HTML, script or a URL to load without the
@@ -404,7 +407,9 @@ A failed tag → `bad_item`. Each encryption uses a fresh nonce.
   store without the rootcard password. Strict mode needs the home to be reachable unless the device keeps a copy of the
   rootcard vault, in which case it needs only the rootcard password.
 - **[UNL-3]** In everyday mode, the client still requires the rootcard password after an instance change ([RC-6]) and
-  after a period the user chooses (default and range: open question §17).
+  after a re-entry interval: 30 days by default and never more. A client may let the user choose a shorter interval
+  (at least 1 day), never a longer one; strict mode ([UNL-2]) is the way to ask every time. The interval is client
+  policy, not cryptography (THREAT_MODEL AR-P19).
 
 ### 8.3 Unlock with the kit
 
@@ -778,9 +783,11 @@ the file alone. A second implementation passes both files.
 
 ## 17. Open questions *(informative)*
 
-1. **Strict mode as default?** In strict mode a stolen device yields nothing without the rootcard password; everyday mode is what most users expect. The draft makes everyday mode the default (§8).
-2. **Re-entry interval** for the rootcard password in everyday mode: a default and a range. The extension uses 30 days
-   until this is decided.
+1. **Strict mode as default?** *Decided (2026-12-19):* everyday mode stays the default. A stolen device still needs
+   the user verification behind `D`, and everyday mode keeps the instance check ([RC-6]) and the re-entry interval;
+   strict mode ([UNL-2]) is offered for users who want the password at every unlock.
+2. **Re-entry interval.** *Decided (2026-12-19):* 30 days by default and as the maximum; shorter only by the user's
+   choice ([UNL-3]).
 3. **Enrollment without a server** in local-only mode: a request in a QR code shown by the applicant and scanned by the
    approver works only when the approver has a camera.
 4. **Concurrent edits.** *Decided (owner, 2026-12-18):* the later edit wins and the other is kept as a visibly marked

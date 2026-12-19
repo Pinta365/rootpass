@@ -7,6 +7,8 @@ const login = (url, match = 'origin') => ({ type: 'login', fields: { title: 't',
 test('[ITM-4] origin match is exact on scheme, host and port', () => {
   assert.ok(itemMatches(login('https://example.com/login'), 'https://example.com/other?x=1'));
   assert.ok(!itemMatches(login('https://example.com'), 'https://www.example.com/'));
+  assert.ok(!itemMatches(login('https://www.example.com'), 'https://example.com/'));
+  assert.ok(!itemMatches(login('https://www.example.com', 'site'), 'https://example.com/'));
   assert.ok(!itemMatches(login('https://example.com'), 'https://example.com:8443/'));
   assert.ok(!itemMatches(login('https://example.com'), 'https://example.com.evil.test/'));
 });
