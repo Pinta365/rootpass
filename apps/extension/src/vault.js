@@ -1,15 +1,15 @@
-// The unlocked store view. Stores and decrypted items live only in this page's memory and are dropped on idle, on
-// closing and on demand ([CLI-3]). Values are shown as text only ([ITM-5]); secrets are hidden until revealed
+// The unlocked store view. Stores and decrypted items live in this page's memory and are dropped on idle, on closing
+// and on demand; the keeper (keeper.js) keeps the device unlocked for the popup until its own idle time ([CLI-3]). Values are shown as text only ([ITM-5]); secrets are hidden until revealed
 // ([FLD-4]).
 import { loadCore, random } from './core.js';
 import { b64, unlockDevice, unb64 } from './device.js';
 import { compareLogs, fetchLog, signIn } from './rootcard-client.js';
 import { REASONS, passwordReason } from './instance.js';
 import { generatePassword } from './generator.js';
+import { ASKS, IDLE_MS, answer } from './answer.js';
 import {
   TYPES, buildItem, compare, datesText, extraFields, urlLines, isConflict, matches, noteIsSecret,
 } from './items.js';
-import { fieldValues, itemMatches, originOf } from './autofill.js';
 import { totpCode } from './totp.js';
 import {
   SyncError, acceptPut, finishKit, finishRevocations, markDirty, rotateStore, server, storeReply, syncStore,
@@ -21,7 +21,6 @@ import { canonicalString } from './vendor/rootcard/src/index.js';
 const $ = (id) => document.getElementById(id);
 const status = (t) => { $('status').textContent = t; };
 const now = () => Math.floor(Date.now() / 1000);
-const IDLE_MS = 5 * 60 * 1000;
 const CLIPBOARD_MS = 30_000;
 
 let core;
@@ -67,7 +66,25 @@ function lock() {
   api = undefined;
 }
 
+// The keeper keeps this device unlocked for the popup after this page closes ([CLI-3], [CLI-5]); see keeper.js.
+const keeper = (msg) => chrome.runtime.sendMessage({ ...msg, to: 'keeper' }).catch(() => undefined);
+let keeperTouched = 0;
+
+async function startKeeper(halves) {
+  if (!halves) return;
+  try {
+    await chrome.runtime.sendMessage({ to: 'background', kind: 'keeper' });
+    await keeper({ kind: 'keep', ...halves });
+  } catch {
+    // Without the keeper the popup works while this page is open, as before.
+  }
+}
+
 function touch() {
+  if (Date.now() - keeperTouched > 30_000) {
+    keeperTouched = Date.now();
+    keeper({ kind: 'touch' });
+  }
   clearTimeout(idle);
   idle = setTimeout(() => { lock(); status('Locked after inactivity.'); }, IDLE_MS);
 }
@@ -560,7 +577,8 @@ $('unlock').addEventListener('submit', async (ev) => {
       return;
     }
     let restore;
-    ({ device, restore } = await unlockDevice(readR, { forceR: !!reason }));
+    let halves;
+    ({ device, restore } = await unlockDevice(readR, { forceR: !!reason, keep: (r, d) => { halves = { r: b64(r), d: b64(d) }; } }));
     if (restore) {
       status('');
       if (await askRestore()) {
@@ -585,6 +603,8 @@ $('unlock').addEventListener('submit', async (ev) => {
       if (rec.store === storeId) records.set(rec.id, r);
     }
     decryptAll();
+    await startKeeper(halves);
+    halves = undefined;
     $('locked').hidden = true;
     $('open').hidden = false;
     status('');
@@ -1140,40 +1160,24 @@ $('import-go').addEventListener('click', async () => {
   scheduleSync();
 });
 
-$('lock').addEventListener('click', () => { lock(); status('Locked.'); });
+$('lock').addEventListener('click', () => { lock(); keeper({ kind: 'lock' }); status('Locked.'); });
 window.addEventListener('pagehide', lock);
 
 // Autofill requests from the popup ([CLI-5]). Only this extension's own pages may ask (not content scripts or other
-// extensions), and only while a store is unlocked. A secret is released only for an item that matches the page.
+// extensions), and only while a store is unlocked. The keeper answers the same questions once this page is closed.
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (sender.id !== chrome.runtime.id || sender.origin !== location.origin || sender.tab) return false;
-  if (!store) return false;
-  if (msg?.kind === 'matches' && originOf(msg.url)) {
-    reply([...items].filter(([, it]) => itemMatches(it, msg.url)).sort(([, a], [, b]) => compare(a, b))
-      .map(([id, it]) => ({ id, title: it.fields.title, username: it.fields.username ?? '', totp: !!it.fields.totp })));
-  } else if (msg?.kind === 'secret') {
-    const it = items.get(msg.id);
-    if (!it || !itemMatches(it, msg.url)) return false;
-    reply({ username: it.fields.username ?? '', password: it.fields.password ?? '' });
-    touch();
-  } else if (msg?.kind === 'code') {
-    // [TOT-2]: a code only for a login that matches the page.
-    const it = items.get(msg.id);
-    if (!it?.fields.totp || !itemMatches(it, msg.url)) return false;
-    totpCode(core, it.fields.totp, now()).then((c) => reply({ code: c.code }), () => reply(undefined));
-    touch();
-    return true;
-  } else if (msg?.kind === 'others' && originOf(msg.url)?.startsWith('https:')) {
-    // [CLI-10]: cards and identities, for https pages only; titles only until the user picks one.
-    reply([...items].filter(([, it]) => it.type === 'card' || it.type === 'identity').sort(([, a], [, b]) => compare(a, b))
-      .map(([id, it]) => ({ id, type: it.type, title: it.fields.title })));
-  } else if (msg?.kind === 'fields' && originOf(msg.url)?.startsWith('https:')) {
-    const it = items.get(msg.id);
-    if (!it || (it.type !== 'card' && it.type !== 'identity')) return false;
-    reply(fieldValues(it));
-    touch();
+  if (msg?.to === 'all' && msg.kind === 'lock' && store) {
+    lock();
+    status('Locked with the screen.');
+    return false;
   }
-  return false;
+  if (!store || msg?.to || !ASKS.includes(msg?.kind)) return false;
+  answer({ core, items, msg }).then((res) => {
+    if (res !== undefined && msg.kind !== 'matches' && msg.kind !== 'others') touch();
+    reply(res);
+  }, () => reply(undefined));
+  return true;
 });
 for (const e of ['click', 'keydown']) document.addEventListener(e, () => store && touch());
 

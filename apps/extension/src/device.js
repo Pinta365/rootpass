@@ -50,9 +50,10 @@ export async function setUpDevice({ account, r, label, strict }) {
  * Everyday unlock ([UNL-1] steps 1, 2 and 5): D with user verification, R from the cache (or from `readR` in strict
  * mode, or when `forceR` because the rootcard password is due, [RC-6], [UNL-3]), then the device keys. Returns
  * `{ device, meta, restore }`; the caller frees `device`. `restore` is set when `readR` found no seed in the rootcard
- * vault and R came from this device's cache: the seed value to write back once the user confirms ([RC-5]).
+ * vault and R came from this device's cache: the seed value to write back once the user confirms ([RC-5]). `keep`, if
+ * given, receives `R` and `D` once they check out, to hand to the keeper.
  */
-export async function unlockDevice(readR, { forceR = false } = {}) {
+export async function unlockDevice(readR, { forceR = false, keep } = {}) {
   const core = await loadCore();
   const meta = await db.get('meta', 'device');
   if (!meta) throw new Error('not_set_up');
@@ -80,6 +81,7 @@ export async function unlockDevice(readR, { forceR = false } = {}) {
       }
     }
     core.seedCheckPin(r, unb64(meta.pin)); // [RC-4]
+    keep?.(r, d); // copies for the keeper ([CLI-3]), taken before the halves are erased
     return {
       device: core.Device.derive(r, d, meta.account, id),
       meta,

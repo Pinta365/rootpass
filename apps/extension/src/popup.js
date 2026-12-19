@@ -1,5 +1,5 @@
-// The toolbar popup. It holds no store: the unlocked vault page answers which logins match the current tab, and a
-// fill runs only when the user picks one here ([CLI-5], [CLI-10], [TOT-2]), through activeTab in the tab's top frame.
+// The toolbar popup. It holds no store: the unlocked vault page, or the keeper after it closes, answers which logins
+// match the current tab, and a fill runs only when the user picks one here ([CLI-5], [CLI-10], [TOT-2]), through activeTab in the tab's top frame.
 import { loadCore } from './core.js';
 import { get } from './db.js';
 import { fillCode, fillFields, fillPage, originOf } from './autofill.js';

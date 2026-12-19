@@ -9,7 +9,8 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const manifest = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8'));
 
 test('[CLI-6] permissions are exactly what autofill needs, with no host access or standing content script', () => {
-  assert.deepEqual([...manifest.permissions].sort(), ['activeTab', 'clipboardWrite', 'scripting', 'storage']);
+  // `offscreen` for the keeper and `idle` to lock with the screen ([CLI-3]); neither grants access to pages.
+  assert.deepEqual([...manifest.permissions].sort(), ['activeTab', 'clipboardWrite', 'idle', 'offscreen', 'scripting', 'storage']);
   assert.equal(manifest.host_permissions, undefined);
   assert.equal(manifest.optional_permissions, undefined);
   assert.equal(manifest.content_scripts, undefined);
