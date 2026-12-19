@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="autofill_background">#1B1B1F</color>
+    <color name="autofill_title">#E4E2E6</color>
+    <color name="autofill_sub">#C4C6CF</color>
+</resources>

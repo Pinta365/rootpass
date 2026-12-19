@@ -6,5 +6,8 @@
     <string name="prompt_setup">Create this phone\'s Rootpass key</string>
     <string name="prompt_unlock">Unlock Rootpass</string>
     <string name="autofill_unlock">Unlock Rootpass</string>
-    <string name="autofill_choose">Choose a login in Rootpass</string>
+    <string name="autofill_choose">Search all of Rootpass</string>
+    <string name="autofill_choose_sub">Opens Rootpass to pick another item for %1$s</string>
+    <string name="autofill_unlock_sub">To fill on %1$s</string>
+    <string name="autofill_code">One-time code</string>
 </resources>

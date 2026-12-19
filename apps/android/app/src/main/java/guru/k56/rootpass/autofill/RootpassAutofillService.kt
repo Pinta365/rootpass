@@ -12,6 +12,7 @@ import android.service.autofill.FillResponse
 import android.service.autofill.SaveCallback
 import android.service.autofill.SaveInfo
 import android.service.autofill.SaveRequest
+import android.view.View
 import android.widget.RemoteViews
 import guru.k56.rootpass.Items
 import guru.k56.rootpass.R
@@ -42,20 +43,35 @@ class RootpassAutofillService : AutofillService() {
             Thread { AssetLinks.verify(Vault.db, applicationContext, pkg) }.start()
             emptyList()
         }
+        // A screen whose only login field is a one-time code is offered logins with a TOTP key, labelled as a code
+        // ([TOT-2]); the code itself is made only after the tap, like every other value.
+        val codeOnly = target.fields.keys.filter { it.type == "login" } == listOf(Kind.OTP)
         if (Vault.unlocked) {
             for (type in target.types) {
                 val offered = Vault.items.filterValues { it.optString("type") == type }
                     .filterValues {
                         type != "login" || Items.fillsOrigin(it, target.webOrigin) || appOrigins.any { o -> Items.fillsOrigin(it, o) }
                     }
+                    .filterValues { type != "login" || !codeOnly || Items.fields(it).optString("totp").isNotEmpty() }
                     .entries.sortedWith { a, b -> Items.order.compare(a.value, b.value) }.take(5)
                 for ((id, item) in offered) {
-                    response.addDataset(dataset(this, target, type, presentation(Items.title(item), AutofillActivity.subtitle(item)), id, n++))
+                    val sub = if (type == "login" && codeOnly) {
+                        listOf(getString(R.string.autofill_code), AutofillActivity.subtitle(item)).filter { it.isNotEmpty() }.joinToString(" · ")
+                    } else {
+                        AutofillActivity.subtitle(item)
+                    }
+                    response.addDataset(dataset(this, target, type, presentation(Items.title(item), sub), id, n++))
                 }
             }
         }
-        val label = if (Vault.unlocked) getString(R.string.autofill_choose) else getString(R.string.autofill_unlock)
-        response.addDataset(dataset(this, target, null, presentation(label, target.webOrigin ?: target.packageName), null, n))
+        // The last row says what it does: unlock first, or open Rootpass to pick any other item for this page or app.
+        val where = target.webOrigin?.substringAfter("://") ?: target.packageName
+        val last = if (Vault.unlocked) {
+            presentation(getString(R.string.autofill_choose), getString(R.string.autofill_choose_sub, where))
+        } else {
+            presentation(getString(R.string.autofill_unlock), getString(R.string.autofill_unlock_sub, where))
+        }
+        response.addDataset(dataset(this, target, null, last, null, n))
         // Offer to save a login typed into a form with a password field ([CLI-9]). The system asks first; rootpass's
         // own screen then shows what would be saved.
         target.fields[Kind.PASSWORD]?.let { pw ->
@@ -91,6 +107,7 @@ class RootpassAutofillService : AutofillService() {
         RemoteViews(packageName, R.layout.autofill_item).apply {
             setTextViewText(R.id.title, title)
             setTextViewText(R.id.sub, sub)
+            setViewVisibility(R.id.sub, if (sub.isEmpty()) View.GONE else View.VISIBLE)
         }
 
     companion object {
