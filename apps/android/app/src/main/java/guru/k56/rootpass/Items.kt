@@ -83,6 +83,9 @@ object Items {
 
     const val TITLE_MAX = 256
 
+    /** At most this many addresses per login ([ITM-4], `item::URLS_LIMIT` in the core). */
+    const val URLS_MAX = 32
+
     class Invalid(msg: String) : Exception(msg)
 
     /** The note field counts as secret only for notes ([FLD-2]). */
@@ -157,6 +160,7 @@ object Items {
                     val old = (0 until oldUrls.length()).mapNotNull { oldUrls.optJSONObject(it) }.firstOrNull { it.optString("url") == url }
                     urls.put(JSONObject().put("url", url).put("match", old?.optString("match", "origin") ?: "origin"))
                 }
+                if (urls.length() > URLS_MAX) throw Invalid("A login holds at most $URLS_MAX addresses.")
                 if (urls.length() > 0) fields.put("urls", urls)
             } else {
                 fields.put(f.name, v)
