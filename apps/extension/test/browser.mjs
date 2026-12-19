@@ -384,6 +384,21 @@ try {
         li.querySelector('button.link').click(); const v = document.getElementById('editor').elements.totp.value;
         document.getElementById('cancel').click(); return copyCode + ' ' + v; })()`);
       check('a login with a TOTP is stored normalized and offers Copy code', stored === 'true otpauth://totp/?secret=JBSWY3DPEHPK3PXP', stored);
+      // The code view ([TOT-2]): every login with a TOTP and its live code; the search narrows it.
+      await evaluate(tab, "document.getElementById('search').value = 'With'; document.getElementById('codes-toggle').click()");
+      const codes = await waitFor(tab, `(() => { const rows = [...document.querySelectorAll('#code-list .code-row')];
+        return rows.length === 1 && /^\\d{3} \\d{3}$/.test(rows[0].querySelector('button.code').textContent)
+          && document.getElementById('items').hidden && rows[0].querySelector('span').textContent; })()`, 5000);
+      check('the code view lists live codes', codes === 'With code',
+        String(codes) + ' ' + await evaluate(tab, "document.getElementById('code-list').innerText"));
+      await evaluate(tab, "document.getElementById('codes-toggle').click(); document.getElementById('search').value = ''");
+      // [FLD-7]: the editor shows the dates; the list orders by the newest change.
+      const dates = await evaluate(tab, `(() => { [...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === 'With code').click();
+        const d = document.getElementById('dates').textContent; document.getElementById('cancel').click();
+        const s = document.getElementById('sort'); s.value = 'modified'; s.dispatchEvent(new Event('change'));
+        const first = document.querySelector('#items li button.link').textContent; s.value = 'name'; s.dispatchEvent(new Event('change'));
+        return d + ' | ' + first; })()`);
+      check('the editor shows the dates and the list orders by change', /^Created .+ \| With code$/.test(dates), dates);
       await evaluate(tab, `(() => { document.getElementById('new').click(); const f = document.getElementById('editor');
         f.elements.title.value = 'Bad code'; f.elements.totp.value = 'otpauth://hotp/x?secret=JBSWY3DP'; f.requestSubmit(); })()`);
       const refused = await waitFor(tab, "/One-time code/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 5000);

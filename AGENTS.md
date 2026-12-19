@@ -36,9 +36,10 @@ Run them before every commit. CI runs them too.
 4. **Secrets are erased** (`zeroize`), `#![forbid(unsafe_code)]`, no `unwrap()`/`expect()` outside tests.
 5. **Clients load no remote code.** The rootcard password and the kit code are typed only into the client's own pages.
 6. **Every rule has a test** (accept and reject), every parser a fuzz target, every security fix a regression vector.
-7. **Documentation is part of the change.** A spec rule that changes updates THREAT_MODEL.md if a threat or mitigation
-   changes; a plan item that is done is ticked in PLAN.md with the rule ids; a review finding not fixed now goes into
-   PLAN.md and THREAT_MODEL.md.
+7. **Documentation is part of the change.** Keep `README.md` (short: what rootpass is, its review status, how to
+   install a test build) and the documents it links current in the same commit as the change that affects them.
+   A spec rule that changes updates THREAT_MODEL.md if a threat or mitigation changes; a plan item that is done is
+   ticked in PLAN.md with the rule ids; a review finding not fixed now goes into PLAN.md and THREAT_MODEL.md.
 8. **Dependencies:** new crates need a reason in the PR and must pass `cargo deny`. CI actions are pinned to full
    commit SHAs with the tag in a comment.
 9. **Language:** code, comments, docs and commits in English. `rustfmt` with `max_width = 120`.

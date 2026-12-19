@@ -17,12 +17,24 @@
     </div>
     <div class="bar">
       <input id="search" type="search" placeholder="Search" autocomplete="off">
+      <select id="sort" aria-label="Order">
+        <option value="name">By name</option>
+        <option value="modified">Recently changed</option>
+        <option value="created">Recently created</option>
+      </select>
+      <button type="button" id="codes-toggle" aria-pressed="false">Codes</button>
       <select id="new-type" aria-label="New item type"></select>
       <button id="new">New</button>
     </div>
     <ul id="items"></ul>
+    <section id="codes" hidden>
+      <h3>One-time codes</h3>
+      <p class="sub">Click a code to copy it. The clipboard is cleared after 30 seconds.</p>
+      <ul id="code-list"></ul>
+    </section>
     <form id="editor" hidden>
       <h3 id="editor-title"></h3>
+      <p id="dates" class="sub"></p>
       <label>Title <input name="title" required maxlength="256" autocomplete="off"></label>
       <div id="fields"></div>
       <div id="extra"></div>

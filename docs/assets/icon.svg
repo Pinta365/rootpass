@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="108" height="108">
+  <!-- The app icon: the Android launcher key (apps/android/.../ic_launcher_foreground.xml) on #1F3A5F. -->
+  <rect width="108" height="108" rx="24" fill="#1F3A5F"/>
+  <path fill="#FFFFFF" fill-rule="evenodd" d="M31,54a11,11 0,1 0,22 0a11,11 0,1 0,-22 0zM37.5,54a4.5,4.5 0,1 0,9 0a4.5,4.5 0,1 0,-9 0z"/>
+  <path fill="#FFFFFF" d="M51,50.5h26v7h-3v7.5h-5.5v-7.5h-3v5h-5.5v-5h-9z"/>
+</svg>

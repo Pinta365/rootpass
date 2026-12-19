@@ -1,50 +1,56 @@
+<p align="center"><img src="docs/assets/icon.svg" width="96" height="96" alt="rootpass icon"></p>
+
 # rootpass
 
 End-to-end encrypted password manager unlocked with your [rootcard](https://github.com/rootcard/rootcard) identity.
-Local-first, with an optional sync server that only sees ciphertext. Chrome/Edge extension, Android app, Rust core.
+Chrome/Edge extension, Android app, Rust core and an optional sync server that only sees ciphertext.
 
-> **Status: design phase.** There is a draft specification and threat model, and no usable code. Do not store real
-> passwords in anything built from this repository before the external review (phase 7 of [docs/PLAN.md](docs/PLAN.md)).
+> **Not yet reviewed.** rootpass works end to end, but nobody outside the project has reviewed the design or the code
+> yet. Do not store passwords you cannot afford to lose or leak until the external review
+> ([docs/REVIEW.md](docs/REVIEW.md)) is done.
 
 ## How it works
 
-A store is opened by two independent halves:
+- **Two halves.** A store opens only with the rootcard half (from your rootcard identity, behind your rootcard
+  password) together with the device half (a passkey with WebAuthn PRF in the extension, Android Keystore behind
+  biometrics in the app). Neither half opens anything on its own.
+- **Local first.** Every store is encrypted on each device and works offline.
+- **Sync of your choice.** `rootpassd` either keeps an encrypted copy of your stores or only introduces your devices,
+  which then sync directly with each other.
+- **Emergency kit.** A printed code, together with rootcard, brings everything back if every device is lost.
+- **Features.** Logins, notes, cards and identities, autofill, one-time codes (TOTP), a password generator, import from
+  Bitwarden, Proton Pass, KeePassXC, Chrome and Firefox, and encrypted export.
 
-- **the rootcard half**, a random secret kept in your rootcard identity's private data, which you reach with your
-  rootcard password;
-- **the device half**, a secret that never leaves your device and is released only after biometrics, a device PIN or a
-  security key (a passkey with WebAuthn PRF in the extension, Android Keystore in the app).
+## Install a test build
 
-Neither half opens anything alone, so your rootcard home, other rootcard applications, the sync server and a thief of a
-locked device each get nothing readable. A printed emergency kit, together with rootcard, brings everything back if all
-devices are lost. There is no back door.
+Builds come from CI: open the newest successful run on `main` under
+[Actions → CI](https://github.com/rootcard/rootpass/actions/workflows/ci.yml) and download the artifact you need.
 
-Every store lives encrypted on each device and works offline. The sync server (`rootpassd`) is optional per store, sees
-only padded ciphertext, and cannot roll a store back or forge a change without the devices noticing.
+**Extension (Chrome or Edge).** Download `rootpass-extension` and unzip it. Open `chrome://extensions` (or
+`edge://extensions`), turn on Developer mode, choose *Load unpacked* and pick the folder. Then open rootpass from the
+toolbar and set it up with your rootcard identity.
+
+**Android (11 or later).** Download `rootpass-android-release` and install `app-release.apk` on the phone. Allow
+installs from your browser or file manager when Android asks. Builds signed with the same key update in place.
+Then turn on autofill under Settings in the app. See [docs/ANDROID.md](docs/ANDROID.md).
+
+**Sync server.** `rootpassd` runs at https://pass.56k.guru. To run your own, see [docs/DEPLOYING.md](docs/DEPLOYING.md).
 
 ## Documents
 
-- [spec/SPEC.md](spec/SPEC.md): the normative format (draft)
-- [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md): goals, attackers, threats and accepted risks (draft)
-- [docs/PLAN.md](docs/PLAN.md): phases and what is decided
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): components and dependencies
+| Document | What it holds |
+|---|---|
+| [spec/SPEC.md](spec/SPEC.md) | The normative format and rules |
+| [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) | Goals, attackers, threats and accepted risks |
+| [docs/PLAN.md](docs/PLAN.md) | Phases, decisions and what is left |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Components and dependencies |
+| [docs/REVIEW.md](docs/REVIEW.md) | Guide for the external review |
 
-## Layout
-
-```
-spec/                 SPEC.md, vectors/ (from phase 2)
-docs/                 plan, architecture, threat model
-crates/rootpass       core: format, cryptography, sync logic. No I/O
-crates/rootpass-wasm  binding for the extension
-crates/rootpass-ffi   UniFFI binding for Android (phase 5)
-crates/rootpass-server  the sync server, binary rootpassd (phase 4)
-apps/extension        Chrome/Edge, Manifest V3, plain ES modules (skeleton)
-apps/android          Kotlin, Jetpack Compose (phase 5)
-```
+Code: `crates/rootpass` (core), `crates/rootpass-server` (`rootpassd`), `crates/rootpass-wasm` and
+`crates/rootpass-ffi` (bindings), `apps/extension`, `apps/android`. Building and testing: [AGENTS.md](AGENTS.md).
 
 ## License
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your option.
-
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in this repository, as
 defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

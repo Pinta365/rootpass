@@ -121,6 +121,21 @@ export function matches(item, q) {
 export const compare = (a, b) =>
   (b.favorite === true) - (a.favorite === true) || (a.fields?.title ?? '').localeCompare(b.fields?.title ?? '');
 
+/** List orders ([FLD-7]): by name (favorites first), newest change first, or newest first. */
+export const ORDERS = {
+  name: compare,
+  modified: (a, b) => (b.modified ?? 0) - (a.modified ?? 0) || compare(a, b),
+  created: (a, b) => (b.created ?? 0) - (a.created ?? 0) || compare(a, b),
+};
+
+/** An item's dates as text ([FLD-7]): `created` and `modified` are seconds. */
+export function datesText(item, locale) {
+  const f = (t) => new Date(t * 1000).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
+  if (!item?.created) return '';
+  const created = `Created ${f(item.created)}`;
+  return item.modified && item.modified !== item.created ? `${created} · Changed ${f(item.modified)}` : created;
+}
+
 /** A conflict copy of the losing version `item` of item `of` ([FLD-6], [CLI-8]). */
 export function conflictCopy(item, of) {
   return { ...item, fields: { ...item.fields, conflict: { of, at: item.modified } } };

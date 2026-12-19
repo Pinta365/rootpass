@@ -9,7 +9,7 @@ test -f src/wasm/rootpass_wasm_bg.wasm || { echo "run scripts/build-wasm.sh firs
 test -f src/vendor/rootcard/src/index.js || { echo "run scripts/vendor-rootcard.sh first" >&2; exit 1; }
 rm -rf "$out"
 mkdir -p "$out"
-cp -r src "$out/"
+cp -r src icons "$out/"
 node -e '
 const fs = require("fs");
 const [from, to] = process.argv.slice(1);

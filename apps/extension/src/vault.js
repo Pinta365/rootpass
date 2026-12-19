@@ -6,7 +6,9 @@ import { b64, unlockDevice, unb64 } from './device.js';
 import { compareLogs, fetchLog, signIn } from './rootcard-client.js';
 import { REASONS, passwordReason } from './instance.js';
 import { generatePassword } from './generator.js';
-import { TYPES, buildItem, compare, extraFields, firstUrl, isConflict, matches, noteIsSecret } from './items.js';
+import {
+  ORDERS, TYPES, buildItem, compare, datesText, extraFields, firstUrl, isConflict, matches, noteIsSecret,
+} from './items.js';
 import { fieldValues, itemMatches, originOf } from './autofill.js';
 import { totpCode } from './totp.js';
 import {
@@ -35,6 +37,7 @@ let syncing;
 let api; // the sync server session, kept while unlocked and ended on lock
 let syncTimer;
 let totpTimer;
+let codesTimer;
 let net; // direct sync ([PER-4]), while unlocked in direct mode
 const links = new Map(); // peer device id → open link
 
@@ -55,6 +58,10 @@ function lock() {
   clearTimeout(idle);
   clearTimeout(syncTimer);
   clearInterval(totpTimer);
+  clearInterval(codesTimer);
+  $('codes').hidden = true;
+  $('code-list').replaceChildren();
+  $('codes-toggle').setAttribute('aria-pressed', 'false');
   stopDirect();
   api?.logout();
   api = undefined;
@@ -140,13 +147,16 @@ function render() {
   const q = $('search').value;
   const list = $('items');
   list.replaceChildren();
-  const shown = [...items].filter(([, it]) => TYPES[it.type] && matches(it, q)).sort(([, a], [, b]) => compare(a, b));
+  const order = ORDERS[$('sort').value] ?? compare;
+  const shown = [...items].filter(([, it]) => TYPES[it.type] && matches(it, q)).sort(([, a], [, b]) => order(a, b));
+  const when = { modified: 'changed', created: 'created' }[$('sort').value];
   for (const [id, item] of shown) {
     const li = document.createElement('li');
     const open = button(item.fields.title ?? '(untitled)', () => edit(id), 'link');
     const sub = document.createElement('span');
     sub.className = 'sub';
-    sub.textContent = ` ${TYPES[item.type].label}${item.fields.username ? ` · ${item.fields.username}` : ''}`;
+    sub.textContent = ` ${TYPES[item.type].label}${item.fields.username ? ` · ${item.fields.username}` : ''}`
+      + (when && item[$('sort').value] ? ` · ${when} ${new Date(item[$('sort').value] * 1000).toLocaleDateString()}` : '');
     li.append(open, sub);
     if (isConflict(item)) {
       // [FLD-6]: a conflict copy carries a visible mark until it is deleted or edited.
@@ -172,7 +182,79 @@ function render() {
     li.textContent = items.size === 0 ? 'No items yet.' : 'Nothing matches.';
     list.append(li);
   }
+  if (!$('codes').hidden) renderCodes();
 }
+
+// The one-time code view ([TOT-2], [CLI-4]): every login with a TOTP that matches the search, its live code and the
+// seconds left; a click copies it. Codes are computed each second while the view is open and dropped when it closes.
+function renderCodes() {
+  const q = $('search').value;
+  const list = $('code-list');
+  const rows = [...items].filter(([, it]) => it.type === 'login' && it.fields.totp && matches(it, q))
+    .sort(([, a], [, b]) => compare(a, b))
+    .map(([id, item]) => {
+      const li = document.createElement('li');
+      li.className = 'code-row';
+      const name = document.createElement('span');
+      name.textContent = item.fields.title ?? '(untitled)';
+      const sub = document.createElement('span');
+      sub.className = 'sub';
+      sub.textContent = item.fields.username ? ` ${item.fields.username}` : '';
+      const code = button('······', () => copyCode(item), 'code');
+      code.dataset.id = id;
+      const left = document.createElement('span');
+      left.className = 'sub left';
+      li.append(code, ' ', name, sub, ' ', left);
+      return li;
+    });
+  if (rows.length === 0) {
+    const li = document.createElement('li');
+    li.className = 'sub';
+    li.textContent = q ? 'No login with a one-time code matches.' : 'No login has a one-time code yet.';
+    rows.push(li);
+  }
+  list.replaceChildren(...rows);
+  tickCodes();
+}
+
+async function copyCode(item) {
+  try {
+    await copy((await totpCode(core, item.fields.totp, now())).code);
+  } catch (e) {
+    status(`No code: ${e.message}`);
+  }
+}
+
+async function tickCodes() {
+  const t = now();
+  for (const li of $('code-list').querySelectorAll('.code-row')) {
+    const b = li.querySelector('button.code');
+    const item = items.get(b.dataset.id);
+    if (!item) continue;
+    try {
+      const { code, remaining } = await totpCode(core, item.fields.totp, t);
+      b.textContent = `${code.slice(0, Math.ceil(code.length / 2))} ${code.slice(Math.ceil(code.length / 2))}`;
+      li.querySelector('.left').textContent = `${remaining} s`;
+    } catch {
+      b.textContent = 'invalid';
+    }
+  }
+}
+
+$('codes-toggle').addEventListener('click', () => {
+  const show = $('codes').hidden;
+  $('codes').hidden = !show;
+  $('items').hidden = show;
+  $('codes-toggle').setAttribute('aria-pressed', String(show));
+  clearInterval(codesTimer);
+  if (show) {
+    renderCodes();
+    codesTimer = setInterval(tickCodes, 1000);
+  } else {
+    $('code-list').replaceChildren();
+  }
+});
+$('sort').addEventListener('change', render);
 
 function fieldRow(f, value) {
   const label = document.createElement('label');
@@ -260,6 +342,7 @@ function edit(id, type) {
   const form = $('editor');
   form.reset();
   $('editor-title').textContent = item ? `Edit ${def.label.toLowerCase()}` : `New ${def.label.toLowerCase()}`;
+  $('dates').textContent = datesText(item); // [FLD-7]
   form.elements.title.value = item?.fields.title ?? '';
   form.elements.note.value = item?.fields.note ?? '';
   form.elements.note.className = noteIsSecret(editing.type) ? 'secret' : '';

@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildItem, checkUrl, compare, conflictCopy, extraFields, isConflict, matches } from '../src/items.js';
+import { ORDERS, datesText } from '../src/items.js';
 
 test('[FLD-2] a login is built from form values, empty fields omitted', () => {
   const it = buildItem('login', { title: ' Example ', username: 'astra', password: 'p w', url: 'https://example.com', note: '' }, 10);
@@ -91,4 +92,15 @@ test('extra fields: further addresses and custom fields, read-only', () => {
   assert.deepEqual(saved.fields.custom, item.fields.custom);
   assert.equal(saved.fields.totp, item.fields.totp);
   assert.equal(saved.fields.urls.length, 3);
+});
+
+test('[FLD-7] orders by name, change or creation, and shows the dates', () => {
+  const a = { fields: { title: 'b' }, created: 10, modified: 30 };
+  const b = { fields: { title: 'a' }, created: 20, modified: 20 };
+  assert.deepEqual([a, b].sort(ORDERS.name), [b, a]);
+  assert.deepEqual([b, a].sort(ORDERS.modified), [a, b]);
+  assert.deepEqual([a, b].sort(ORDERS.created), [b, a]);
+  assert.match(datesText(a, 'en'), /^Created .+ · Changed .+$/);
+  assert.match(datesText(b, 'en'), /^Created [^·]+$/);
+  assert.equal(datesText(undefined), '');
 });
