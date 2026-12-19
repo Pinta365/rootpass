@@ -53,8 +53,19 @@ class EndToEndTest {
 
     private fun button(text: String) = rule.onNode(hasText(text) and SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsActions.OnClick))
 
-    private fun waitFor(text: String, ms: Long = 30_000, substring: Boolean = false) =
-        rule.waitUntil(ms) { rule.onAllNodesWithText(text, substring = substring).fetchSemanticsNodes().isNotEmpty() }
+    private fun waitFor(text: String, ms: Long = 30_000, substring: Boolean = false) {
+        try {
+            rule.waitUntil(ms) { rule.onAllNodesWithText(text, substring = substring).fetchSemanticsNodes().isNotEmpty() }
+        } catch (e: Throwable) {
+            // Say what the screen showed instead (an error banner, most often).
+            val shown = runCatching {
+                rule.onAllNodes(SemanticsMatcher("any") { true }).fetchSemanticsNodes()
+                    .flatMap { it.config.getOrNull(SemanticsProperties.Text)?.map { t -> t.text } ?: emptyList() }
+                    .filter { it.isNotBlank() }.distinct().joinToString(" | ")
+            }.getOrDefault("?")
+            throw AssertionError("\"$text\" did not appear; the screen shows: $shown", e)
+        }
+    }
 
     /** The system prompt for the Keystore key, answered with the screen-lock PIN. */
     private fun pin() {
@@ -69,7 +80,8 @@ class EndToEndTest {
     @Test
     fun setUpUnlockSaveAndSync() {
         val host = args.getString("rootcardHost")
-        val handle = args.getString("rootcardHandle")
+        // The handle's '#' travels URL-encoded through the instrumentation arguments.
+        val handle = args.getString("rootcardHandle")?.let { java.net.URLDecoder.decode(it, "UTF-8") }
         val password = args.getString("rootcardPassword")
         val server = args.getString("rootpassServer")
         assumeTrue(host != null && handle != null && password != null && server != null)

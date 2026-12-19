@@ -266,7 +266,7 @@ jobs:
           test -n "$handle"
           echo "::add-mask::$password"
           {
-            echo "E2E_HANDLE=$handle"
+            echo "E2E_HANDLE=$(printf %s "$handle" | sed 's/#/%23/g')"
             echo "E2E_PASSWORD=$password"
           } >> "$GITHUB_ENV"
       - name: Let the emulator use KVM
