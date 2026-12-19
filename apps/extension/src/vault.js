@@ -393,7 +393,25 @@ async function readR() {
   const s = await signIn({ base: identity.home, handle: identity.handle, password: $('unlock').password.value });
   $('unlock').password.value = '';
   rcSession = s;
-  return core.seedFromValue(JSON.stringify(s.seedValue()));
+  const value = s.seedValue();
+  if (value === undefined) throw new Error('seed_missing'); // [RC-5]
+  return core.seedFromValue(JSON.stringify(value));
+}
+
+// [RC-5]: the rootcard identity's current instance holds no seed. Ask before writing this device's R back: only the
+// owner of the identity should receive it, so the user must know that they made the new instance themselves.
+function askRestore() {
+  $('seed-missing').hidden = false;
+  return new Promise((resolve) => {
+    const done = (yes) => {
+      $('seed-missing').hidden = true;
+      $('seed-write').onclick = null;
+      $('seed-skip').onclick = null;
+      resolve(yes);
+    };
+    $('seed-write').onclick = () => done(true);
+    $('seed-skip').onclick = () => done(false);
+  });
 }
 
 // [RC-6], [UNL-3]: whether this unlock needs the rootcard password. Online, the identity's log is fetched from its
@@ -448,8 +466,22 @@ $('unlock').addEventListener('submit', async (ev) => {
       status(REASONS[reason]);
       return;
     }
-    ({ device } = await unlockDevice(readR, { forceR: !!reason }));
-    await confirmDevice(reason);
+    let restore;
+    ({ device, restore } = await unlockDevice(readR, { forceR: !!reason }));
+    if (restore) {
+      status('');
+      if (await askRestore()) {
+        status('Writing the key back to your rootcard identity…');
+        await rcSession.writeSeed(restore); // [RC-3] with this device's R
+        await confirmDevice(reason);
+      } else {
+        // Not confirmed: the next unlock asks again.
+        await rcSession?.close().catch(() => {});
+        rcSession = undefined;
+      }
+    } else {
+      await confirmDevice(reason);
+    }
     if (!(await db.get('meta', 'device')).strict) $('strict-pw').hidden = true;
     const heads = await db.all('heads');
     if (heads.length === 0) throw new Error('no store');
@@ -474,7 +506,9 @@ $('unlock').addEventListener('submit', async (ev) => {
     await rcSession?.close().catch(() => {});
     rcSession = undefined;
     lock();
-    status(`Unlock failed: ${e.message}`);
+    status(e.message === 'seed_missing_here'
+      ? 'Your rootcard identity no longer holds the rootpass key (a new rootcard instance). Unlock on a device that is not in strict mode to write it back.'
+      : `Unlock failed: ${e.message}`);
   }
 });
 

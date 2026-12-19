@@ -19,3 +19,4 @@ ul#items { list-style: none; padding: 0; }
 .danger { color: #a00; }
 .conflict { background: #fde68a; color: #7a4b00; border-radius: 4px; padding: 1px 6px; font-size: 12px; font-weight: 600; }
 .extra { margin: 4px 0; } .extra code { word-break: break-all; } .extra button { margin: 0 4px 0 0; padding: 2px 8px; }
+.warn { background: #fef3c7; border: 1px solid #f59e0b; border-radius: 4px; padding: 8px 12px; margin: 12px 0; }

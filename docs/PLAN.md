@@ -91,7 +91,7 @@ The spec comes before the code, and no real passwords go in before an external r
      ([HED-9]); manifest, CSP and no remote code ([CLI-2], [CLI-6]); text-only display ([ITM-5]); hidden secrets
      ([FLD-4]). Rules still checked by review rather than tests: [CLI-4] (clipboard timer), [CRY-3] (key use counts),
      [IMP-1] (erasure, AR-P10), [EXP-2] (reminder UI), [DEV-4] (Android Keystore, see docs/ANDROID.md); [EXP-3]
-     (plaintext export) and [RC-5], [ROT-3], [KIT-4] (kit replacement) are not built yet
+     (plaintext export) and [ROT-3], [KIT-4] (kit replacement) are not built yet; [RC-5] is built in the extension
    - [x] Kit recovery recovers the stores the kit opens and counts the others instead of failing
    - [x] Per-rule accept and reject vectors (SPEC §16, `spec/vectors/reject.json`); they found that opening a store
      reported a changed body as `unlock_failed` instead of `bad_body` ([HED-10]), now fixed

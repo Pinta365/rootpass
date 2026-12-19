@@ -49,7 +49,8 @@ export async function setUpDevice({ account, r, label, strict }) {
 /**
  * Everyday unlock ([UNL-1] steps 1, 2 and 5): D with user verification, R from the cache (or from `readR` in strict
  * mode, or when `forceR` because the rootcard password is due, [RC-6], [UNL-3]), then the device keys. Returns
- * `{ device, meta }`; the caller frees `device`.
+ * `{ device, meta, restore }`; the caller frees `device`. `restore` is set when `readR` found no seed in the rootcard
+ * vault and R came from this device's cache: the seed value to write back once the user confirms ([RC-5]).
  */
 export async function unlockDevice(readR, { forceR = false } = {}) {
   const core = await loadCore();
@@ -59,14 +60,31 @@ export async function unlockDevice(readR, { forceR = false } = {}) {
   const d = await deviceHalf(unb64(meta.credentialId), core.prfInput(meta.account, id));
   let r;
   try {
-    if (meta.cache && !meta.strict && !forceR) {
+    const cached = async () => {
       const key = await cacheCipherKey(core, d, meta.account, id);
-      r = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(meta.cache.iv) }, key, unb64(meta.cache.ct)));
+      return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(meta.cache.iv) }, key, unb64(meta.cache.ct)));
+    };
+    let restore;
+    if (meta.cache && !meta.strict && !forceR) {
+      r = await cached();
     } else {
-      r = await readR(meta);
+      try {
+        r = await readR(meta);
+      } catch (e) {
+        // [RC-5]: a `fresh` rootcard instance holds no seed. A device with R cached can write it back, but only once
+        // the user confirms; without a cache there is nothing to restore from (AR-P5).
+        if (e?.message !== 'seed_missing') throw e;
+        if (!meta.cache || meta.strict) throw new Error('seed_missing_here');
+        r = await cached();
+        restore = true;
+      }
     }
     core.seedCheckPin(r, unb64(meta.pin)); // [RC-4]
-    return { device: core.Device.derive(r, d, meta.account, id), meta };
+    return {
+      device: core.Device.derive(r, d, meta.account, id),
+      meta,
+      restore: restore ? JSON.parse(core.seedToValue(r)) : undefined,
+    };
   } finally {
     d.fill(0);
     r?.fill(0);
