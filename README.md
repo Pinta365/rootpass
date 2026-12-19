@@ -43,6 +43,7 @@ Then turn on autofill under Settings in the app. See [docs/ANDROID.md](docs/ANDR
 | [spec/SPEC.md](spec/SPEC.md) | The normative format and rules |
 | [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) | Goals, attackers, threats and accepted risks |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | What is decided |
+| [docs/FEATURES.md](docs/FEATURES.md) | What each client (extension, Android) offers |
 | [Issues](https://github.com/rootcard/rootpass/issues) | The roadmap: what is left, by priority and milestone ([docs/TRIAGE.md](docs/TRIAGE.md)) |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Components and dependencies |
 | [docs/REVIEW.md](docs/REVIEW.md) | Guide for the external review |

@@ -1,0 +1,107 @@
+# rootpass: features per client
+
+What each client offers the user. The spec ([SPEC](../spec/SPEC.md), [ITEMS.md](ITEMS.md)) says how a feature works;
+this file says **which client has it**, so that the clients stay level. It is a list of requirements, not a plan:
+work that is missing is a GitHub issue ([TRIAGE.md](TRIAGE.md)), linked from the row.
+
+Rules:
+
+1. A feature the user sees in one client is in every client where it makes sense. When it does not, the row says
+   `n/a` and why (the platform has no such thing, or another feature covers it there).
+2. A change that adds, removes or changes a feature updates its row in the same commit, for every client. A row that
+   is missing in a client links the open issue for it (`#n`); the issue is created in the same commit's push.
+3. Wording, order and look may differ by platform; the behaviour, limits and warnings follow the spec in both.
+
+Legend: ✓ done · `#n` missing, tracked in that issue · n/a not relevant, with the reason.
+
+## Setup and unlock
+
+| Feature | Rules | Extension | Android |
+|---|---|---|---|
+| Sign in with the rootcard identity and create the first store with an emergency kit, kit shown once and two groups retyped | [KIT-2], §3 | ✓ | ✓ |
+| Join as a further device: code and QR code shown, approved on another device | [ENR-1]–[ENR-3] | ✓ | ✓ |
+| Recover with the kit, from the server or from an export file | [UNL-4], [EXP-1] | ✓ | ✓ |
+| Everyday unlock with the device's own authenticator | [UNL-1], [DEV-4] | ✓ passkey (WebAuthn PRF) | ✓ biometrics or screen lock (Keystore) |
+| Strict mode: rootcard password at every unlock | [UNL-2] | ✓ | ✓ |
+| rootcard password asked again when due (30 days, or a new rootcard instance) | [UNL-3], [RC-6] | ✓ | ✓ |
+| Write the rootpass key back to a new rootcard instance, after a warning | [RC-3], [RC-5] | ✓ | ✓ |
+| Lock on demand, after idle time and with the screen | [CLI-3] | ✓ | ✓ |
+| The locked screen says when and why it last locked | [CLI-3] | ✓ | ✓ |
+| PIN unlock | | deferred until after v1 (DECISIONS.md) | deferred |
+
+## Items
+
+| Feature | Rules | Extension | Android |
+|---|---|---|---|
+| Types: login, note, card, identity, SSH key, PKI key; passkeys kept but not shown | [FLD-2] | ✓ | ✓ |
+| Create, edit, delete (delete asks first) | [FLD-1], [FLD-5] | ✓ | ✓ |
+| Several addresses per login (up to 32) | [ITM-4] | ✓ | ✓ |
+| Secret fields hidden until revealed; copy with clipboard clear after 30 s | [FLD-4], [CLI-4] | ✓ | ✓ |
+| Password generator | | ✓ | ✓ |
+| Custom fields: add, edit, mark secret, remove (up to 64) | [FLD-3] | ✓ | ✓ |
+| Created and changed time shown in the editor | [FLD-7] | ✓ | ✓ |
+| Conflict copies marked in the list and the editor until saved or deleted | [FLD-6], [CLI-8] | ✓ | ✓ |
+| Folders: add, remove (items stay), pick in the editor, filter the list | [FLD-8] | ✓ | ✓ |
+| Search over titles, usernames, addresses and other non-secret fields | | ✓ | ✓ |
+| Filter the list by item type | | ✓ | ✓ |
+| Select several items (all shown at once), move to or out of a folder, delete | [FLD-10] | ✓ | ✓ |
+| Copy a login's password and current code straight from the list | [CLI-4] | ✓ | ✓ |
+| Password health: weak, reused and old passwords, as a list filter and in the editor | [FLD-9] | ✓ | ✓ |
+| Favorites | | none by decision ([FLD-8]) | none |
+
+## One-time codes
+
+| Feature | Rules | Extension | Android |
+|---|---|---|---|
+| A login's code from a URI or a base32 secret, normalized on save | [TOT-1] | ✓ | ✓ |
+| Live code with time left in the editor, copy | [TOT-2] | ✓ | ✓ |
+| Generate a new secret for a service that lets the user choose one | [TOT-3] | ✓ | ✓ |
+| Code view: every login with a code, searchable, a click copies; an invalid setup links to its editor | [TOT-2] | ✓ | ✓ |
+
+## Filling and saving
+
+| Feature | Rules | Extension | Android |
+|---|---|---|---|
+| Fill logins after a user action, only on a matching origin | [CLI-5], [ITM-4] | ✓ popup and keyboard shortcut | ✓ Autofill Service ([CLI-9]) |
+| Fill one-time codes into a code field | [TOT-2] | ✓ | ✓ (or to the clipboard when the screen has no code field) |
+| Fill cards and identities into marked fields | [CLI-10], [CLI-9] | ✓ | ✓ |
+| Fill logins in other apps, verified by Digital Asset Links | [CLI-9] | n/a (a browser has no other apps) | ✓ |
+| Save or update a login typed into a page or app, confirmed in rootpass's own screen | [CLI-11], [CLI-9] | ✓ Save login in the popup | ✓ Android save prompt |
+| Inline suggestions in a page's login fields | | #44 | n/a (the system shows suggestions) |
+| Turn on autofill in the system | | n/a (works once installed) | ✓ |
+
+## Sync and devices
+
+| Feature | Rules | Extension | Android |
+|---|---|---|---|
+| Turn on sync with a server (rootcard password registers the device) | §11, [CLI-8] | ✓ | ✓ |
+| Sync now, and the last sync's state | [CLI-8] | ✓ | ✓ |
+| Choose where stores are kept: on the server, or directly between devices | [SRV-16], §11.5 | ✓ | #45 |
+| Direct sync between devices while unlocked | §11.5 | ✓ | ✓ |
+| List devices, with added date and weaker ones marked | §9 | ✓ | ✓ |
+| Add a device: type the code, approve after seeing its name | [ENR-2] | ✓ | ✓ |
+| Add a device by scanning its QR code | [ENR-2] | n/a (no camera expected; the code is typed) | ✓ |
+| Remove a device, which rotates the store key, also offline | §10 | ✓ | ✓ |
+
+## Backup, import and export
+
+| Feature | Rules | Extension | Android |
+|---|---|---|---|
+| Encrypted export file, and how long since the last backup | [EXP-1] | ✓ | ✓ |
+| Restore items from a rootpass export file | [EXP-6] | ✓ | ✓ |
+| Import from Bitwarden, Proton Pass, KeePassXC, KeePass, Chrome, Edge, Firefox | §12 | ✓ | ✓ |
+| Unencrypted export (Bitwarden JSON or CSV), after the rootcard password and a warning | [EXP-3] | ✓ | ✓ |
+| New emergency kit (the store gets a new key) | [KIT-4] | ✓ | ✓ |
+| New store key | §10 | ✓ | ✓ |
+
+## Platform
+
+| Feature | Rules | Extension | Android |
+|---|---|---|---|
+| Screenshots blocked, allowed for a moment under Advanced settings | [CLI-4] | n/a (a browser page cannot block them) | ✓ |
+| Light and dark look following the system | | ✓ | ✓ |
+
+## Later (v2 and after)
+
+Sharing (#31), secure links (#32), attachments (#33), breach check (#34), CLI and SSH agent (#35), passkeys (#24),
+site matching with a Public Suffix List (#38). Each will get its rows here when its spec lands.

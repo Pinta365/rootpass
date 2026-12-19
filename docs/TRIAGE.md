@@ -1,7 +1,8 @@
 # rootpass: issues, priorities and the roadmap
 
 The roadmap is the [GitHub issues](https://github.com/rootcard/rootpass/issues) and their milestones; there is no
-roadmap file. Decisions stay in [DECISIONS.md](DECISIONS.md) and the spec.
+roadmap file. Decisions stay in [DECISIONS.md](DECISIONS.md) and the spec; which client has which feature is in
+[FEATURES.md](FEATURES.md), whose missing rows link their issues.
 
 **Vulnerabilities are never public issues.** Report them privately as [SECURITY.md](../SECURITY.md) says.
 

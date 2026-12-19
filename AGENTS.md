@@ -10,7 +10,8 @@ Chrome/Edge extension and an Android app, in one monorepo. Security is the produ
 4. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): components and the dependency budget
    ([docs/RELEASING.md](docs/RELEASING.md) for releases, [docs/DEPLOYING.md](docs/DEPLOYING.md) for rootpassd,
    [docs/REVIEW.md](docs/REVIEW.md) for the external review, [docs/ANDROID.md](docs/ANDROID.md) for the app)
-5. The rootcard [spec](https://github.com/rootcard/rootcard/blob/main/spec/SPEC.md) and
+5. [docs/FEATURES.md](docs/FEATURES.md): which client has which feature; read it before changing a client
+6. The rootcard [spec](https://github.com/rootcard/rootcard/blob/main/spec/SPEC.md) and
    [threat model](https://github.com/rootcard/rootcard/blob/main/docs/THREAT_MODEL.md), which rootpass builds on
 
 ## Commands
@@ -45,5 +46,9 @@ Run them before every commit. CI runs them too.
 8. **Dependencies:** new crates need a reason in the PR and must pass `cargo deny`. CI actions are pinned to full
    commit SHAs with the tag in a comment.
 9. **Language:** code, comments, docs and commits in English. `rustfmt` with `max_width = 120`.
-10. **Releases** are prepared by agents and published by the owner from CI with trusted publishing. Releases are
+10. **Clients stay level.** [docs/FEATURES.md](docs/FEATURES.md) lists every user-facing feature per client. A change
+    that adds, removes or changes a feature in one client updates its row for every client in the same commit: either
+    the other client gets it too, or the row links an open, labelled issue for it (`area:extension`/`area:android`),
+    or it says `n/a` with the reason when the feature makes no sense there. Never leave a client silently behind.
+11. **Releases** are prepared by agents and published by the owner from CI with trusted publishing. Releases are
     coordinated through the owner's remote crossbox; do not publish anything yourself.
