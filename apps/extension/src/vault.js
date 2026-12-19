@@ -8,7 +8,7 @@ import { REASONS, passwordReason } from './instance.js';
 import { generatePassword } from './generator.js';
 import { ASKS, IDLE_MS, answer } from './answer.js';
 import {
-  TYPES, buildItem, compare, datesText, extraFields, urlLines, isConflict, matches, noteIsSecret,
+  TYPES, buildItem, compare, datesText, customFields, urlLines, isConflict, matches, noteIsSecret,
 } from './items.js';
 import { totpCode } from './totp.js';
 import {
@@ -48,7 +48,7 @@ function lock() {
   items = new Map();
   $('items').replaceChildren();
   $('fields').replaceChildren();
-  $('extra').replaceChildren();
+  $('custom').replaceChildren();
   $('editor').reset();
   $('editor').hidden = true;
   $('open').hidden = true;
@@ -184,6 +184,7 @@ function hideKit() {
   $('kit-new').hidden = false;
 }
 $('kit-cancel').addEventListener('click', hideKit);
+$('add-custom').addEventListener('click', () => $('custom').append(customRow()));
 
 $('kit-confirm').addEventListener('submit', async (ev) => {
   ev.preventDefault();
@@ -422,25 +423,45 @@ function fieldRow(f, value) {
   return label;
 }
 
-// Read-only rows for what the editor does not edit ([EXP-5]); saving keeps them ([FLD-1]).
-function extraRow({ label, value, secret }) {
+// An editable custom field ([FLD-3]): name, value, and whether it is secret ([FLD-4]).
+function customRow({ name = '', value = '', secret = false } = {}) {
   const row = document.createElement('div');
-  row.className = 'extra';
-  const name = document.createElement('span');
-  name.className = 'sub';
-  name.textContent = `${label} `;
-  const text = document.createElement('code');
-  const hidden = '••••••••';
-  text.textContent = secret ? hidden : value;
-  row.append(name, text, ' ');
-  if (secret) row.append(button('Show', (e) => {
-    const show = text.textContent === hidden;
-    text.textContent = show ? value : hidden;
-    e.target.textContent = show ? 'Hide' : 'Show';
-  }));
-  row.append(button('Copy', () => copy(value)));
+  row.className = 'custom';
+  const n = document.createElement('input');
+  n.className = 'c-name';
+  n.placeholder = 'Name';
+  n.autocomplete = 'off';
+  n.value = name;
+  const v = document.createElement('input');
+  v.className = 'c-value';
+  v.placeholder = 'Value';
+  v.autocomplete = 'off';
+  v.value = value;
+  v.type = secret ? 'password' : 'text';
+  const lab = document.createElement('label');
+  lab.className = 'sub';
+  const sec = document.createElement('input');
+  sec.type = 'checkbox';
+  sec.className = 'c-secret';
+  sec.checked = secret;
+  sec.addEventListener('change', () => { v.type = sec.checked ? 'password' : 'text'; });
+  lab.append(sec, ' Secret');
+  row.append(n, v, lab,
+    button('Show', (e) => {
+      if (!sec.checked) return;
+      v.type = v.type === 'password' ? 'text' : 'password';
+      e.target.textContent = v.type === 'password' ? 'Show' : 'Hide';
+    }),
+    button('Copy', () => copy(v.value)),
+    button('Remove', () => row.remove()));
   return row;
 }
+
+const customValues = () => [...$('custom').querySelectorAll('.custom')].map((r) => ({
+  name: r.querySelector('.c-name').value,
+  value: r.querySelector('.c-value').value,
+  secret: r.querySelector('.c-secret').checked,
+}));
 
 // The live code under the TOTP field while the editor is open ([TOT-2]).
 function showCode(value) {
@@ -473,7 +494,7 @@ function edit(id, type) {
   form.elements.note.value = item?.fields.note ?? '';
   form.elements.note.className = noteIsSecret(editing.type) ? 'secret' : '';
   $('fields').replaceChildren(...def.fields.map((f) => fieldRow(f, f.kind === 'url' ? urlLines(item?.fields ?? {}) : item?.fields[f.name])));
-  $('extra').replaceChildren(...extraFields(item).map(extraRow));
+  $('custom').replaceChildren(...customFields(item).map(customRow));
   if (editing.type === 'login') showCode(item?.fields.totp ?? '');
   $('delete').hidden = !item;
   $('delete').textContent = 'Delete';
@@ -486,7 +507,7 @@ function closeEditor() {
   clearInterval(totpTimer);
   $('editor').reset();
   $('fields').replaceChildren();
-  $('extra').replaceChildren();
+  $('custom').replaceChildren();
   $('editor').hidden = true;
 }
 
@@ -638,7 +659,7 @@ $('editor').addEventListener('submit', async (ev) => {
         throw new Error('One-time code: paste an otpauth:// link or the setup key the site shows.');
       }
     }
-    item = buildItem(editing.type, values, now(), previous);
+    item = buildItem(editing.type, values, now(), previous, customValues());
   } catch (e) {
     status(e.message);
     return;

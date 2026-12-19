@@ -396,11 +396,24 @@ try {
       const countAfter = await evaluate(tab, "document.querySelectorAll('#items li button.link').length");
       check('the list holds the imported items', countAfter === countBefore + 2, `${countBefore} → ${countAfter}`);
       await evaluate(tab, "[...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === 'Imported Git').click()");
-      const extra = await evaluate(tab, "[...document.querySelectorAll('#extra .extra')].map((r) => r.textContent).join(' | ')");
-      check('the editor shows imported extra fields read-only',
-        extra === 'Folder Work Copy | pin 1234 Copy', extra);
+      const extra = await evaluate(tab, "[...document.querySelectorAll('#custom .custom')].map((r) => [r.querySelector('.c-name').value, r.querySelector('.c-value').value, r.querySelector('.c-value').type].join(' ')).join(' | ')");
+      check('the editor shows imported custom fields',
+        extra === 'Folder Work text | pin 1234 text', extra);
       const addrs = await evaluate(tab, "document.getElementById('editor').elements.url.value");
       check('the editor lists every imported address', /^https:\/\/[^\n]+\nhttps:\/\/git2\.example\/$/.test(addrs), addrs);
+      // [FLD-3]: a new item with a secret custom field, saved and opened again.
+      await evaluate(tab, `(() => { document.getElementById('cancel').click(); document.getElementById('status').textContent = '';
+        const t = document.getElementById('new-type'); t.value = 'note'; document.getElementById('new').click();
+        const f = document.getElementById('editor'); f.elements.title.value = 'Custom test';
+        document.getElementById('add-custom').click(); const r = [...document.querySelectorAll('#custom .custom')].pop();
+        r.querySelector('.c-name').value = 'Recovery'; r.querySelector('.c-value').value = 'abc-123'; r.querySelector('.c-secret').click();
+        f.requestSubmit(); })()`);
+      const saved = await waitFor(tab, "document.getElementById('status').textContent", 10000);
+      const custom = await evaluate(tab, `(() => { [...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === 'Custom test')?.click();
+        const r = [...document.querySelectorAll('#custom .custom')].pop(); const v = r && [r.querySelector('.c-name').value, r.querySelector('.c-value').value, r.querySelector('.c-value').type].join(' ');
+        document.getElementById('cancel').click(); document.getElementById('new-type').value = 'login';
+        document.getElementById('status').textContent = ''; return v; })()`);
+      check('a custom field is added and saved as secret', custom === 'Recovery abc-123 password', `${saved}: ${custom}`);
       await evaluate(tab, "document.getElementById('cancel').click()");
       rmSync(importDir, { recursive: true, force: true });
 

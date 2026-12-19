@@ -83,15 +83,16 @@ export function checkUrl(s) {
 
 /**
  * Build the item to save from form values. `previous` is the decrypted item when editing: its unknown fields and
- * `created` are kept ([FLD-1], [FLD-5]). Throws an Error with a user-facing message on invalid input.
+ * `created` are kept ([FLD-1], [FLD-5]). `custom`, if given, replaces the custom fields ([FLD-3]); otherwise they are
+ * kept. Throws an Error with a user-facing message on invalid input.
  */
-export function buildItem(type, values, now, previous) {
+export function buildItem(type, values, now, previous, custom) {
   const def = TYPES[type];
   if (!def) throw new Error('Unknown item type.');
   const title = (values.title ?? '').trim();
   if (!title) throw new Error('A title is required.');
   if (title.length > TITLE_MAX) throw new Error(`The title is longer than ${TITLE_MAX} characters.`);
-  const known = new Set(['title', 'note', 'urls', ...def.fields.map((f) => f.name)]);
+  const known = new Set(['title', 'note', 'urls', ...def.fields.map((f) => f.name), ...(custom ? ['custom'] : [])]);
   const fields = {};
   // Keep what this client does not know ([FLD-1]).
   // A saved edit resolves a conflict copy ([FLD-6]).
@@ -118,6 +119,10 @@ export function buildItem(type, values, now, previous) {
     } else {
       fields[f.name] = v;
     }
+  }
+  if (custom) {
+    const c = checkCustom(custom);
+    if (c.length) fields.custom = c;
   }
   if (values.note) fields.note = values.note;
   const item = { ...(previous ?? {}), v: 1, type, created: previous?.created ?? now, modified: now, fields };
@@ -162,19 +167,29 @@ export function conflictCopy(item, of) {
 /** Whether an item is a conflict copy ([FLD-6]). */
 export const isConflict = (item) => typeof item?.fields?.conflict === 'object' && item.fields.conflict !== null;
 
-/**
- * Fields the editor does not edit but shows read-only, so that imported data is visible ([EXP-5]): custom fields
- * ([FLD-3]). Saving an edit keeps them ([FLD-1]).
- */
-export function extraFields(item) {
-  const f = item?.fields ?? {};
+/** Most custom fields one item holds, and the longest name ([FLD-3]). */
+export const CUSTOM_MAX = 64;
+export const CUSTOM_NAME_MAX = 256;
+
+/** An item's custom fields ([FLD-3]) as the editor shows them; entries that do not fit the schema are left out. */
+export function customFields(item) {
+  const c = item?.fields?.custom;
+  if (!Array.isArray(c)) return [];
+  return c.filter((x) => typeof x?.name === 'string' && typeof x?.value === 'string')
+    .map((x) => ({ name: x.name, value: x.value, secret: x.secret === true }));
+}
+
+/** Check and normalize the editor's custom fields ([FLD-3]): rows without a name and value are dropped. */
+export function checkCustom(rows) {
   const out = [];
-  if (Array.isArray(f.custom)) {
-    for (const c of f.custom) {
-      if (typeof c?.name === 'string' && typeof c?.value === 'string') {
-        out.push({ label: c.name, value: c.value, secret: c.secret === true });
-      }
-    }
+  for (const r of rows) {
+    const name = String(r.name ?? '').trim();
+    const value = String(r.value ?? '');
+    if (!name && !value) continue;
+    if (!name) throw new Error('A custom field needs a name.');
+    if (name.length > CUSTOM_NAME_MAX) throw new Error(`A custom field name is longer than ${CUSTOM_NAME_MAX} characters.`);
+    out.push(r.secret ? { name, value, secret: true } : { name, value });
   }
+  if (out.length > CUSTOM_MAX) throw new Error(`At most ${CUSTOM_MAX} custom fields.`);
   return out;
 }

@@ -17,7 +17,9 @@ the fields below when they write an item and show only fields they know. Rule id
 | `pki_key` | `certificate` (PEM), `chain` (PEM certificates), `private_key` (PEM block), `passphrase` | `private_key`, `passphrase` |
 | `passkey` | reserved for phase 6 | all |
 
-- **[FLD-3]** `custom` is an optional list of `{ "name": <string>, "value": <string>, "secret"?: true }` on every type.
+- **[FLD-3]** `custom` is an optional list of `{ "name": <string>, "value": <string>, "secret"?: true }` on every type,
+  at most 64 entries with a non-empty name of at most 256 characters. Clients let the user add, edit, mark as secret
+  and remove them.
 - **[FLD-4]** Secret fields are hidden until the user reveals them, copied with the clipboard clear ([CLI-4]) and never
   written to logs or page titles. Every value is shown as text only ([ITM-5]).
 - **[FLD-5]** A client that writes an item sets `modified` to the time of the change and keeps `created`; the core bumps

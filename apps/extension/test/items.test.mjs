@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildItem, checkUrl, compare, conflictCopy, extraFields, isConflict, matches } from '../src/items.js';
-import { URLS_MAX, datesText, urlLines } from '../src/items.js';
+import { buildItem, checkUrl, compare, conflictCopy, isConflict, matches } from '../src/items.js';
+import { CUSTOM_MAX, URLS_MAX, checkCustom, customFields, datesText, urlLines } from '../src/items.js';
 
 test('[FLD-2] a login is built from form values, empty fields omitted', () => {
   const it = buildItem('login', { title: ' Example ', username: 'astra', password: 'p w', url: 'https://example.com', note: '' }, 10);
@@ -82,7 +82,7 @@ test('[FLD-6] a conflict copy is marked, and a saved edit clears the mark', () =
   assert.ok(!isConflict(edited));
 });
 
-test('extra fields: custom fields, read-only; every address is in the form', () => {
+test('[FLD-3] custom fields are edited; an edit without them keeps them', () => {
   const item = {
     type: 'login',
     fields: {
@@ -92,11 +92,18 @@ test('extra fields: custom fields, read-only; every address is in the form', () 
       custom: [{ name: 'Folder', value: 'Work' }, { name: 'PIN', value: '1', secret: true }, { name: 2, value: 'x' }],
     },
   };
-  assert.deepEqual(extraFields(item), [
-    { label: 'Folder', value: 'Work', secret: false },
-    { label: 'PIN', value: '1', secret: true },
+  assert.deepEqual(customFields(item), [
+    { name: 'Folder', value: 'Work', secret: false },
+    { name: 'PIN', value: '1', secret: true },
   ]);
-  assert.deepEqual(extraFields(undefined), []);
+  assert.deepEqual(customFields(undefined), []);
+  // Edited in the form: names trimmed, empty rows dropped, `secret` only when set.
+  const edited = buildItem('login', { title: 'y' }, 5, { ...item, created: 1, modified: 1, v: 1 },
+    [{ name: ' Folder ', value: 'Home', secret: false }, { name: '', value: '' }, { name: 'PIN', value: '2', secret: true }]);
+  assert.deepEqual(edited.fields.custom, [{ name: 'Folder', value: 'Home' }, { name: 'PIN', value: '2', secret: true }]);
+  assert.equal(buildItem('login', { title: 'y' }, 5, item, []).fields.custom, undefined);
+  assert.throws(() => checkCustom([{ name: '', value: 'x' }]), /needs a name/);
+  assert.throws(() => checkCustom(Array.from({ length: CUSTOM_MAX + 1 }, (_, i) => ({ name: `f${i}`, value: '' }))), /At most/);
   // An edit keeps them.
   assert.equal(urlLines(item.fields), 'https://a.example/\nhttps://b.example/');
   const saved = buildItem('login', { title: 'y', url: urlLines(item.fields), totp: item.fields.totp }, 5, { ...item, created: 1, modified: 1, v: 1 });

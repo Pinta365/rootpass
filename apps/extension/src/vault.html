@@ -40,7 +40,11 @@
       <p id="dates" class="sub"></p>
       <label>Title <input name="title" required maxlength="256" autocomplete="off"></label>
       <div id="fields"></div>
-      <div id="extra"></div>
+      <fieldset id="custom-fields">
+        <legend class="sub">Custom fields</legend>
+        <div id="custom"></div>
+        <button type="button" id="add-custom">Add field</button>
+      </fieldset>
       <label>Note <textarea name="note" rows="4"></textarea></label>
       <div class="bar">
         <button>Save</button>
