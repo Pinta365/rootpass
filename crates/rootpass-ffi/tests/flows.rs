@@ -254,6 +254,12 @@ fn device_store_kit_and_export() {
 }
 
 #[test]
+fn rootcard_api_version_is_the_crates() {
+    assert_eq!(rootcard_api_version(), rootcard::binding::API_VERSION);
+    assert_eq!(rootcard_api_version(), "v0");
+}
+
+#[test]
 fn canonical_json_and_bad_input() {
     assert_eq!(
         canonical_json(r#"{ "b": 1, "a": "x\/y" }"#.into()).unwrap(),

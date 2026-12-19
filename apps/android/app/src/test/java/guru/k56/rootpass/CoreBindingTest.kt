@@ -20,6 +20,13 @@ import java.io.File
 class CoreBindingTest {
     private fun hostLib() = File(System.getProperty("jna.library.path") ?: "", "librootpass_ffi.so").exists()
 
+    /** Regression: the app once hard-coded "v1" and every rootcard home answered `unknown_account`. */
+    @Test
+    fun rootcardApiVersionComesFromTheCore() {
+        assumeTrue(hostLib())
+        assertEquals("v0", RootcardSession.API_VERSION)
+    }
+
     @Test
     fun storeRoundTripAndErrors() {
         assumeTrue(hostLib())

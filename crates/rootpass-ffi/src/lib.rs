@@ -530,6 +530,13 @@ pub fn export_parse(bytes: Vec<u8>, account: String) -> R<String> {
     ))
 }
 
+/// The rootcard HTTP API version segment the bound rootcard crate speaks (rootcard binding `API_VERSION`), so the app
+/// never hard-codes it.
+#[uniffi::export]
+pub fn rootcard_api_version() -> String {
+    rootcard::binding::API_VERSION.to_string()
+}
+
 /// The canonical form of a JSON text (rootcard [CNV-1]), for request bodies and for comparing heads.
 #[uniffi::export]
 pub fn canonical_json(text: String) -> R<String> {

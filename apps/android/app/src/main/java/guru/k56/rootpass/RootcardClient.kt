@@ -3,6 +3,7 @@ package guru.k56.rootpass
 import org.json.JSONArray
 import org.json.JSONObject
 import guru.k56.rootpass.core.Rootcard
+import guru.k56.rootpass.core.rootcardApiVersion
 import java.net.URLEncoder
 
 /**
@@ -18,7 +19,8 @@ class RootcardSession private constructor(
     private val token: String,
 ) : AccountProver {
     companion object {
-        const val API_VERSION = "v1"
+        /** The API version segment comes from the rootcard crate the core is built with (rootcard binding). */
+        val API_VERSION: String = rootcardApiVersion()
 
         private fun api(base: String) = "$base/$API_VERSION"
 
