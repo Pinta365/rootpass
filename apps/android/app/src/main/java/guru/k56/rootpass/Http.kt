@@ -18,7 +18,7 @@ object Http {
 
     private fun loopback(u: URL) = loopbackForTests && u.protocol == "http" && u.host == "127.0.0.1"
 
-    fun call(url: String, method: String, body: String? = null, token: String? = null): String {
+    fun call(url: String, method: String, body: String? = null, token: String? = null, limit: Int = Int.MAX_VALUE): String {
         val u = URL(url)
         if (u.protocol != "https" && !loopback(u)) throw HttpError("bad_url", 0)
         val c = u.openConnection() as HttpURLConnection
@@ -37,7 +37,7 @@ object Http {
             }
             val status = c.responseCode
             val stream = if (status in 200..299) c.inputStream else c.errorStream
-            val text = stream?.use { it.readBytes().toString(Charsets.UTF_8) } ?: ""
+            val text = stream?.use { read(it, limit) } ?: ""
             if (status !in 200..299) {
                 val code = try {
                     val o = org.json.JSONObject(text)
@@ -55,6 +55,18 @@ object Http {
         } finally {
             c.disconnect()
         }
+    }
+
+    private fun read(stream: java.io.InputStream, limit: Int): String {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        while (true) {
+            val n = stream.read(buf)
+            if (n < 0) break
+            if (out.size() + n > limit) throw HttpError("too_large", 0)
+            out.write(buf, 0, n)
+        }
+        return out.toString(Charsets.UTF_8.name())
     }
 
     /** The origin of an https URL (`https://host[:port]`), or null. */
