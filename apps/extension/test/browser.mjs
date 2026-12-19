@@ -573,6 +573,44 @@ try {
       const filled = await evaluate(form, `(${fillPage.toString()})(location.origin, 'astra', 's3cret') + ' ' + u.value + ' ' + p.value + ' ' + h.value`);
       check('fill fills the visible fields', filled === 'ok astra s3cret ', filled);
 
+      // [CLI-5]: a frame of the page's own origin fills; the same origin inside another origin's frame does not.
+      // Two ports of 127.0.0.1 are two origins of one site, so every frame stays in this page's process.
+      {
+        const { createServer } = await import('node:http');
+        const login = '<form><input type=email><input type=password></form>';
+        const serve = (html) => createServer((req, res) => {
+          res.setHeader('Content-Type', 'text/html');
+          res.end(html(req.url));
+        });
+        let p1;
+        let p2;
+        const one = serve((u) => u === '/top' ? `<iframe src="/login"></iframe><iframe src="http://127.0.0.1:${p2}/outer"></iframe>` : login);
+        const two = serve(() => `<iframe src="http://127.0.0.1:${p1}/login"></iframe>`);
+        await new Promise((r) => one.listen(0, '127.0.0.1', r));
+        await new Promise((r) => two.listen(0, '127.0.0.1', r));
+        p1 = one.address().port;
+        p2 = two.address().port;
+        const framed = await page(`http://127.0.0.1:${p1}/top`);
+        await sleep(500);
+        const { frameTree } = await send('Page.getFrameTree', {}, framed);
+        const frames = [];
+        const walk = (t, depth) => { frames.push({ id: t.frame.id, url: t.frame.url, depth }); (t.childFrames ?? []).forEach((c) => walk(c, depth + 1)); };
+        walk(frameTree, 0);
+        const inFrame = async (f, expr) => {
+          const { executionContextId } = await send('Page.createIsolatedWorld', { frameId: f.id }, framed);
+          return (await send('Runtime.evaluate', { expression: expr, contextId: executionContextId, returnByValue: true }, framed)).result.value;
+        };
+        const top = `http://127.0.0.1:${p1}`;
+        const fill = `(${fillPage.toString()})(${JSON.stringify(top)}, 'astra', 's3cret')`;
+        const child = frames.find((f) => f.depth === 1 && f.url.endsWith('/login'));
+        const nested = frames.find((f) => f.depth === 2);
+        const results = [await inFrame(frames[0], fill), child && await inFrame(child, fill), nested && await inFrame(nested, fill)];
+        check('fill works in a same-origin frame, not inside another origin\'s frame',
+          results.join(' ') === 'no_field ok origin', `${results.join(' ')} (${frames.length} frames)`);
+        one.close();
+        two.close();
+      }
+
       // One-time codes ([TOT-2]): a single code field, or a row of one-character boxes.
       const { fillCode, fillFields } = await import('../src/autofill.js');
       const otp = await page(`data:text/html,<input id=c autocomplete=one-time-code>`);

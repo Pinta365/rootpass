@@ -387,7 +387,9 @@ A failed tag → `bad_item`. Each encryption uses a fresh nonce.
   A login holds at most 32 addresses and fills on any of them. There is no implicit `www` rule:
   `https://www.example.com` and `https://example.com` are different origins, and a user who signs in on both saves
   both addresses, which every client's editor lets the user enter. A client that ships no Public Suffix List treats `site` as `origin`
-  (the stricter rule), never as a looser one.
+  (the stricter rule), never as a looser one. *Decided (2026-12-19):* v1 clients ship none. Several addresses per
+  login cover the common case (`www`), and a shipped list goes stale and fills on every host of a domain, including
+  ones the user never signed in to.
   An address the user types without a scheme (`npmjs.org`, `example.com:8443`) is stored with `https://`; any other
   scheme is refused with a message, never silently.
 - **[ITM-5]** Values are displayed only as text and never interpreted as HTML, script or a URL to load without the
@@ -693,8 +695,9 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
 - **[CLI-4]** Copied secrets are cleared from the clipboard after 30 seconds by default. The Android app sets
   `FLAG_SECURE` on every screen that shows a secret.
 - **[CLI-5]** **Autofill** fills only after a user action (a click in the client's own UI or a keyboard shortcut), only in
-  the top-level frame or a frame of the same origin as the item's address ([ITM-4]), only into visible fields, and never
-  on a page whose origin does not match. It never fills a page loaded over http unless the item's address is http.
+  the top-level frame or a frame of the same origin as the item's address ([ITM-4]) whose ancestor frames are all of
+  that origin (never a frame inside another site's frame), only into visible fields, and never on a page whose origin
+  does not match. It never fills a page loaded over http unless the item's address is http.
 - **[CLI-6]** The extension requests the fewest permissions that autofill needs and declares a strict content security
   policy without remote code.
 - **[CLI-7]** Every comparison of secrets is constant-time (rootcard [IMP-4]). Nothing that failed verification is used,
