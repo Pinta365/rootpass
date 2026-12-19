@@ -31,7 +31,7 @@ class RootpassApp : Application() {
 /** Copy with the clipboard clear ([CLI-4]): marked sensitive, and cleared after 30 seconds if still ours. */
 object Clip {
     private const val CLEAR_MS = 30_000L
-    private const val LABEL = "rootpass"
+    private const val LABEL = "Rootpass"
     private val main = Handler(Looper.getMainLooper())
 
     fun copy(context: Context, text: String) {

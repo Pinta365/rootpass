@@ -157,11 +157,11 @@ private fun Picker(pkg: String, origin: String?, types: List<String>, item: Stri
         .filter { Items.matches(it.value, q) }
         .sortedWith { a, b -> Items.order.compare(a.value, b.value) }
     Column(Modifier.padding(16.dp)) {
-        Text("Fill from rootpass", style = MaterialTheme.typography.headlineSmall)
+        Text("Fill from Rootpass", style = MaterialTheme.typography.headlineSmall)
         if (origin != null) {
             Text("On $origin")
         } else {
-            Text("Into the app $pkg. Check that this is the app you expect: rootpass cannot tell which website an app belongs to.",
+            Text("Into the app $pkg. Check that this is the app you expect: Rootpass cannot tell which website an app belongs to.",
                 color = MaterialTheme.colorScheme.error)
         }
         Field("Search", q, { q = it })

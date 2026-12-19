@@ -74,7 +74,7 @@ class Setup(private val db: Kv) {
             val value = rcs.seedValue()
             if (value == null && f.mode != SetupMode.NEW) {
                 // Joining or recovering needs the R the stores were made with; never write a new one here ([RC-3]).
-                throw IllegalStateException("This rootcard identity has no rootpass data yet. Choose Start a new rootpass.")
+                throw IllegalStateException("This rootcard identity has no Rootpass data yet. Choose Start a new Rootpass.")
             }
             val seed = if (value == null) {
                 val fresh = seedGenerate()
@@ -135,7 +135,7 @@ class Setup(private val db: Kv) {
                     val n = join(a, device, account, f.label.trim(), progress, showCode)
                     withContext(Dispatchers.IO) { a.logout() }
                     device.erase()
-                    return "rootpass is set up with $n store${if (n == 1) "" else "s"}."
+                    return "Rootpass is set up with $n store${if (n == 1) "" else "s"}."
                 }
                 SetupMode.NEW -> {
                     // [KIT-2]: show the kit once and have two groups retyped before the store exists.

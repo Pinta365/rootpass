@@ -140,7 +140,7 @@ private fun SetupScreen(activity: MainActivity, done: () -> Unit) {
         Column(Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             BrandMark(64.dp)
             Spacer(Modifier.height(12.dp))
-            Text("rootpass", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
+            Text("Rootpass", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
             Text(
                 "Your passwords, opened by your rootcard and this phone together.",
                 style = MaterialTheme.typography.bodyMedium,
@@ -154,12 +154,12 @@ private fun SetupScreen(activity: MainActivity, done: () -> Unit) {
             finished != null -> {
                 SectionCard("Done") {
                     Text(finished!!)
-                    PrimaryButton("Open rootpass", done)
+                    PrimaryButton("Open Rootpass", done)
                 }
             }
             code != null -> {
                 SectionCard("Approve on your other device") {
-                    Text("On a device that already has rootpass, open Settings → Add a device and type this code:")
+                    Text("On a device that already has Rootpass, open Settings → Add a device and type this code:")
                     Text(
                         code!!,
                         fontFamily = FontFamily.Monospace,
@@ -173,14 +173,14 @@ private fun SetupScreen(activity: MainActivity, done: () -> Unit) {
             k != null -> KitConfirm(k) {
                 Setup(Vault.db).finish(k)
                 kitStep = null
-                finished = "rootpass is set up."
+                finished = "Rootpass is set up."
             }
             else -> {
                 SectionCard("What do you want to do?") {
                     for ((m, title, sub) in listOf(
-                        Triple(SetupMode.NEW, "Start a new rootpass", "First device. You get an emergency kit to write down."),
-                        Triple(SetupMode.JOIN, "Add this phone", "You already use rootpass on another device."),
-                        Triple(SetupMode.RECOVER, "Recover with the emergency kit", "Every device with rootpass is lost."),
+                        Triple(SetupMode.NEW, "Start a new Rootpass", "First device. You get an emergency kit to write down."),
+                        Triple(SetupMode.JOIN, "Add this phone", "You already use Rootpass on another device."),
+                        Triple(SetupMode.RECOVER, "Recover with the emergency kit", "Every device with Rootpass is lost."),
                     )) {
                         Row(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).selectable(mode == m) { mode = m }.padding(vertical = 6.dp),
@@ -228,7 +228,7 @@ private fun SetupScreen(activity: MainActivity, done: () -> Unit) {
                 StatusText(status)
                 PrimaryButton(
                     when (mode) {
-                        SetupMode.NEW -> "Create rootpass"
+                        SetupMode.NEW -> "Create Rootpass"
                         SetupMode.JOIN -> "Continue"
                         SetupMode.RECOVER -> "Recover"
                     },
@@ -269,7 +269,7 @@ private fun KitConfirm(k: KitStep, confirmed: () -> Unit) {
     var b by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     SectionCard("Your emergency kit") {
-        Text("Write it down on paper and keep it safe. With your rootcard it opens rootpass if every device is lost. It is shown only once.")
+        Text("Write it down on paper and keep it safe. With your rootcard it opens Rootpass if every device is lost. It is shown only once.")
         Surface(
             color = MaterialTheme.colorScheme.primaryContainer,
             contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -322,7 +322,7 @@ fun UnlockScreen(activity: android.app.Activity, onUnlocked: () -> Unit = {}) {
             } catch (e: DeviceHalfLost) {
                 lost = true
                 error = "This phone's key was invalidated (new fingerprints or face, or the screen lock was removed). " +
-                    "Set up rootpass again: join from another device or recover with the kit."
+                    "Set up Rootpass again: join from another device or recover with the kit."
             } catch (e: AuthCancelled) {
                 // A cancelled system prompt is not an error worth a red box; its own words say why it closed.
                 Vault.lock()
@@ -346,7 +346,7 @@ fun UnlockScreen(activity: android.app.Activity, onUnlocked: () -> Unit = {}) {
     ) {
         BrandMark(88.dp)
         Spacer(Modifier.height(20.dp))
-        Text("rootpass is locked", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+        Text("Rootpass is locked", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
         Text(
             if (strict) "Type your rootcard password, then confirm with your fingerprint, face or screen lock."
             else "Unlock with your fingerprint, face or screen lock.",
@@ -364,7 +364,7 @@ fun UnlockScreen(activity: android.app.Activity, onUnlocked: () -> Unit = {}) {
         if (!lost) PrimaryButton("Unlock", { unlock() }, enabled = !strict || password.isNotEmpty(), busy = busy)
         if (lost) {
             OutlinedButton(onClick = { if (confirmReset) Vault.reset() else confirmReset = true }, modifier = Modifier.fillMaxWidth()) {
-                Text(if (confirmReset) "Tap again to erase rootpass on this phone" else "Set up this phone again")
+                Text(if (confirmReset) "Tap again to erase Rootpass on this phone" else "Set up this phone again")
             }
         }
     }
@@ -410,7 +410,7 @@ private fun ItemList(onOpen: (String) -> Unit, onNew: (String) -> Unit, onSettin
         .sortedWith { a, b -> Items.order.compare(a.value, b.value) }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-            Header(Vault.storeName.ifEmpty { "rootpass" }) {
+            Header(Vault.storeName.ifEmpty { "Rootpass" }) {
                 TextButton(onClick = onSettings) { Text("Settings") }
                 TextButton(onClick = { autoUnlock = false; Vault.lock() }) { Text("Lock") }
             }
@@ -757,7 +757,7 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
 
         SectionCard("Autofill") {
             val afm = activity.getSystemService(AutofillManager::class.java)
-            Text(if (afm?.hasEnabledAutofillServices() == true) "rootpass is the autofill service." else "Choose rootpass as the autofill service to fill logins in apps and browsers.")
+            Text(if (afm?.hasEnabledAutofillServices() == true) "Rootpass is the autofill service." else "Choose Rootpass as the autofill service to fill logins in apps and browsers.")
             if (afm?.hasEnabledAutofillServices() != true) {
                 OutlinedButton(onClick = {
                     activity.startActivity(Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, Uri.fromParts("package", activity.packageName, null)))
@@ -765,7 +765,7 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
             }
         }
         Spacer(Modifier.height(24.dp))
-        Text("rootpass ${BuildConfig.VERSION_NAME} · test build", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        Text("Rootpass ${BuildConfig.VERSION_NAME} · test build", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
     }
 }
