@@ -27,6 +27,8 @@ import guru.k56.rootpass.core.enrollmentCodeParse
 import guru.k56.rootpass.core.enrollmentMailbox
 import guru.k56.rootpass.core.enrollmentOpen
 import guru.k56.rootpass.core.exportBuild
+import guru.k56.rootpass.core.kitBox
+import guru.k56.rootpass.core.kitGenerate
 import guru.k56.rootpass.core.seedCacheOpen
 import guru.k56.rootpass.core.seedCheckPin
 import guru.k56.rootpass.core.seedToValue
@@ -364,6 +366,72 @@ object Vault {
         runSync()
     }
 
+    // -- New kit and new store key ([KIT-4], [ROT-3]) ------------------------------------------------------------------
+
+    /** A new kit while it is shown and confirmed. `box` is confidential ([HED-12]): [wipe] it on cancel. */
+    class NewKit(kit: String, internal val box: ByteArray) : KitCode(kit) {
+        fun wipe() = box.wipe()
+    }
+
+    /**
+     * Make a new kit ([KIT-4]): `R` comes from the rootcard vault with the password and is checked against this phone's
+     * pin ([RC-4]). Nothing changes until [replaceKit].
+     */
+    suspend fun newKit(password: String): NewKit = withContext(Dispatchers.IO) {
+        val meta = meta() ?: throw IllegalStateException("not_set_up")
+        requireOpen()
+        val s = signIn(password)
+        var r: ByteArray? = null
+        try {
+            r = seedFromValue(s.seedValue() ?: throw SeedMissing(true))
+            seedCheckPin(r, unb64(meta.getString("pin")))
+            val kit = kitGenerate()
+            NewKit(kit, kitBox(kit, r, meta.getString("account")))
+        } finally {
+            r?.wipe()
+            s.close()
+        }
+    }
+
+    /**
+     * Put a confirmed new kit in place: the store key rotates and the kit is wrapped for the new epoch only, so the old
+     * kit opens nothing written from now on. Until a sync agrees on it, the kit waits in `kit:<store>` and is applied
+     * again on top of a newer head ([CLI-8]).
+     */
+    suspend fun replaceKit(k: NewKit) {
+        try {
+            withContext(Dispatchers.IO) {
+                mutex.withLock {
+                    val (_, _, sid) = requireOpen()
+                    db.put("meta", "kit:$sid", b64(k.box))
+                    rotateHere(k.box)
+                }
+            }
+        } finally {
+            k.wipe()
+        }
+        publish()
+        runSync()
+    }
+
+    /** A new store key on request ([ROT-3]). */
+    suspend fun newStoreKey() {
+        withContext(Dispatchers.IO) { mutex.withLock { rotateHere(null) } }
+        publish()
+        runSync()
+    }
+
+    /** Rotate the store key here ([ROT-1]), with a new kit if `kitBox` is set, and keep the result. Holds [mutex]. */
+    private fun rotateHere(kitBox: ByteArray?) {
+        val (s, _, sid) = requireOpen()
+        val rotated = sync.rotate(s, emptyList(), records)
+        if (kitBox != null) s.setKit(kitBox, now())
+        val head = s.commit()
+        sync.saveRecords(sid, rotated)
+        if (head != null) db.put("heads", sid, head)
+        records = rotated
+    }
+
     // -- Sync ([CLI-8]) ----------------------------------------------------------------------------------------------
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -419,6 +487,7 @@ object Vault {
                     }
                     records = res.records
                     sync.finishRevocations(a, sid)
+                    sync.finishKit(sid)
                     val what = when (res.outcome) {
                         "uploaded" -> "Uploaded this phone's copy"
                         "pushed" -> "Sent your changes"

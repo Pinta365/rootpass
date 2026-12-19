@@ -49,6 +49,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -266,11 +267,17 @@ private fun SetupScreen(activity: MainActivity, done: () -> Unit) {
 }
 
 @Composable
-private fun KitConfirm(k: KitStep, confirmed: () -> Unit) {
+private fun KitConfirm(
+    k: KitCode,
+    title: String = "Your emergency kit",
+    failed: String = "Could not create the store",
+    cancel: (() -> Unit)? = null,
+    confirmed: () -> Unit,
+) {
     var a by remember { mutableStateOf("") }
     var b by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
-    SectionCard("Your emergency kit") {
+    SectionCard(title) {
         Text("Write it down on paper and keep it safe. With your rootcard it opens Rootpass if every device is lost. It is shown only once.")
         Surface(
             color = MaterialTheme.colorScheme.primaryContainer,
@@ -290,12 +297,13 @@ private fun KitConfirm(k: KitStep, confirmed: () -> Unit) {
                 try {
                     confirmed()
                 } catch (e: Exception) {
-                    error = "Could not create the store: ${friendly(e)}"
+                    error = "$failed: ${friendly(e)}"
                 }
             } else {
                 error = "Those groups do not match. Check what you wrote down."
             }
         })
+        if (cancel != null) TextButton(onClick = cancel, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
     }
 }
 
@@ -792,6 +800,11 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
     var pending by remember { mutableStateOf<Vault.Pending?>(null) }
     var confirmRemove by remember { mutableStateOf<String?>(null) }
     var backup by remember { mutableStateOf(Vault.backupState()) }
+    var kitPassword by remember { mutableStateOf("") }
+    var kitBusy by remember { mutableStateOf(false) }
+    var newKit by remember { mutableStateOf<Vault.NewKit?>(null) }
+    var confirmKey by remember { mutableStateOf(false) }
+    DisposableEffect(Unit) { onDispose { newKit?.wipe() } }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
@@ -906,6 +919,63 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
                         OutlinedButton(onClick = { p.t.wipe(); pending = null }) { Text("Cancel") }
                     }
                 }
+            }
+        }
+
+        val shown = newKit
+        if (shown != null) {
+            KitConfirm(shown, title = "Your new emergency kit", failed = "Could not replace the kit", cancel = {
+                shown.wipe()
+                newKit = null
+            }) {
+                newKit = null
+                status = "Putting the new kit in place…"
+                error = ""
+                scope.launch {
+                    try {
+                        Vault.replaceKit(shown)
+                        status = "The new kit is in place and the store has a new key. Destroy the old kit."
+                    } catch (e: Exception) {
+                        status = ""
+                        error = "Could not replace the kit: ${friendly(e)}"
+                    }
+                }
+            }
+        } else {
+            SectionCard("Emergency kit") {
+                Text("Lost or exposed your kit? Make a new one. The store gets a new key, so the old kit opens nothing saved from now on.")
+                Field("rootcard password", kitPassword, { kitPassword = it }, secret = true, last = true)
+                PrimaryButton("Make a new kit", enabled = kitPassword.isNotEmpty(), busy = kitBusy, onClick = {
+                    val pw = kitPassword
+                    kitPassword = ""
+                    kitBusy = true
+                    error = ""
+                    scope.launch {
+                        try {
+                            newKit = Vault.newKit(pw)
+                        } catch (e: Exception) {
+                            error = "Could not make a new kit: ${friendly(e)}"
+                        } finally {
+                            kitBusy = false
+                        }
+                    }
+                })
+                TextButton(onClick = {
+                    // Two taps instead of a modal dialog.
+                    if (!confirmKey) {
+                        confirmKey = true
+                        return@TextButton
+                    }
+                    confirmKey = false
+                    scope.launch {
+                        try {
+                            Vault.newStoreKey()
+                            status = "The store key was changed."
+                        } catch (e: Exception) {
+                            error = "Could not change the key: ${friendly(e)}"
+                        }
+                    }
+                }) { Text(if (confirmKey) "Tap again for a new store key" else "New store key") }
             }
         }
 

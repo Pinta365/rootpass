@@ -38,21 +38,34 @@ data class SetupForm(
     val file: ByteArray?,
 )
 
-/** The kit to show and confirm before the first store exists ([KIT-2]). */
-class KitStep(
-    val kit: String,
-    val first: Int,
-    val second: Int,
-    internal val device: Device,
-    internal val kitBox: ByteArray,
-    internal val account: String,
-    internal val label: String,
-) {
+/**
+ * A kit code shown once, with the two groups the user retypes to show it was written down ([KIT-2]): one of groups 1–7
+ * and one of 8–13.
+ */
+open class KitCode(val kit: String) {
+    val first: Int
+    val second: Int
+
+    init {
+        val rnd = SecureRandom()
+        first = 1 + rnd.nextInt(7)
+        second = 8 + rnd.nextInt(6)
+    }
+
     private val groups = kit.split("-").drop(1)
 
     fun matches(a: String, b: String) =
         a.trim().uppercase() == groups.getOrNull(first - 1) && b.trim().uppercase() == groups.getOrNull(second - 1)
 }
+
+/** The kit to show and confirm before the first store exists ([KIT-2]). */
+class KitStep(
+    kit: String,
+    internal val device: Device,
+    internal val kitBox: ByteArray,
+    internal val account: String,
+    internal val label: String,
+) : KitCode(kit)
 
 /**
  * Setting up this device, like the extension's setup.js: sign in to rootcard, read or write `R` ([RC-2], [RC-3]), make
@@ -143,8 +156,7 @@ class Setup(private val db: Kv) {
                     // [KIT-2]: show the kit once and have two groups retyped before the store exists.
                     val kit = kitGenerate()
                     val box = kitBox(kit, seed, account)
-                    val rnd = SecureRandom()
-                    return KitStep(kit, 1 + rnd.nextInt(7), 8 + rnd.nextInt(6), device, box, account, f.label.trim())
+                    return KitStep(kit, device, box, account, f.label.trim())
                 }
             }
         } finally {

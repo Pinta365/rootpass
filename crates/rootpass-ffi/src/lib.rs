@@ -334,6 +334,24 @@ impl Store {
         })
     }
 
+    /// Replace the kit entry with the kit box `kit_box` ([KIT-4]); after [`Store::rotate`] it is wrapped for the new
+    /// epoch.
+    pub fn set_kit(&self, kit_box: Vec<u8>, now: i64) -> R<()> {
+        let mut b = kit_box;
+        let k = secret32(&b);
+        b.zeroize();
+        let k = k?;
+        self.with(|s| s.set_kit(&k, now, &mut random()?).map_err(err))
+    }
+
+    /// Whether the store's kit is the one with box `kit_box` ([KIT-4]).
+    pub fn has_kit(&self, kit_box: Vec<u8>) -> R<bool> {
+        let mut b = kit_box;
+        let same = self.with(|s| Ok(s.body().kit.map(|(k, _)| k[..] == b[..]).unwrap_or(false)));
+        b.zeroize();
+        same
+    }
+
     /// Revoke devices (ids concatenated, 16 bytes each) and rotate the key ([ROT-1]). `records` is a JSON array of
     /// every listed item record. Returns the new records as a JSON array.
     pub fn rotate(&self, revoke: Vec<u8>, records: String) -> R<String> {

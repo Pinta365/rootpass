@@ -156,6 +156,9 @@ class Sync(private val db: Kv) {
         db.put("meta", key, "[]")
     }
 
+    /** Forget a pending new kit once a sync agreed on a head that holds it ([KIT-4]). */
+    fun finishKit(storeId: String) = db.del("meta", "kit:$storeId")
+
     fun pendingRevocations(storeId: String): List<String> {
         val a = db.get("meta", "revoke:$storeId")?.let(::JSONArray) ?: return emptyList()
         return (0 until a.length()).map { a.getString(it) }
@@ -306,11 +309,13 @@ class Sync(private val db: Kv) {
             var head = fresh.commit() ?: remoteHead
             val listedNow = listed(fresh)
             recs.keys.retainAll { listedNow.has(it) }
-            // A revocation made here is made again on top of the server's head ([ROT-1]).
+            // A revocation or a new kit made here is made again on top of the server's head ([ROT-1], [KIT-4]).
             val devices = JSONObject(fresh.body()).getJSONObject("devices")
             val revoke = pendingRevocations(storeId).filter { devices.has(it) }
-            if (revoke.isNotEmpty()) {
+            val kitBox = db.get("meta", "kit:$storeId")?.let(::unb64)?.takeUnless { fresh.hasKit(it) }
+            if (revoke.isNotEmpty() || kitBox != null) {
                 val rotated = rotate(fresh, revoke, recs)
+                if (kitBox != null) fresh.setKit(kitBox, now())
                 recs.clear()
                 recs.putAll(rotated)
                 head = fresh.commit() ?: head

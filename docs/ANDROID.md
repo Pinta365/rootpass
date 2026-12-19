@@ -88,7 +88,7 @@ no separate upload key is registered, the bundle is accepted as signed.
 
 | File | Role |
 |---|---|
-| `Vault.kt` | The unlocked state ([CLI-3]): unlock, items, sync, devices, enrollment approval, export; idle lock |
+| `Vault.kt` | The unlocked state ([CLI-3]): unlock, items, sync, devices, enrollment approval, a new kit or store key ([KIT-4], [ROT-3]), export; idle lock |
 | `Setup.kt` | New rootpass with the kit shown and confirmed ([KIT-2]), join through the mailbox, recovery with the kit |
 | `RootcardClient.kt` | The rootcard sign-in: HTTP here, verification and signatures in the core |
 | `DeviceHalf.kt` | `D` under the Keystore key, opened by the system prompt with a `CryptoObject` |

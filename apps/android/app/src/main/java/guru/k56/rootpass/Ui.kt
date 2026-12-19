@@ -211,6 +211,8 @@ fun friendly(e: Throwable): String = when (val c = e.code()) {
     "no_instance", "not_home", "wrong_host" -> "That host is not the home of this rootcard account."
     "weak_password" -> "The rootcard password is too weak for this home."
     "unauthorized" -> "The server did not accept the sign-in. Try again."
+    "seed_changed" -> "Your rootcard identity holds a different Rootpass key than this phone was set up with."
+    "stale" -> "Rootpass is busy with other changes. Try again in a moment."
     else -> c
 }
 

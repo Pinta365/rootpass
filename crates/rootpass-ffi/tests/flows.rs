@@ -189,7 +189,16 @@ fn device_store_kit_and_export() {
 
     let kit = kit_generate().unwrap();
     let kb = kit_box(kit.clone(), r.clone(), account.clone()).unwrap();
-    let store = Store::create(account.clone(), "Personal".into(), &dev, "Phone".into(), false, kb, NOW).unwrap();
+    let store = Store::create(
+        account.clone(),
+        "Personal".into(),
+        &dev,
+        "Phone".into(),
+        false,
+        kb.clone(),
+        NOW,
+    )
+    .unwrap();
     let h1 = store.head().unwrap();
     let sid = {
         let v = parse_json(h1.as_bytes()).unwrap();
@@ -207,7 +216,7 @@ fn device_store_kit_and_export() {
     // Reopen as the device, and with the kit ([UNL-4]).
     let reopened = Store::open(h2.clone(), &again).unwrap();
     assert!(reopened.read(rec.clone()).unwrap().contains("Example"));
-    let by_kit = Store::open_with_kit(h2.clone(), kit, r.clone(), account.clone()).unwrap();
+    let by_kit = Store::open_with_kit(h2.clone(), kit.clone(), r.clone(), account.clone()).unwrap();
     assert!(by_kit.read(rec.clone()).unwrap().contains("Example"));
 
     // Enrollment of a second device ([ENR-2]–[ENR-4]).
@@ -238,6 +247,21 @@ fn device_store_kit_and_export() {
     assert_eq!(code(Store::open(h4.clone(), &other).err().unwrap()), "not_enrolled");
     let new_rec = s(&parse_json(rotated.as_bytes()).unwrap().as_array().unwrap()[0]);
     assert!(store.read(new_rec.clone()).unwrap().contains("Example"));
+
+    // A new kit always rotates ([KIT-4], [ROT-3]): the old kit opens nothing written after it.
+    let kit2 = kit_generate().unwrap();
+    let kb2 = kit_box(kit2.clone(), r.clone(), account.clone()).unwrap();
+    assert!(store.has_kit(kb.clone()).unwrap());
+    assert!(!store.has_kit(kb2.clone()).unwrap());
+    let rotated = store.rotate(vec![], format!("[{new_rec}]")).unwrap();
+    store.set_kit(kb2.clone(), NOW).unwrap();
+    let h5 = store.commit().unwrap().unwrap();
+    assert!(store.has_kit(kb2).unwrap());
+    assert_eq!(code(store.set_kit(vec![1; 31], NOW).unwrap_err()), "bad_field");
+    let kit_rec = s(&parse_json(rotated.as_bytes()).unwrap().as_array().unwrap()[0]);
+    let by_new = Store::open_with_kit(h5.clone(), kit2, r.clone(), account.clone()).unwrap();
+    assert!(by_new.read(kit_rec).unwrap().contains("Example"));
+    assert!(Store::open_with_kit(h5, kit, r.clone(), account.clone()).is_err());
 
     // Export and parse ([EXP-1]).
     let stores = format!(r#"[{{"head":{h4},"epochs":[],"items":[{new_rec}]}}]"#);
