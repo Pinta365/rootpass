@@ -94,5 +94,5 @@ no separate upload key is registered, the bundle is accepted as signed.
 | `DeviceHalf.kt` | `D` under the Keystore key, opened by the system prompt with a `CryptoObject` |
 | `Sync.kt` | rootpassd client and the sync of [CLI-8], a port of the extension's `sync.js` |
 | `Items.kt`, `Totp.kt` | Item fields (docs/ITEMS.md), origin matching ([ITM-4]), generator, TOTP codes |
-| `autofill/` | Field detection, the Autofill Service and the screen that returns a dataset ([CLI-9]) |
+| `autofill/` | Field detection, the Autofill Service, the screen that returns a dataset and the save screen ([CLI-9]) |
 | `Db.kt` | App-private files under `noBackupFilesDir`, replaced atomically; no cloud backup or device transfer |

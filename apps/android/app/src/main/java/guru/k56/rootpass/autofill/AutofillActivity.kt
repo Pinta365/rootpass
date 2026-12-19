@@ -9,6 +9,7 @@ import android.view.autofill.AutofillId
 import android.view.autofill.AutofillManager
 import android.view.autofill.AutofillValue
 import android.widget.RemoteViews
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.clickable
@@ -31,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
+import guru.k56.rootpass.Clip
 import guru.k56.rootpass.Field
 import guru.k56.rootpass.Items
 import guru.k56.rootpass.R
@@ -141,6 +143,14 @@ class AutofillActivity : ComponentActivity() {
             any = true
         }
         if (!any) return
+        // [CLI-9]: a login with a one-time code and no code field on this screen puts the current code on the
+        // clipboard (cleared after 30 seconds), ready for the next page of the sign-in.
+        if (type == "login" && Kind.OTP !in fields) {
+            Totp.of(item)?.let { code ->
+                Clip.copy(this, code)
+                Toast.makeText(this, "One-time code copied", Toast.LENGTH_SHORT).show()
+            }
+        }
         setResult(Activity.RESULT_OK, Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, b.build()))
         finish()
     }

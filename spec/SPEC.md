@@ -619,7 +619,13 @@ THREAT_MODEL.md AR-P2.
   receiving app's package. Cards and identities are filled only into fields the app or page marks for that kind
   (Android autofill hints, the HTML tokens of [CLI-10]) or whose id, name or hint names it, after the user picks the
   item. One-time codes ([TOT-2]) are filled like the login they belong to. Suggestions show titles and the username,
-  cardholder or name, never a secret. The app does not offer to save forms yet.
+  cardholder or name, never a secret. When a login that has a one-time code is filled into a screen without a code
+  field, the current code is put on the clipboard as a sensitive clip that is cleared after 30 seconds. The app offers
+  to save a login typed into a form with a password field (Android `SaveInfo`); after the system asks, rootpass's own
+  screen, unlocked first, shows what will be saved and writes nothing until the user confirms. The address is the
+  page's origin under the same trusted-browser rule as filling; in another app the login gets no address. A login with
+  the same origin and username gets the new password (an update the user confirms); the same password saves nothing.
+  The typed values stay in the app's process memory between the request and that screen.
 
 - **[IMP-1]** Secrets (`R`, `D`, `K`, `VK`, derived keys, decrypted items, the rootcard password and account seed) are
   erased from memory as soon as they are no longer needed (rootcard [IMP-2]).

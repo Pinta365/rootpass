@@ -117,7 +117,9 @@ The spec comes before the code, and no real passwords go in before an external r
      against a rootcard dev host
    - [x] Trusted browsers pinned to their signing certificates ([CLI-9], AR-P16)
    - [ ] Digital Asset Links for apps (AR-P15)
-   - [ ] Enrollment by QR code; import ([EXP-4]) in the app; save a login when a form is submitted
+   - [x] Save a typed login after the system's save prompt, confirmed in rootpass's own screen; a login with a one-time
+     code puts the code on the clipboard when it is filled ([CLI-9])
+   - [ ] Enrollment by QR code; import ([EXP-4]) in the app
    - [ ] Credential Manager provider for passkeys (phase 6)
 6. **Rest of v1.** Kit flows, passkeys, editing custom fields, save-on-submit, password health.
 7. **External review** of spec and core. Then first real use.

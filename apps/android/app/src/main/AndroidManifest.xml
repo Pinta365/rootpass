@@ -54,6 +54,12 @@
             android:excludeFromRecents="true"
             android:windowSoftInputMode="adjustResize" />
 
+        <activity
+            android:name=".autofill.SaveActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:windowSoftInputMode="adjustResize" />
+
         <service
             android:name=".autofill.RootpassAutofillService"
             android:exported="true"

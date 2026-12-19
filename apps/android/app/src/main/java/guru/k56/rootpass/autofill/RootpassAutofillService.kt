@@ -10,6 +10,7 @@ import android.service.autofill.FillCallback
 import android.service.autofill.FillRequest
 import android.service.autofill.FillResponse
 import android.service.autofill.SaveCallback
+import android.service.autofill.SaveInfo
 import android.service.autofill.SaveRequest
 import android.widget.RemoteViews
 import guru.k56.rootpass.Items
@@ -46,12 +47,30 @@ class RootpassAutofillService : AutofillService() {
         }
         val label = if (Vault.unlocked) getString(R.string.autofill_choose) else getString(R.string.autofill_unlock)
         response.addDataset(dataset(this, target, null, presentation(label, target.webOrigin ?: target.packageName), null, n))
+        // Offer to save a login typed into a form with a password field ([CLI-9]). The system asks first; rootpass's
+        // own screen then shows what would be saved.
+        target.fields[Kind.PASSWORD]?.let { pw ->
+            val save = SaveInfo.Builder(SaveInfo.SAVE_DATA_TYPE_PASSWORD or SaveInfo.SAVE_DATA_TYPE_USERNAME, arrayOf(pw))
+                .setFlags(SaveInfo.FLAG_SAVE_ON_ALL_VIEWS_INVISIBLE)
+            target.fields[Kind.USERNAME]?.let { save.setOptionalIds(arrayOf(it)) }
+            response.setSaveInfo(save.build())
+        }
         callback.onSuccess(response.build())
     }
 
     override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) {
-        // Saving a login from a form is not offered yet (docs/PLAN.md); no SaveInfo is ever set.
-        callback.onSuccess()
+        Vault.init(this)
+        val captured = Save.capture(request.fillContexts.map { it.structure }) { pkg -> installedSigners(this, pkg) }
+        if (captured == null || captured.packageName == packageName) {
+            callback.onSuccess()
+            return
+        }
+        // The values stay in this process; the screen gets only a token ([IMP-1]).
+        val intent = Intent(this, SaveActivity::class.java)
+            .putExtra(SaveActivity.EXTRA_TOKEN, Save.hold(captured))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val pi = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        callback.onSuccess(pi.intentSender)
     }
 
     private fun presentation(title: String, sub: String): RemoteViews =
