@@ -288,6 +288,11 @@ jobs:
             adb shell input keyevent KEYCODE_WAKEUP
             adb shell wm dismiss-keyguard
             adb shell locksettings set-pin 1234
+            adb shell input keyevent KEYCODE_WAKEUP
+            adb shell wm dismiss-keyguard
+            sleep 2
+            adb shell input text 1234
+            adb shell input keyevent 66
             adb reverse tcp:8787 tcp:8787
             adb reverse tcp:8799 tcp:8799
             ./gradlew --no-daemon -Pe2e connectedE2eAndroidTest -Pandroid.testInstrumentationRunnerArguments.rootcardHost=http://127.0.0.1:8787 -Pandroid.testInstrumentationRunnerArguments.rootpassServer=http://127.0.0.1:8799 "-Pandroid.testInstrumentationRunnerArguments.rootcardHandle=$E2E_HANDLE" "-Pandroid.testInstrumentationRunnerArguments.rootcardPassword=$E2E_PASSWORD"

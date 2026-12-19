@@ -2,9 +2,7 @@ package guru.k56.rootpass
 
 import android.app.KeyguardManager
 import androidx.test.platform.app.InstrumentationRegistry
-import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
-import androidx.test.uiautomator.Until
 import org.junit.rules.TestRule
 import org.junit.runner.Description
 import org.junit.runners.model.Statement
@@ -27,17 +25,17 @@ class UnlockedScreen : TestRule {
             val device = UiDevice.getInstance(inst)
             val keyguard = inst.targetContext.getSystemService(KeyguardManager::class.java)
             device.wakeUp()
-            repeat(3) {
+            repeat(5) {
                 if (!keyguard.isKeyguardLocked) return
+                // The keyguard's PIN pad is not an EditText: type the PIN as key input on the bouncer.
                 device.executeShellCommand("wm dismiss-keyguard")
-                val field = device.wait(Until.findObject(By.clazz("android.widget.EditText")), 5_000)
-                if (field != null) {
-                    field.text = DeviceHalfTest.PIN
-                    device.pressEnter()
-                }
+                Thread.sleep(1_500)
+                device.executeShellCommand("input text ${DeviceHalfTest.PIN}")
+                device.executeShellCommand("input keyevent 66")
                 device.waitForIdle()
-                Thread.sleep(1_000)
+                Thread.sleep(1_500)
             }
+            check(!keyguard.isKeyguardLocked) { "the emulator stayed locked" }
         }
     }
 }
