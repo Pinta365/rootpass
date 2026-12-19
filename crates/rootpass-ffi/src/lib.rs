@@ -611,6 +611,50 @@ pub fn import_parse(bytes: Vec<u8>, now: i64) -> R<String> {
     String::from_utf8(p.canonical().to_vec()).map_err(|_| bad_field())
 }
 
+/// A plaintext export for another password manager ([EXP-7]).
+#[derive(uniffi::Record)]
+pub struct PlainExport {
+    /// The file. Every secret is in it in the clear: write it and erase it.
+    pub bytes: Vec<u8>,
+    /// Items written.
+    pub items: u32,
+    /// Items left out (unknown types; in CSV every type but logins and notes).
+    pub skipped: u32,
+}
+
+/// Write `items` (a JSON array of decrypted items) as `format` (`bitwarden-json` or `bitwarden-csv`) ([EXP-3],
+/// [EXP-7]); `folders` is the body's `folders` object. The caller has asked for the rootcard password first.
+#[uniffi::export]
+pub fn export_plain(items: String, folders: String, format: String) -> R<PlainExport> {
+    let format = rootpass::plain_export::PlainFormat::from_name(&format).map_err(err)?;
+    let mut items = items;
+    let list = json(&items).map(rootpass::plain::Plain::new);
+    items.zeroize();
+    let list = list?;
+    let fs: Vec<(String, String)> = json(&folders)?
+        .as_object()
+        .ok_or_else(bad_field)?
+        .iter()
+        .map(|(id, f)| {
+            let name = f
+                .as_object()
+                .and_then(|f| f.get("name"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            (id.to_string(), name.to_string())
+        })
+        .collect();
+    let out = match &*list {
+        Value::Array(a) => rootpass::plain_export::build(a, &fs, format),
+        _ => return Err(bad_field()),
+    };
+    Ok(PlainExport {
+        bytes: out.bytes.to_vec(),
+        items: u32::try_from(out.items).unwrap_or(u32::MAX),
+        skipped: u32::try_from(out.skipped).unwrap_or(u32::MAX),
+    })
+}
+
 /// Parse an export file for `account` ([EXP-1]). Returns `{created, stores: [{head, epochs, items}]}` as canonical
 /// JSON; heads are parsed, not verified: verify each with [`verify_head`] before use ([HED-3]).
 #[uniffi::export]

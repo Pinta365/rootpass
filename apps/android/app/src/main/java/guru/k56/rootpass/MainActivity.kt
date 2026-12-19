@@ -866,11 +866,42 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
     var confirmKey by remember { mutableStateOf(false) }
     var importPlan by remember { mutableStateOf<Vault.ImportPlan?>(null) }
     var newFolder by remember { mutableStateOf("") }
+    var exportPlan by remember { mutableStateOf<Vault.ExportPlan?>(null) }
+    // [EXP-3]: a plaintext export only after the rootcard password and an explicit warning.
+    var plainFormat by remember { mutableStateOf("bitwarden-json") }
+    var plainPassword by remember { mutableStateOf("") }
+    var plainUnderstood by remember { mutableStateOf(false) }
+    var plainBusy by remember { mutableStateOf(false) }
+    val savePlain = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri: Uri? ->
+        val pw = plainPassword
+        plainPassword = ""
+        if (uri == null) return@rememberLauncherForActivityResult
+        plainBusy = true
+        error = ""
+        scope.launch {
+            try {
+                val out = Vault.exportPlain(pw, plainFormat)
+                try {
+                    withContext(Dispatchers.IO) { activity.contentResolver.openOutputStream(uri)?.use { it.write(out.bytes) } }
+                } finally {
+                    out.bytes.wipe()
+                }
+                val left = if (out.skipped > 0u) " ${out.skipped} left out (this format has no place for them)." else ""
+                status = "Exported ${out.items} items.$left The file is not encrypted: import it, then delete it."
+                plainUnderstood = false
+            } catch (e: Exception) {
+                error = "Could not export: ${friendly(e)}"
+            } finally {
+                plainBusy = false
+            }
+        }
+    }
     var confirmFolder by remember { mutableStateOf<String?>(null) }
     var importing by remember { mutableStateOf(false) }
     val pickImport = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         importPlan = null
+        exportPlan = null
         error = ""
         scope.launch {
             try {
@@ -887,7 +918,15 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
                         out.toByteArray()
                     } ?: throw IllegalStateException("bad_import")
                 }
-                importPlan = Vault.parseImport(bytes)
+                if (Vault.isOwnExport(bytes)) {
+                    exportPlan = try {
+                        Vault.readExport(bytes) // [EXP-6]
+                    } finally {
+                        bytes.wipe()
+                    }
+                } else {
+                    importPlan = Vault.parseImport(bytes)
+                }
             } catch (e: Exception) {
                 error = "Import failed: " + when (e.code()) {
                     "bad_import" -> "This is not an export Rootpass can read, or it is encrypted. Export again without a password."
@@ -1115,8 +1154,31 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
 
         SectionCard("Import") {
             val plan = importPlan
-            if (plan == null) {
-                Text("Bring in logins and more from Bitwarden, Proton Pass, KeePassXC, KeePass, Chrome, Edge or Firefox (their unencrypted export).")
+            val own = exportPlan
+            if (own != null) {
+                Text(own.text)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val run = own.run
+                    if (own.go != null && run != null) {
+                        Button(enabled = !importing, onClick = {
+                            importing = true
+                            scope.launch {
+                                try {
+                                    run()
+                                    status = "Done."
+                                } catch (e: Exception) {
+                                    error = "Could not use the export: ${friendly(e)}"
+                                } finally {
+                                    exportPlan = null
+                                    importing = false
+                                }
+                            }
+                        }) { Text(own.go) }
+                    }
+                    OutlinedButton(onClick = { exportPlan = null }) { Text(if (own.go != null) "Cancel" else "OK") }
+                }
+            } else if (plan == null) {
+                Text("Bring in logins and more from Bitwarden, Proton Pass, KeePassXC, KeePass, Chrome, Edge or Firefox (their unencrypted export), or restore items from a Rootpass export file.")
                 OutlinedButton(onClick = { pickImport.launch(arrayOf("*/*")) }) { Text("Choose export file") }
             } else {
                 val name = IMPORT_FORMATS[plan.format] ?: plan.format
@@ -1145,6 +1207,23 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
         SectionCard("Backup") {
             Text(backup)
             OutlinedButton(onClick = { save.launch("rootpass-export-${java.time.LocalDate.now()}.json") }) { Text("Export file") }
+        }
+
+        SectionCard("Move to another password manager") {
+            Text("Writes every item unencrypted, in Bitwarden's format, which most managers read. Anyone who gets the file can read all your passwords.")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(plainFormat == "bitwarden-json", { plainFormat = "bitwarden-json" }, label = { Text("JSON (all items)") })
+                FilterChip(plainFormat == "bitwarden-csv", { plainFormat = "bitwarden-csv" }, label = { Text("CSV (logins, notes)") })
+            }
+            Field("rootcard password", plainPassword, { plainPassword = it }, secret = true, last = true)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.material3.Checkbox(plainUnderstood, { plainUnderstood = it })
+                Text("I understand the file is not encrypted")
+            }
+            PrimaryButton("Export unencrypted", enabled = plainUnderstood && plainPassword.isNotEmpty(), busy = plainBusy, onClick = {
+                val ext = if (plainFormat == "bitwarden-csv") "csv" else "json"
+                savePlain.launch("rootpass-unencrypted-${java.time.LocalDate.now()}.$ext")
+            })
         }
 
         SectionCard("Autofill") {

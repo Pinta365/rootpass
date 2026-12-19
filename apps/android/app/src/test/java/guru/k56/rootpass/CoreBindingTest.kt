@@ -12,6 +12,7 @@ import guru.k56.rootpass.core.seedCacheOpen
 import guru.k56.rootpass.core.seedCacheSeal
 import guru.k56.rootpass.core.seedGenerate
 import guru.k56.rootpass.core.importParse
+import guru.k56.rootpass.core.exportPlain
 import java.io.File
 
 /**
@@ -102,5 +103,17 @@ class CoreBindingTest {
         assertEquals(1, o.getJSONArray("items").length())
         val e = runCatching { importParse("nope".toByteArray(), 1_800_000_000) }.exceptionOrNull()
         assertTrue(e is CoreException && e.code() == "bad_import")
+    }
+
+    /** [EXP-7]: the plaintext export the Settings screen writes, read back by the import. */
+    @Test
+    fun plaintextExportRoundTrip() {
+        assumeTrue(hostLib())
+        val item = Items.build("login", mapOf("title" to "Example", "username" to "me", "password" to "pw", "url" to "example.com"), 100, null)
+        val out = exportPlain("[$item]", "{}", "bitwarden-json")
+        assertEquals(1u, out.items)
+        val back = JSONObject(importParse(out.bytes, 1_800_000_000))
+        assertEquals("bitwarden-json", back.getString("format"))
+        assertEquals("pw", back.getJSONArray("items").getJSONObject(0).getJSONObject("fields").getString("password"))
     }
 }

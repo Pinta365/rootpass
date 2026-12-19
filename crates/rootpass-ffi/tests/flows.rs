@@ -408,3 +408,18 @@ fn import_through_the_binding() {
         "bad_import"
     );
 }
+
+#[test]
+fn plaintext_export_through_the_binding() {
+    let items = r#"[{"v":1,"type":"login","created":1,"modified":2,"folder":"F","fields":{"title":"Example","username":"me","password":"pw","urls":[{"url":"https://example.com","match":"origin"}]}},{"v":1,"type":"card","created":1,"modified":1,"fields":{"title":"Card"}}]"#;
+    let folders = r#"{"F":{"name":"Work"}}"#;
+    let json_out = export_plain(items.into(), folders.into(), "bitwarden-json".into()).unwrap();
+    assert_eq!((json_out.items, json_out.skipped), (2, 0));
+    // rootpass's own import reads it back ([EXP-7]).
+    let back = import_parse(json_out.bytes, NOW).unwrap();
+    assert!(back.contains("Example") && back.contains("bitwarden-json"));
+    let csv = export_plain(items.into(), folders.into(), "bitwarden-csv".into()).unwrap();
+    assert_eq!((csv.items, csv.skipped), (1, 1));
+    assert!(export_plain(items.into(), folders.into(), "keepass".into()).is_err());
+    assert!(export_plain("{}".into(), "{}".into(), "bitwarden-json".into()).is_err());
+}
