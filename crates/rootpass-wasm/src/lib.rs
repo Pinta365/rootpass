@@ -454,3 +454,44 @@ pub fn import_parse(bytes: &[u8], now: f64) -> Result<String, JsError> {
             .into(),
     ))
 }
+
+/// Parse a TOTP URI or bare base32 secret ([TOT-1]). Returns `{uri, issuer, label, algorithm, digits, period}` as
+/// canonical JSON, `uri` normalized for the login's `totp` field. → `bad_totp`
+#[wasm_bindgen(js_name = totpParse)]
+pub fn totp_parse(text: &str) -> Result<String, JsError> {
+    let t = rootpass::totp::parse(text).map_err(err)?;
+    Ok(to_string(
+        &rootcard::json::Map::new()
+            .with("uri", t.to_uri())
+            .with("issuer", t.issuer.as_str())
+            .with("label", t.label.as_str())
+            .with("algorithm", t.algorithm.name())
+            .with("digits", i64::from(t.digits))
+            .with("period", t.period as i64)
+            .into(),
+    ))
+}
+
+/// The secret of a TOTP URI, for importing an HMAC key into WebCrypto ([TOT-2]). Clear the array after use.
+#[wasm_bindgen(js_name = totpSecret)]
+pub fn totp_secret(uri: &str) -> Result<Vec<u8>, JsError> {
+    Ok(rootpass::totp::parse(uri).map_err(err)?.secret.to_vec())
+}
+
+/// The HMAC message for `now` (seconds) ([TOT-2]).
+#[wasm_bindgen(js_name = totpCounter)]
+pub fn totp_counter(uri: &str, now: f64) -> Result<Vec<u8>, JsError> {
+    Ok(rootpass::totp::parse(uri).map_err(err)?.counter(now as i64).to_vec())
+}
+
+/// The code from the HMAC of [`totp_counter`] ([TOT-2]). → `bad_totp`
+#[wasm_bindgen(js_name = totpCode)]
+pub fn totp_code(uri: &str, mac: &[u8]) -> Result<String, JsError> {
+    rootpass::totp::parse(uri).map_err(err)?.code(mac).map_err(err)
+}
+
+/// A new TOTP URI with a random secret ([TOT-3]).
+#[wasm_bindgen(js_name = totpGenerate)]
+pub fn totp_generate(issuer: &str, label: &str, random: &js_sys::Function) -> Result<String, JsError> {
+    Ok(rootpass::totp::generate(&mut checked(random)?, issuer, label).to_uri())
+}

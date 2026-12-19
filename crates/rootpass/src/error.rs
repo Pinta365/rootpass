@@ -38,6 +38,8 @@ pub enum Error {
     BadEnrollment,
     /// `bad_import`
     BadImport,
+    /// `bad_totp`
+    BadTotp,
 }
 
 impl Error {
@@ -60,6 +62,7 @@ impl Error {
             Error::NotEnrolled => "not_enrolled",
             Error::BadEnrollment => "bad_enrollment",
             Error::BadImport => "bad_import",
+            Error::BadTotp => "bad_totp",
         }
     }
 
@@ -80,6 +83,7 @@ impl Error {
         Error::NotEnrolled,
         Error::BadEnrollment,
         Error::BadImport,
+        Error::BadTotp,
     ];
 
     pub(crate) const BAD_FIELD: Error = Error::Rootcard(rootcard::Error::BadField);

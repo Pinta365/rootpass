@@ -9,7 +9,7 @@ the fields below when they write an item and show only fields they know. Rule id
 
 | Type | Fields | Secret fields |
 |---|---|---|
-| `login` | `username`, `password`, `urls` ([ITM-4]: a list of `{url, match}`), `totp` (an `otpauth://` URI, phase 6) | `password`, `totp` |
+| `login` | `username`, `password`, `urls` ([ITM-4]: a list of `{url, match}`), `totp` (an `otpauth://totp` URI, SPEC [TOT-1]) | `password`, `totp` |
 | `note` | none besides `title` and `note` | `note` |
 | `card` | `holder`, `number` (digits only), `expiry` (`MM/YY`), `cvc`, `pin` | `number`, `cvc`, `pin` |
 | `identity` | `name`, `email`, `phone`, `address`, `birthdate` (`YYYY-MM-DD`) | none |

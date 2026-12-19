@@ -1,5 +1,5 @@
 //! Every parser of untrusted input in the core: heads, bodies, item records and items, export files, enrollment
-//! requests, kit codes, the seed value, padding and imports. None may panic, every accepted head round-trips and every
+//! requests, kit codes, the seed value, padding, imports and TOTP URIs. None may panic, every accepted head round-trips and every
 //! imported item is valid ([EXP-5]).
 
 #![no_main]
@@ -25,6 +25,9 @@ fuzz_target!(|data: &[u8]| {
     if let Ok(s) = core::str::from_utf8(data) {
         let _ = rootpass::kit::parse(s);
         let _ = rootpass::enroll::parse_code(s);
+        if let Ok(t) = rootpass::totp::parse(s) {
+            assert_eq!(rootpass::totp::parse(&t.to_uri()).ok(), Some(t));
+        }
     }
     let _ = rootpass::pad::unpad(data, 1 << 20);
     if let Ok(i) = rootpass::import::parse(data, 1_800_000_000) {

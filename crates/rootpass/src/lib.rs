@@ -20,6 +20,7 @@ mod schema;
 pub mod seed;
 pub mod server;
 pub mod store;
+pub mod totp;
 
 pub use error::{Error, Result};
 pub use random::Random;

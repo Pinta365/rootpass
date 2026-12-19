@@ -612,6 +612,33 @@ THREAT_MODEL.md AR-P2.
 - **[IMP-1]** Secrets (`R`, `D`, `K`, `VK`, derived keys, decrypted items, the rootcard password and account seed) are
   erased from memory as soon as they are no longer needed (rootcard [IMP-2]).
 
+- **[CLI-10]** **Filling cards and identities (extension).** A card or identity item fills a page only after the user
+  picks it in the client's own UI for that page, only in the top-level frame of an `https` page, and only into visible
+  fields that the page marks with the matching HTML autofill token (`cc-name`, `cc-number`, `cc-exp`, `cc-exp-month`,
+  `cc-exp-year`, `cc-csc`, `name`, `given-name`, `family-name`, `email`, `tel`, `street-address`, `postal-code`,
+  `address-level2`, `country-name`, `bday`) or, for fields without a token, whose name, id or label names it. A card
+  number or CVC goes only into a field identified as such. The client shows the page's origin before the user picks.
+  Card fields in a frame of another origin (a payment provider) are not filled (THREAT_MODEL.md AR-P13).
+
+### 13.1 One-time codes
+
+- **[TOT-1]** A login's `totp` field (docs/ITEMS.md) holds an `otpauth://totp/<label>?secret=…` URI (the Key URI format
+  used by authenticator apps): `secret` is RFC 4648 base32 (case, spaces, hyphens and padding ignored) of 1 to 128
+  bytes; `algorithm` is `SHA1` (default), `SHA256` or `SHA512`; `digits` 6 (default) to 8; `period` 1 to 300 seconds
+  (default 30); `issuer` comes from its parameter or else from a `issuer:` prefix of the label. Unknown parameters are
+  ignored; a repeated parameter, an `hotp` URI, another value out of range or a URI over 2048 bytes → `bad_totp`. A
+  client accepts a URI or a bare base32 secret from the user and stores the normalized URI the core gives: label
+  `issuer:account` percent-encoded, then `secret` (base32 without padding), `issuer`, and `algorithm`, `digits` and
+  `period` only when not the default.
+- **[TOT-2]** **Codes** follow RFC 6238: the step `T = ⌊now / period⌋` as 8 bytes big-endian, `HMAC(secret, T)` with
+  the URI's hash, dynamic truncation (RFC 4226 §5.3), modulo `10^digits`, zero-padded. The client computes the HMAC with
+  the platform (WebCrypto, `javax.crypto.Mac`); the core does the rest. This HMAC serves the other service's protocol
+  only and is never used for rootpass's own keys, so rootcard [CRY-1] still covers everything that protects a store.
+  Codes are secret values ([FLD-4]); a client fills one only into a visible one-time-code field of a page that the
+  login matches ([CLI-5]), after a user action.
+- **[TOT-3]** A client MAY generate a TOTP for a service that lets the user choose one: 20 random bytes, SHA-1, 6
+  digits, 30 seconds.
+
 ---
 
 ## 14. Limits
@@ -654,6 +681,7 @@ does not open, `bad_field`, `bad_key`, `bad_signature`, `account_mismatch`, `too
 | `not_enrolled` | The device has no entry in the head |
 | `bad_enrollment` | An enrollment request fails to decrypt or is malformed |
 | `bad_import` | An import file is not a supported format, is encrypted or is malformed |
+| `bad_totp` | A TOTP URI or secret is malformed or out of range |
 
 ---
 
