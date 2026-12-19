@@ -39,6 +39,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
@@ -376,6 +377,7 @@ private sealed interface Page {
     data object List : Page
     data class Edit(val id: String?, val type: String) : Page
     data object Settings : Page
+    data object Codes : Page
 }
 
 @Composable
@@ -383,7 +385,13 @@ private fun OpenScreen(activity: MainActivity) {
     var page by remember { mutableStateOf<Page>(Page.List) }
     BackHandler(enabled = page != Page.List) { page = Page.List }
     when (val p = page) {
-        Page.List -> ItemList(onOpen = { page = Page.Edit(it, Vault.items[it]?.optString("type") ?: "login") }, onNew = { page = Page.Edit(null, it) }, onSettings = { page = Page.Settings })
+        Page.List -> ItemList(
+            onOpen = { page = Page.Edit(it, Vault.items[it]?.optString("type") ?: "login") },
+            onNew = { page = Page.Edit(null, it) },
+            onSettings = { page = Page.Settings },
+            onCodes = { page = Page.Codes },
+        )
+        Page.Codes -> CodesScreen(onOpen = { page = Page.Edit(it, "login") }) { page = Page.List }
         is Page.Edit -> Editor(p.id, p.type) { page = Page.List }
         Page.Settings -> SettingsScreen(activity) { page = Page.List }
     }
@@ -399,7 +407,7 @@ private fun Avatar(title: String) {
 }
 
 @Composable
-private fun ItemList(onOpen: (String) -> Unit, onNew: (String) -> Unit, onSettings: () -> Unit) {
+private fun ItemList(onOpen: (String) -> Unit, onNew: (String) -> Unit, onSettings: () -> Unit, onCodes: () -> Unit) {
     val context = LocalContext.current
     var q by remember { mutableStateOf("") }
     var newType by remember { mutableStateOf(false) }
@@ -411,6 +419,9 @@ private fun ItemList(onOpen: (String) -> Unit, onNew: (String) -> Unit, onSettin
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Header(Vault.storeName.ifEmpty { "Rootpass" }) {
+                if (Vault.items.values.any { it.optString("type") == "login" && Items.fields(it).optString("totp").isNotEmpty() }) {
+                    TextButton(onClick = onCodes) { Text("Codes") }
+                }
                 TextButton(onClick = onSettings) { Text("Settings") }
                 TextButton(onClick = { autoUnlock = false; Vault.lock() }) { Text("Lock") }
             }
@@ -546,6 +557,14 @@ private fun Editor(id: String?, type: String, close: () -> Unit) {
         if (item != null && Items.isConflict(item)) {
             Banner("Conflict copy: another device changed this item at the same time. This is the version that was replaced. Saving it removes the mark.", Tone.WARNING)
         }
+        if (item != null) {
+            Text(
+                "Created ${dateTime(item.optLong("created"))} · Changed ${dateTime(item.optLong("modified"))}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 4.dp),
+            )
+        }
         Field("Title", values["title"] ?: "", { values["title"] = it.take(Items.TITLE_MAX); error = "" })
         for (f in def.fields) {
             Field(f.label, values[f.name] ?: "", { values[f.name] = it; error = ""; if (f.url) urlError = "" }, secret = f.secret, reveal = revealed[f.name] == true, singleLine = !f.multiline,
@@ -598,6 +617,80 @@ private fun Editor(id: String?, type: String, close: () -> Unit) {
             }
         }
         StatusText(status)
+    }
+}
+
+/** A date and time in the phone's locale, from Unix seconds ([ITM-3]); "unknown" for 0. */
+private fun dateTime(t: Long): String =
+    if (t <= 0) "unknown" else java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(java.util.Date(t * 1000))
+
+// -- One-time codes -----------------------------------------------------------------------------------------------
+
+/** Every login with a one-time code ([TOT-2]), its current code and time left; a tap copies the code. */
+@Composable
+private fun CodesScreen(onOpen: (String) -> Unit, close: () -> Unit) {
+    val context = LocalContext.current
+    var q by remember { mutableStateOf("") }
+    var t by remember { mutableStateOf(now()) }
+    var copied by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(1000L - System.currentTimeMillis() % 1000L)
+            t = now()
+        }
+    }
+    val shown = Vault.items.entries
+        .filter { it.value.optString("type") == "login" && Items.fields(it.value).optString("totp").isNotEmpty() && Items.matches(it.value, q) }
+        .sortedWith { a, b -> Items.order.compare(a.value, b.value) }
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Header("One-time codes") { TextButton(onClick = close) { Text("Done") } }
+        Field("Search", q, { q = it }, last = true)
+        StatusText(copied)
+        LazyColumn(Modifier.fillMaxWidth()) {
+            if (shown.isEmpty()) {
+                item {
+                    Text("No logins with a one-time code.", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp), textAlign = TextAlign.Center)
+                }
+            }
+            items(shown, key = { it.key }) { (id, item) ->
+                val code = try {
+                    Totp.code(Items.fields(item).optString("totp"), t)
+                } catch (_: Exception) {
+                    null
+                }
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable {
+                        if (code != null) {
+                            Clip.copy(context, code.code)
+                            copied = "Code for ${Items.title(item)} copied. The clipboard is cleared in 30 seconds."
+                        }
+                    }.padding(vertical = 10.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Avatar(Items.title(item))
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(Items.title(item), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1)
+                        Text(Items.fields(item).optString("username"), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    }
+                    if (code == null) {
+                        TextButton(onClick = { onOpen(id) }) { Text("Fix setup", color = MaterialTheme.colorScheme.error) }
+                    } else {
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(code.code.chunked(3).joinToString(" "), fontFamily = FontFamily.Monospace,
+                                style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary)
+                            LinearProgressIndicator(
+                                progress = { code.remaining.toFloat() / code.period },
+                                modifier = Modifier.width(72.dp).padding(top = 4.dp),
+                                color = if (code.remaining <= 5) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
