@@ -11,7 +11,9 @@ import { ASKS, IDLE_MS, answer } from './answer.js';
 import { SAVE_WAIT_MS, savePlan } from './autofill.js';
 import {
   TYPES, buildItem, inFilter, compare, datesText, customFields, urlLines, isConflict, matches, moveTo, noteIsSecret,
+  subtitle, avatarFor, linkFor,
 } from './items.js';
+import { TYPE_ICONS, icon } from './icons.js';
 import { totpCode } from './totp.js';
 import { health, healthLabels, inHealthFilter } from './health.js';
 import {
@@ -36,6 +38,9 @@ let storeId;
 let records = new Map(); // item id → record JSON
 let items = new Map(); // item id → decrypted item
 let editing; // { id?, type }
+let viewing; // the id of the item the detail view shows
+let viewed; // the item object it was drawn from, to redraw only when it changed
+let detailTimer;
 let idle;
 let clipboardTimer;
 let syncing;
@@ -55,6 +60,8 @@ function lock() {
   store = device = storeId = editing = undefined;
   records = new Map();
   items = new Map();
+  closeDetail();
+  showSettings(false);
   $('items').replaceChildren();
   $('fields').replaceChildren();
   $('custom').replaceChildren();
@@ -142,6 +149,35 @@ const button = (text, onClick, cls) => {
   return b;
 };
 
+/** A small button with an icon; its label is its accessible name and tooltip (and its text, for tests). */
+const iconButton = (name, label, onClick, cls) => {
+  const b = button('', onClick, `icon${cls ? ` ${cls}` : ''}`);
+  const text = Object.assign(document.createElement('span'), { className: 'vh', textContent: label });
+  b.append(icon(name), text);
+  b.title = label;
+  return b;
+};
+
+/** The tile before an item: a letter for logins, the type's icon otherwise; drawn locally ([ITM-5]). */
+function avatar(item, large) {
+  const el = document.createElement('span');
+  el.className = large ? 'avatar large' : 'avatar';
+  const { letter, hue } = avatarFor(item);
+  el.style.setProperty('--h', String(hue));
+  if (item.type === 'login' || !TYPE_ICONS[item.type]) el.textContent = letter;
+  else el.append(icon(TYPE_ICONS[item.type]));
+  el.setAttribute('aria-hidden', 'true');
+  return el;
+}
+
+async function copyTotp(item) {
+  try {
+    await copy((await totpCode(core, item.fields.totp, now())).code);
+  } catch (e) {
+    status(`No code: ${e.message}`);
+  }
+}
+
 /**
  * After a core error in the middle of a sync the open store may have been handed over and be unusable. Open it again
  * from what this device saved, as at unlock ([UNL-1] step 4), instead of locking: a lock here would happen again at
@@ -165,7 +201,7 @@ async function reopenStore(e) {
     decryptAll();
     render();
     renderDevices();
-    $('sync-state').textContent = `failed: ${e.message}; your saved copy is open, try Sync now later`;
+    syncState(`failed: ${e.message}; your saved copy is open, try Sync now later`);
   } catch {
     lock();
     status(`Sync failed (${e.message}); locked. Unlock to try again.`);
@@ -385,43 +421,55 @@ function render() {
   for (const id of selected) if (!items.has(id)) selected.delete(id);
   for (const [id, item] of shown) {
     const li = document.createElement('li');
-    const open = button(item.fields.title ?? '(untitled)', () => (selecting ? toggle(id) : edit(id)), 'link');
+    li.className = 'row';
+    li.dataset.id = id;
+    li.classList.toggle('active', id === viewing && !selecting);
+    const title = item.fields.title ?? '(untitled)';
+    const open = button(title, () => (selecting ? toggle(id) : show(id)), 'link');
     if (selecting) {
       // [FLD-10]: a checkbox per row; the title toggles it too.
       const box = Object.assign(document.createElement('input'), { type: 'checkbox', checked: selected.has(id) });
-      box.setAttribute('aria-label', `Select ${item.fields.title ?? '(untitled)'}`);
+      box.setAttribute('aria-label', `Select ${title}`);
       box.addEventListener('change', () => toggle(id, box.checked));
       li.append(box);
       li.classList.toggle('selected', selected.has(id));
     }
+    const text = document.createElement('span');
+    text.className = 'text';
     const sub = document.createElement('span');
     sub.className = 'sub';
-    sub.textContent = ` ${TYPES[item.type].label}${item.fields.username ? ` · ${item.fields.username}` : ''}`;
-    li.append(open, sub);
-    const problems = healthLabels(checked.get(id));
-    if (problems.length) {
-      const mark = Object.assign(document.createElement('span'), { className: 'health', textContent: '⚠', title: problems.join('. ') });
-      mark.setAttribute('aria-label', problems.join('. '));
-      li.append(' ', mark);
-    }
+    sub.textContent = subtitle(item) || TYPES[item.type].label;
+    text.append(open, sub);
+    li.append(avatar(item), text);
     if (isConflict(item)) {
       // [FLD-6]: a conflict copy carries a visible mark until it is deleted or edited.
       const mark = document.createElement('span');
       mark.className = 'conflict';
       mark.textContent = 'Conflict copy';
       mark.title = `Another device changed this item at the same time. This is the version that was replaced (${new Date(item.fields.conflict.at * 1000).toLocaleString()}).`;
-      li.prepend(mark, ' ');
+      li.append(mark);
     }
-    if (item.type === 'login' && item.fields.password) li.append(' ', button('Copy password', () => copy(item.fields.password)));
-    if (item.type === 'login' && item.fields.totp) li.append(' ', button('Copy code', async () => {
-      try {
-        await copy((await totpCode(core, item.fields.totp, now())).code);
-      } catch (e) {
-        status(`No code: ${e.message}`);
-      }
-    }));
+    const problems = healthLabels(checked.get(id));
+    if (problems.length) {
+      const mark = Object.assign(document.createElement('span'), { className: 'health', title: problems.join('. ') });
+      mark.append(icon('warn'));
+      mark.setAttribute('role', 'img');
+      mark.setAttribute('aria-label', problems.join('. '));
+      li.append(mark);
+    }
+    if (!selecting && item.type === 'login') {
+      const actions = document.createElement('span');
+      actions.className = 'actions';
+      if (item.fields.username) actions.append(iconButton('user', 'Copy username', () => copy(item.fields.username)));
+      if (item.fields.password) actions.append(iconButton('key', 'Copy password', () => copy(item.fields.password)));
+      if (item.fields.totp) actions.append(iconButton('timer', 'Copy code', () => copyTotp(item)));
+      if (actions.childElementCount) li.append(actions);
+    }
     list.append(li);
   }
+  $('count').textContent = shown.length === items.size
+    ? (items.size === 1 ? '1 item' : `${items.size} items`)
+    : `${shown.length} of ${items.size}`;
   if (shown.length === 0) {
     const li = document.createElement('li');
     li.className = 'sub';
@@ -430,6 +478,12 @@ function render() {
   }
   if (!$('codes').hidden) renderCodes();
   renderSelection();
+  if (viewing) {
+    // A sync or another change may have replaced or removed the item shown.
+    const cur = items.get(viewing);
+    if (!cur) closeDetail();
+    else if (cur !== viewed) show(viewing, false);
+  }
 }
 
 // [FLD-10]: select several items and move or delete them at once.
@@ -441,6 +495,7 @@ function setSelecting(on) {
   $('select-bar').hidden = !on;
   if (on) {
     closeEditor();
+    closeDetail();
     if (!$('codes').hidden) $('codes-toggle').click();
   }
   if (store) render();
@@ -565,12 +620,15 @@ function renderCodes() {
       name.textContent = item.fields.title ?? '(untitled)';
       const sub = document.createElement('span');
       sub.className = 'sub';
-      sub.textContent = item.fields.username ? ` ${item.fields.username}` : '';
+      sub.textContent = item.fields.username ?? '';
       const code = button('······', () => copyCode(item), 'code');
       code.dataset.id = id;
       const left = document.createElement('span');
       left.className = 'sub left';
-      li.append(code, ' ', name, sub, ' ', left);
+      const text = document.createElement('span');
+      text.className = 'text';
+      text.append(name, sub);
+      li.append(avatar(item), text, left, code);
       return li;
     });
   if (rows.length === 0) {
@@ -583,13 +641,7 @@ function renderCodes() {
   tickCodes();
 }
 
-async function copyCode(item) {
-  try {
-    await copy((await totpCode(core, item.fields.totp, now())).code);
-  } catch (e) {
-    status(`No code: ${e.message}`);
-  }
-}
+const copyCode = copyTotp;
 
 async function tickCodes() {
   const t = now();
@@ -741,8 +793,177 @@ function showCode(value) {
   totpTimer = setInterval(tick, 1000);
 }
 
+// The detail view: an item read-only, as Proton Pass and others show it. Secret values ([FLD-4]) are not put into
+// the page until the user reveals them, and are copied from memory. Addresses are links only for http and https
+// and open only on a click ([ITM-5]).
+function show(id, focus = true) {
+  const item = items.get(id);
+  if (!item) return closeDetail();
+  if (editing) closeEditor(false);
+  viewing = id;
+  viewed = item;
+  const def = TYPES[item.type];
+  const folders = JSON.parse(store.body()).folders ?? {};
+  $('detail-avatar').replaceChildren(avatar(item, true));
+  $('detail-title').textContent = item.fields.title ?? '(untitled)';
+  const folder = item.folder && folders[item.folder] ? ` · ${folders[item.folder].name}` : '';
+  $('detail-sub').textContent = `${def?.label ?? item.type}${folder}`;
+  $('detail-conflict').hidden = !isConflict(item);
+  if (isConflict(item)) {
+    $('detail-conflict').textContent = `Conflict copy: another device changed this item at the same time. This is the version that was replaced (${new Date(item.fields.conflict.at * 1000).toLocaleString()}). Keep what you need and delete the copy.`;
+  }
+  const problems = healthLabels(health(items, now()).get(id)); // [FLD-9]
+  $('detail-health').hidden = problems.length === 0;
+  $('detail-health').replaceChildren(icon('warn'), ` ${problems.join(' · ')}`);
+  const rows = [];
+  for (const f of def?.fields ?? []) {
+    if (f.kind === 'url') {
+      const urls = (Array.isArray(item.fields.urls) ? item.fields.urls : []).map((u) => u?.url).filter((u) => typeof u === 'string');
+      if (urls.length) rows.push(detailUrls(f.label, urls));
+    } else if (f.kind === 'totp') {
+      if (item.fields.totp) rows.push(detailTotp(item));
+    } else if (typeof item.fields[f.name] === 'string' && item.fields[f.name] !== '') {
+      rows.push(detailRow(f.label, item.fields[f.name], { secret: f.secret, multiline: f.multiline }));
+    }
+  }
+  for (const c of customFields(item)) rows.push(detailRow(c.name, c.value, { secret: c.secret }));
+  if (item.fields.note) rows.push(detailRow('Note', item.fields.note, { secret: noteIsSecret(item.type), multiline: true }));
+  if (rows.length === 0) {
+    const empty = Object.assign(document.createElement('p'), { className: 'sub', textContent: 'This item has nothing more than its title.' });
+    rows.push(empty);
+  }
+  $('detail-fields').replaceChildren(...rows);
+  $('detail-dates').textContent = datesText(item); // [FLD-7]
+  $('empty').hidden = true;
+  $('editor').hidden = true;
+  $('detail').hidden = false;
+  $('open').classList.add('pane-open');
+  for (const li of $('items').children) li.classList.toggle('active', li.dataset.id === id);
+  if (focus) $('detail-edit').focus({ preventScroll: true });
+}
+
+function closeDetail() {
+  viewing = viewed = undefined;
+  clearInterval(detailTimer);
+  $('detail').hidden = true;
+  $('detail-fields').replaceChildren();
+  $('detail-avatar').replaceChildren();
+  if ($('editor').hidden) {
+    $('empty').hidden = false;
+    $('open').classList.remove('pane-open');
+  }
+  for (const li of $('items').children) li.classList.remove('active');
+}
+
+/** One field of the detail view: its label, its value (masked while secret) and Show and Copy. */
+function detailRow(label, value, { secret = false, multiline = false } = {}) {
+  const wrap = document.createElement('div');
+  wrap.className = 'field';
+  const dt = Object.assign(document.createElement('dt'), { textContent: label });
+  const dd = document.createElement('dd');
+  const v = document.createElement('span');
+  v.className = `value${multiline ? ' multi' : ''}${secret ? ' secret' : ''}`;
+  const mask = () => { v.textContent = '••••••••••••'; v.classList.add('masked'); };
+  if (secret) mask();
+  else v.textContent = value;
+  const tools = document.createElement('span');
+  tools.className = 'row-tools';
+  if (secret) {
+    const toggle = iconButton('eye', `Show ${label.toLowerCase()}`, () => {
+      const hidden = v.classList.contains('masked');
+      if (hidden) {
+        v.textContent = value;
+        v.classList.remove('masked');
+      } else {
+        mask();
+      }
+      toggle.replaceChildren(icon(hidden ? 'eyeOff' : 'eye'),
+        Object.assign(document.createElement('span'), { className: 'vh', textContent: `${hidden ? 'Hide' : 'Show'} ${label.toLowerCase()}` }));
+      toggle.title = `${hidden ? 'Hide' : 'Show'} ${label.toLowerCase()}`;
+    });
+    tools.append(toggle);
+  }
+  tools.append(iconButton('copy', `Copy ${label.toLowerCase()}`, () => copy(value)));
+  dd.append(v, tools);
+  wrap.append(dt, dd);
+  return wrap;
+}
+
+function detailUrls(label, urls) {
+  const wrap = document.createElement('div');
+  wrap.className = 'field';
+  const dt = Object.assign(document.createElement('dt'), { textContent: label });
+  const dd = document.createElement('dd');
+  const list = document.createElement('span');
+  list.className = 'value links';
+  for (const u of urls) {
+    const href = linkFor(u);
+    const line = document.createElement('span');
+    if (href) {
+      const a = Object.assign(document.createElement('a'), { href, textContent: u, target: '_blank', rel: 'noopener noreferrer' });
+      a.referrerPolicy = 'no-referrer';
+      line.append(a);
+    } else {
+      line.textContent = u;
+    }
+    list.append(line);
+  }
+  const tools = document.createElement('span');
+  tools.className = 'row-tools';
+  tools.append(iconButton('copy', urls.length === 1 ? 'Copy address' : 'Copy addresses', () => copy(urls.join('\n'))));
+  dd.append(list, tools);
+  wrap.append(dt, dd);
+  return wrap;
+}
+
+/** The live one-time code of a login ([TOT-2]); the key itself stays out of the page. */
+function detailTotp(item) {
+  const wrap = document.createElement('div');
+  wrap.className = 'field';
+  const dt = Object.assign(document.createElement('dt'), { textContent: 'One-time code' });
+  const dd = document.createElement('dd');
+  const v = document.createElement('span');
+  v.className = 'value code';
+  const left = document.createElement('span');
+  left.className = 'left';
+  const tools = document.createElement('span');
+  tools.className = 'row-tools';
+  tools.append(iconButton('copy', 'Copy code', () => copyTotp(item)));
+  dd.append(v, left, tools);
+  wrap.append(dt, dd);
+  clearInterval(detailTimer);
+  let first = true;
+  const timer = setInterval(() => tick(), 1000);
+  detailTimer = timer;
+  async function tick() {
+    if (!first && !wrap.isConnected) return clearInterval(timer);
+    first = false;
+    try {
+      const { code, remaining } = await totpCode(core, item.fields.totp, now());
+      const half = Math.ceil(code.length / 2);
+      v.textContent = `${code.slice(0, half)} ${code.slice(half)}`;
+      left.textContent = `${remaining} s`;
+      left.classList.toggle('soon', remaining <= 5);
+    } catch {
+      v.textContent = 'not a valid key';
+      left.textContent = '';
+    }
+    return undefined;
+  }
+  tick();
+  return wrap;
+}
+
 function edit(id, type) {
   const item = id ? items.get(id) : undefined;
+  if (viewing) {
+    clearInterval(detailTimer);
+    viewing = viewed = undefined;
+    $('detail').hidden = true;
+    $('detail-fields').replaceChildren();
+  }
+  $('empty').hidden = true;
+  $('open').classList.add('pane-open');
   editing = { id, type: item?.type ?? type };
   const def = TYPES[editing.type];
   const form = $('editor');
@@ -766,13 +987,17 @@ function edit(id, type) {
   form.elements.title.focus();
 }
 
-function closeEditor() {
+/** Close the editor; back to the item it edited, if any and `back`, or to the empty pane. */
+function closeEditor(back = true) {
+  const was = editing?.id;
   editing = undefined;
   clearInterval(totpTimer);
   $('editor').reset();
   $('fields').replaceChildren();
   $('custom').replaceChildren();
   $('editor').hidden = true;
+  if (back && was && items.has(was)) show(was);
+  else if (back) closeDetail();
 }
 
 async function commit() {
@@ -938,8 +1163,9 @@ $('editor').addEventListener('submit', async (ev) => {
     records.set(id, rec);
     items.set(id, JSON.parse(store.read(rec)));
     await markDirty(storeId, id);
-    closeEditor();
+    closeEditor(false);
     render();
+    show(id);
     status('Saved.');
     scheduleSync();
   } catch (e) {
@@ -961,7 +1187,8 @@ $('delete').addEventListener('click', async (ev) => {
     records.delete(id);
     items.delete(id);
     await markDirty(storeId, id);
-    closeEditor();
+    closeEditor(false);
+    closeDetail();
     render();
     status('Deleted.');
     scheduleSync();
@@ -977,8 +1204,50 @@ for (const [type, def] of Object.entries(TYPES)) {
   $('new-type').append(o);
 }
 $('new').addEventListener('click', () => edit(undefined, $('new-type').value));
-$('cancel').addEventListener('click', closeEditor);
+$('cancel').addEventListener('click', () => closeEditor());
 $('search').addEventListener('input', render);
+$('detail-edit').addEventListener('click', () => viewing && edit(viewing));
+$('detail-back').append(icon('back'));
+$('detail-back').addEventListener('click', () => closeDetail());
+
+// Settings: the sections below the list, out of the way until asked for.
+function showSettings(on) {
+  $('settings').hidden = !on;
+  $('settings-toggle').setAttribute('aria-pressed', String(on));
+  if (on) $('settings').scrollIntoView({ block: 'start', behavior: 'smooth' });
+}
+$('settings-toggle').addEventListener('click', () => showSettings($('settings').hidden));
+$('sync-pill').addEventListener('click', () => {
+  $('sync').open = true;
+  showSettings(true);
+});
+
+// Keys: / searches, Escape closes the editor or the item.
+document.addEventListener('keydown', (ev) => {
+  if (!store || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  const typing = ev.target instanceof HTMLElement && ev.target.matches('input, textarea, select, [contenteditable]');
+  if (ev.key === '/' && !typing) {
+    ev.preventDefault();
+    $('search').focus();
+    $('search').select();
+  } else if (ev.key === 'Escape') {
+    if (ev.target === $('search') && $('search').value) return; // the search field clears itself
+    if (editing) closeEditor();
+    else if (viewing) closeDetail();
+  }
+});
+
+/** The sync state in Settings, and a short form of it beside the store name. */
+function syncState(text) {
+  $('sync-state').textContent = text;
+  const pill = $('sync-pill');
+  const bad = /failed|could not|sign in again/i.test(text);
+  pill.hidden = text === '(off)' || text === '';
+  pill.className = `pill${bad ? ' bad' : ''}`;
+  pill.setAttribute('aria-label', `Sync: ${text}`);
+  pill.textContent = bad ? 'Sync problem' : /syncing|registering|looking/i.test(text) ? 'Syncing…' : 'Synced';
+  pill.title = `Sync: ${text}`;
+}
 // Sync ([CLI-8]). The device signs in with its own key; the rootcard password is needed only to register it. In
 // direct mode ([SRV-16]) the server keeps no copy and the devices sync with each other while unlocked (§11.5).
 async function showSync() {
@@ -991,7 +1260,7 @@ async function showSync() {
   const direct = cfg?.mode === 'direct';
   $('mode').elements.mode.value = direct ? 'direct' : 'copy';
   $('mode-note').hidden = !direct;
-  $('sync-state').textContent = cfg?.registered ? `${direct ? 'directly, introduced by' : 'with'} ${cfg.url}` : '(off)';
+  syncState(cfg?.registered ? `${direct ? 'directly, introduced by' : 'with'} ${cfg.url}` : '(off)');
 }
 
 function scheduleSync(ms = 1500) {
@@ -1071,7 +1340,7 @@ async function serve(peer, req) {
     if (req.t === 'put') {
       const r = await acceptPut(await syncCtx(), req);
       took(r);
-      $('sync-state').textContent = `directly: received at ${new Date().toLocaleTimeString()}`;
+      syncState(`directly: received at ${new Date().toLocaleTimeString()}`);
       return r.reply;
     }
     const l = links.get(peer);
@@ -1152,10 +1421,10 @@ async function directOnce(cfg) {
   if (!net) startDirect(cfg);
   const peersOf = Object.keys(trusted());
   if (peersOf.length === 0) {
-    $('sync-state').textContent = 'directly: no other device yet';
+    syncState('directly: no other device yet');
     return;
   }
-  $('sync-state').textContent = 'looking for your other devices…';
+  syncState('looking for your other devices…');
   const done = [];
   const away = [];
   for (const peer of peersOf) {
@@ -1181,9 +1450,9 @@ async function directOnce(cfg) {
     clearTimeout(syncTimer);
     syncTimer = setTimeout(() => { runSync().catch(() => {}); }, 30_000);
   }
-  $('sync-state').textContent = done.length > 0
+  syncState(done.length > 0
     ? `directly with ${done.length} device${done.length === 1 ? '' : 's'} at ${t}`
-    : `directly: no other device reachable at ${t} (they sync when both are unlocked)`;
+    : `directly: no other device reachable at ${t} (they sync when both are unlocked)`);
 }
 
 async function runSync() {
@@ -1195,7 +1464,7 @@ async function runSync() {
       return;
     }
     syncing = true;
-    $('sync-state').textContent = 'syncing…';
+    syncState('syncing…');
     const meta = await db.get('meta', 'device');
     const once = async (fresh) => {
       const s = await session(cfg, fresh);
@@ -1213,14 +1482,14 @@ async function runSync() {
     took(r);
     await finishRevocations(s, storeId);
     await finishKit(storeId);
-    $('sync-state').textContent = `with ${cfg.url}: ${r.outcome} at ${new Date().toLocaleTimeString()}`;
+    syncState(`with ${cfg.url}: ${r.outcome} at ${new Date().toLocaleTimeString()}`);
   } catch (e) {
     if (e.code === 'unauthorized') {
       api = undefined;
       stopDirect();
       await db.put('meta', 'sync', { url: cfg.url, registered: false });
       await showSync();
-      $('sync-state').textContent = 'sign in again with your rootcard password';
+      syncState('sign in again with your rootcard password');
     } else if (e.code === 'direct') {
       // Another device switched to direct sync ([SRV-16]).
       syncing = false;
@@ -1233,7 +1502,7 @@ async function runSync() {
       // A core error in the middle of a sync can leave the open store unusable: open the saved copy again.
       await reopenStore(e);
     } else {
-      $('sync-state').textContent = `failed: ${e.code ?? e.message}`;
+      syncState(`failed: ${e.code ?? e.message}`);
     }
   } finally {
     syncing = false;
@@ -1281,7 +1550,7 @@ $('connect').addEventListener('submit', async (ev) => {
   let rc;
   try {
     const reg = server(f.url.value.trim());
-    $('sync-state').textContent = 'registering…';
+    syncState('registering…');
     rc = await signIn({ base: identity.home, handle: identity.handle, password: f.password.value });
     f.password.value = '';
     await reg.register(rc, device); // [SRV-3]
@@ -1290,7 +1559,7 @@ $('connect').addEventListener('submit', async (ev) => {
     await refreshMode();
     await runSync();
   } catch (e) {
-    $('sync-state').textContent = `could not connect: ${e.code ?? e.message}`;
+    syncState(`could not connect: ${e.code ?? e.message}`);
   } finally {
     f.password.value = '';
     await rc?.close().catch(() => {});
@@ -1342,6 +1611,8 @@ $('enroll-approve').addEventListener('click', async () => {
 
 // Export ([EXP-1], [EXP-2]): every store's head, its known epoch records and its records, already encrypted.
 async function showBackup() {
+  $('settings-toggle').classList.remove('attention');
+  $('settings-toggle').removeAttribute('title');
   const last = await db.get('meta', 'lastExport');
   const cfg = await db.get('meta', 'sync');
   const days = last ? Math.floor((Date.now() / 1000 - last) / 86400) : undefined;
@@ -1349,6 +1620,8 @@ async function showBackup() {
   // [EXP-2]: without a server copy the devices and export files are the only copies.
   if ((!cfg?.registered || cfg.mode === 'direct') && (days === undefined || days > 30)) {
     $('backup').open = true;
+    $('settings-toggle').classList.add('attention'); // [EXP-2]: the reminder stays visible while Settings are closed
+    $('settings-toggle').title = 'Export recommended: see Backup';
     $('backup-state').textContent += ': no server copy, export now';
   }
 }

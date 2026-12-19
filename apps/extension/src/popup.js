@@ -11,6 +11,27 @@ new MutationObserver(() => status.classList.toggle('error', ERROR.test(status.te
 const list = document.getElementById('matches');
 const others = document.getElementById('others');
 const openPage = (page) => chrome.tabs.create({ url: chrome.runtime.getURL(`src/${page}`) });
+
+/**
+ * The vault in a window of its own, as an app, rather than a tab among the user's pages. An open vault is brought to
+ * the front instead of opening a second one.
+ */
+async function openVault() {
+  const url = chrome.runtime.getURL('src/vault.html');
+  const [open] = await chrome.runtime.getContexts({ contextTypes: ['TAB'] })
+    .then((c) => c.filter((x) => x.documentUrl?.startsWith(url)));
+  if (open) {
+    await chrome.windows.update(open.windowId, { focused: true });
+    await chrome.tabs.update(open.tabId, { active: true });
+    return;
+  }
+  const width = Math.min(1180, screen.availWidth - 40);
+  const height = Math.min(820, screen.availHeight - 40);
+  await chrome.windows.create({
+    url, type: 'popup', width, height,
+    left: Math.max(0, Math.round((screen.availWidth - width) / 2)), top: Math.max(0, Math.round((screen.availHeight - height) / 2)),
+  });
+}
 const ask = (msg) => chrome.runtime.sendMessage(msg).catch(() => undefined);
 
 function addButton(text, onClick, cls) {
@@ -28,7 +49,7 @@ try {
     status.textContent = 'Not set up yet.';
     addButton('Set up', () => openPage('setup.html'), 'primary');
   } else {
-    addButton('Open rootpass', () => openPage('vault.html'), 'primary');
+    addButton('Open rootpass', () => openVault().then(() => window.close()), 'primary');
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     const origin = originOf(tab?.url ?? '');
     const found = origin ? await ask({ kind: 'matches', url: tab.url }) : undefined;
@@ -52,10 +73,7 @@ try {
         }
         await chrome.storage.session.set({ save: { origin, username: got.username, password: got.password, at: Date.now() } });
         // An open vault page takes it at once; otherwise a new one does after unlock.
-        const [vault] = await chrome.runtime.getContexts({ contextTypes: ['TAB'] })
-          .then((c) => c.filter((x) => x.documentUrl?.startsWith(chrome.runtime.getURL('src/vault.html'))));
-        if (vault) await chrome.tabs.update(vault.tabId, { active: true });
-        else await openPage('vault.html');
+        await openVault();
         window.close();
       });
     }

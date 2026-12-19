@@ -20,50 +20,85 @@
     </div>
   </section>
   <section id="open" hidden>
-    <div class="bar">
+    <div class="top">
       <h2 id="store-name"></h2>
-      <button id="lock">Lock</button>
+      <button type="button" id="sync-pill" class="pill" hidden></button>
+      <button type="button" id="settings-toggle" class="quiet" aria-pressed="false" aria-controls="settings">Settings</button>
+      <button id="lock" class="quiet">Lock</button>
     </div>
-    <div class="bar">
-      <input id="search" type="search" placeholder="Search" autocomplete="off">
-      <select id="filter" aria-label="Show"></select>
-      <button type="button" id="codes-toggle" aria-pressed="false">OTP</button>
-      <button type="button" id="select-toggle" aria-pressed="false">Select</button>
-      <select id="new-type" aria-label="New item type"></select>
-      <button id="new">New</button>
-    </div>
-    <div id="select-bar" class="bar" hidden>
-      <span id="select-count" class="sub" role="status"></span>
-      <button type="button" id="select-all">Select all shown</button>
-      <select id="move-to" aria-label="Move to"></select>
-      <button type="button" id="move">Move</button>
-      <button type="button" id="delete-selected" class="danger">Delete</button>
-    </div>
-    <ul id="items"></ul>
-    <section id="codes" hidden>
-      <h3>One-time codes</h3>
-      <p class="sub">Click a code to copy it. The clipboard is cleared after 30 seconds.</p>
-      <ul id="code-list"></ul>
-    </section>
-    <form id="editor" hidden>
-      <h3 id="editor-title"></h3>
-      <p id="dates" class="sub"></p>
-      <p id="health" class="health"></p>
-      <label>Title <input name="title" required maxlength="256" autocomplete="off"></label>
-      <label>Folder <select name="folder"></select></label>
-      <div id="fields"></div>
-      <fieldset id="custom-fields">
-        <legend class="sub">Custom fields</legend>
-        <div id="custom"></div>
-        <button type="button" id="add-custom">Add field</button>
-      </fieldset>
-      <label>Note <textarea name="note" rows="4"></textarea></label>
-      <div class="bar">
-        <button>Save</button>
-        <button type="button" id="cancel">Cancel</button>
-        <button type="button" id="delete" class="danger" hidden>Delete</button>
+    <div class="workspace">
+      <div class="list-col">
+        <div class="tools-bar">
+          <div class="bar">
+            <input id="search" type="search" placeholder="Search  ( / )" aria-label="Search" autocomplete="off">
+            <span class="new">
+              <select id="new-type" aria-label="New item type"></select>
+              <button id="new" class="primary">New</button>
+            </span>
+          </div>
+          <div class="bar">
+            <select id="filter" aria-label="Show"></select>
+            <button type="button" id="codes-toggle" class="chip" aria-pressed="false" title="One-time codes">Codes</button>
+            <button type="button" id="select-toggle" class="chip" aria-pressed="false">Select</button>
+          </div>
+        </div>
+        <div id="select-bar" class="bar" hidden>
+          <span id="select-count" class="sub" role="status"></span>
+          <button type="button" id="select-all">Select all shown</button>
+          <select id="move-to" aria-label="Move to"></select>
+          <button type="button" id="move">Move</button>
+          <button type="button" id="delete-selected" class="danger">Delete</button>
+        </div>
+        <p id="count" class="sub count"></p>
+        <ul id="items"></ul>
+        <section id="codes" hidden>
+          <p class="sub">Click a code to copy it. The clipboard is cleared after 30 seconds.</p>
+          <ul id="code-list"></ul>
+        </section>
       </div>
-    </form>
+      <div class="pane">
+        <div id="empty" class="empty">
+          <p class="sub">Select an item to see it, or make a new one.</p>
+          <p class="sub keys">Press <kbd>/</kbd> to search and <kbd>Esc</kbd> to close an item.</p>
+        </div>
+        <article id="detail" hidden>
+          <header class="detail-head">
+            <button type="button" id="detail-back" class="icon back" aria-label="Back to the list" title="Back"></button>
+            <span id="detail-avatar"></span>
+            <div class="detail-title">
+              <h3 id="detail-title"></h3>
+              <p id="detail-sub" class="sub"></p>
+            </div>
+            <button type="button" id="detail-edit" class="primary">Edit</button>
+          </header>
+          <p id="detail-conflict" class="warn" hidden></p>
+          <p id="detail-health" class="health-box" hidden></p>
+          <dl id="detail-fields"></dl>
+          <p id="detail-dates" class="sub dates"></p>
+        </article>
+        <form id="editor" hidden>
+          <h3 id="editor-title"></h3>
+          <p id="dates" class="sub"></p>
+          <p id="health" class="health"></p>
+          <label>Title <input name="title" required maxlength="256" autocomplete="off"></label>
+          <label>Folder <select name="folder"></select></label>
+          <div id="fields"></div>
+          <fieldset id="custom-fields">
+            <legend class="sub">Custom fields</legend>
+            <div id="custom"></div>
+            <button type="button" id="add-custom">Add field</button>
+          </fieldset>
+          <label>Note <textarea name="note" rows="4"></textarea></label>
+          <div class="bar">
+            <button>Save</button>
+            <button type="button" id="cancel">Cancel</button>
+            <button type="button" id="delete" class="danger" hidden>Delete</button>
+          </div>
+        </form>
+      </div>
+    </div>
+    <div id="settings" hidden>
+    <h2 class="settings-title">Settings</h2>
     <details id="folders">
       <summary>Folders</summary>
       <ul id="folder-list"></ul>
@@ -152,6 +187,7 @@
         Every enrolled device and your kit keep working.</p>
       <button type="button" id="rotate" class="danger">New store key</button>
     </details>
+    </div>
   </section>
   <p id="status" role="status"></p>
 </main>

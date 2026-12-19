@@ -227,3 +227,57 @@ export function moveTo(item, folder, folders, now) {
   if (folder) out.folder = folder;
   return out;
 }
+
+/** The first address host of a login, without `www.`, or undefined. */
+export function firstHost(item) {
+  const urls = item?.fields?.urls;
+  if (!Array.isArray(urls)) return undefined;
+  for (const u of urls) {
+    const href = linkFor(u?.url);
+    if (href) return new URL(href).hostname.replace(/^www\./, '');
+  }
+  return undefined;
+}
+
+/**
+ * The list's second line for an item: what tells two items apart, never a secret ([FLD-4]). A login shows its
+ * username or its first host; other types their non-secret name field.
+ */
+export function subtitle(item) {
+  const f = item?.fields ?? {};
+  const s = (v) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+  switch (item?.type) {
+    case 'login': return s(f.username) ?? firstHost(item) ?? '';
+    case 'card': return s(f.holder) ?? '';
+    case 'identity': return s(f.email) ?? s(f.name) ?? '';
+    case 'ssh_key': return s(f.fingerprint) ?? '';
+    default: return '';
+  }
+}
+
+/**
+ * The tile before an item in the list ([ITM-5]: drawn locally, nothing is loaded): the first letter of the title,
+ * or of the host, and a hue from the title so that the same item always has the same colour.
+ */
+export function avatarFor(item) {
+  const title = (typeof item?.fields?.title === 'string' && item.fields.title.trim()) || firstHost(item) || '?';
+  const letter = [...title][0].toUpperCase();
+  let h = 0;
+  for (const c of title.toLowerCase()) h = (h * 31 + c.codePointAt(0)) % 360;
+  return { letter, hue: h };
+}
+
+/**
+ * An address as a link the user may open ([ITM-5]): only http and https, without user info; anything else is shown
+ * as text. Returns the normalized href or undefined.
+ */
+export function linkFor(url) {
+  if (typeof url !== 'string') return undefined;
+  try {
+    const u = new URL(url);
+    if ((u.protocol !== 'https:' && u.protocol !== 'http:') || u.username || u.password) return undefined;
+    return u.href;
+  } catch {
+    return undefined;
+  }
+}

@@ -175,3 +175,38 @@ test('[FLD-10] a batch move refuses a folder that is not in the body', async () 
   assert.throws(() => moveTo({ v: 1, type: 'note', fields: { title: 'n' } }, 'gone', { a: { name: 'A' } }, 1), /no longer exists/);
   assert.throws(() => moveTo({ v: 1, type: 'note', fields: { title: 'n' } }, 'toString', {}, 1), /no longer exists/);
 });
+
+import { avatarFor, firstHost, linkFor, subtitle } from '../src/items.js';
+
+test('[FLD-4] the list subtitle names the item but never shows a secret', () => {
+  const login = { type: 'login', fields: { title: 'A', username: 'astra', password: 'pw', urls: [{ url: 'https://www.example.com/x' }] } };
+  assert.equal(subtitle(login), 'astra');
+  assert.equal(subtitle({ ...login, fields: { ...login.fields, username: ' ' } }), 'example.com');
+  assert.equal(subtitle({ type: 'card', fields: { title: 'C', holder: 'Astra', number: '4111111111111111', cvc: '123' } }), 'Astra');
+  assert.equal(subtitle({ type: 'card', fields: { title: 'C', number: '4111111111111111' } }), '');
+  assert.equal(subtitle({ type: 'note', fields: { title: 'N', note: 'secret text' } }), '');
+  assert.equal(subtitle({ type: 'ssh_key', fields: { title: 'K', private_key: 'x', passphrase: 'p' } }), '');
+  assert.equal(subtitle({ type: 'identity', fields: { title: 'I', email: 'a@b.c' } }), 'a@b.c');
+});
+
+test('[ITM-5] only http and https addresses become links', () => {
+  assert.equal(linkFor('https://example.com'), 'https://example.com/');
+  assert.equal(linkFor('http://example.com:8080/a'), 'http://example.com:8080/a');
+  assert.equal(linkFor('javascript:alert(1)'), undefined);
+  assert.equal(linkFor('data:text/html,<b>x</b>'), undefined);
+  assert.equal(linkFor('chrome://settings'), undefined);
+  assert.equal(linkFor('https://user:pw@example.com/'), undefined);
+  assert.equal(linkFor('not a url'), undefined);
+  assert.equal(linkFor(undefined), undefined);
+  assert.equal(firstHost({ fields: { urls: [{ url: 'javascript:x' }, { url: 'https://www.a.example/' }] } }), 'a.example');
+});
+
+test('[ITM-5] the avatar is a letter and a stable hue, drawn locally', () => {
+  const a = avatarFor({ fields: { title: 'amazon.com' } });
+  assert.deepEqual(a, avatarFor({ fields: { title: 'Amazon.com' } }));
+  assert.equal(a.letter, 'A');
+  assert.ok(a.hue >= 0 && a.hue < 360);
+  assert.equal(avatarFor({ fields: { title: '' , urls: [{ url: 'https://github.com' }] } }).letter, 'G');
+  assert.equal(avatarFor({ fields: {} }).letter, '?');
+  assert.equal(avatarFor({ fields: { title: '😀 x' } }).letter, '😀');
+});

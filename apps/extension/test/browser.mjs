@@ -239,7 +239,7 @@ try {
 
         // Both change before either syncs: one pushes, the other rebases ([CLI-8]); then both hold both changes.
         await Promise.all([
-          b.evaluate(tabB, `(() => { [...document.querySelectorAll('#items li button.link')].find((x) => x.textContent === 'Synced').click();
+          b.evaluate(tabB, `(() => { [...document.querySelectorAll('#items li button.link')].find((x) => x.textContent === 'Synced').click(); document.getElementById('detail-edit').click();
             const f = document.getElementById('editor'); f.elements.title.value = 'From B'; f.requestSubmit(); })()`),
           evaluate(tab, `(() => { document.getElementById('new').click(); const f = document.getElementById('editor');
             f.elements.title.value = 'From A'; f.requestSubmit(); })()`),
@@ -256,7 +256,7 @@ try {
           `${a1} | ${b1} | ${await evaluate(tab, "document.getElementById('sync-state').textContent")} | ${await b.evaluate(tabB, "document.getElementById('sync-state').textContent")}`);
 
         // Both edit the same item: the later edit wins and the other is kept as a marked conflict copy ([FLD-6]).
-        const editTo = (who, s, title) => who.evaluate(s, `(() => { [...document.querySelectorAll('#items li button.link')].find((x) => x.textContent === 'Example').click();
+        const editTo = (who, s, title) => who.evaluate(s, `(() => { [...document.querySelectorAll('#items li button.link')].find((x) => x.textContent === 'Example').click(); document.getElementById('detail-edit').click();
           const f = document.getElementById('editor'); f.elements.title.value = ${JSON.stringify(title)}; f.requestSubmit(); })()`);
         await Promise.all([editTo(b, tabB, 'Example B'), editTo(browsers[0], tab, 'Example A')]);
         await sleep(5000);
@@ -318,7 +318,7 @@ try {
         const cDirect = await c.waitFor(tabC, `${listing}.includes('Direct A') && ${listing}`, 60000);
         check('a change reaches the other browser directly', !!cDirect,
           `${cDirect} | ${await evaluate(tab, "document.getElementById('sync-state').textContent")} | ${await c.evaluate(tabC, "document.getElementById('sync-state').textContent")}`);
-        await c.evaluate(tabC, `(() => { [...document.querySelectorAll('#items li button.link')].find((x) => x.textContent === 'Direct A').click();
+        await c.evaluate(tabC, `(() => { [...document.querySelectorAll('#items li button.link')].find((x) => x.textContent === 'Direct A').click(); document.getElementById('detail-edit').click();
           const f = document.getElementById('editor'); f.elements.title.value = 'Direct C'; f.requestSubmit(); })()`);
         const aDirect = await waitFor(tab, `${listing}.includes('Direct C') && !${listing}.includes('Direct A') && ${listing}`, 60000);
         check('and back', !!aDirect, `${aDirect} | ${await c.evaluate(tabC, "document.getElementById('sync-state').textContent")}`);
@@ -374,12 +374,12 @@ try {
       }
 
       // Edit, then delete with two clicks.
-      await evaluate(tab, `(() => { [...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === (document.querySelector('#sync-now:not([hidden])') && ${JSON.stringify(!!process.env.ROOTPASS_TEST_SERVER)} ? 'From A' : 'Example')).click();
+      await evaluate(tab, `(() => { [...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === (document.querySelector('#sync-now:not([hidden])') && ${JSON.stringify(!!process.env.ROOTPASS_TEST_SERVER)} ? 'From A' : 'Example')).click(); document.getElementById('detail-edit').click();
         const f = document.getElementById('editor'); f.elements.title.value = 'Example 2'; f.requestSubmit(); })()`);
       const edited = await waitFor(tab, "[...document.querySelectorAll('#items li button.link')].some((b) => b.textContent === 'Example 2') && 'yes'");
       check('vault edits an item', edited === 'yes', await evaluate(tab, "document.getElementById('status').textContent"));
       const before = await evaluate(tab, "document.querySelectorAll('#items li button.link').length");
-      await evaluate(tab, "[...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === 'Example 2').click(); document.getElementById('delete').click(); document.getElementById('delete').click()");
+      await evaluate(tab, "[...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === 'Example 2').click(); document.getElementById('detail-edit').click(); document.getElementById('delete').click(); document.getElementById('delete').click()");
       const left = await waitFor(tab, "document.getElementById('status').textContent === 'Deleted.' && String(document.querySelectorAll('#items li button.link').length)");
       check('vault deletes an item', left === String(before - 1), String(left));
 
@@ -444,7 +444,7 @@ try {
       check('import adds the items', /^Imported 2 items/.test(imported ?? ''), imported);
       const countAfter = await evaluate(tab, "document.querySelectorAll('#items li button.link').length");
       check('the list holds the imported items', countAfter === countBefore + 2, `${countBefore} → ${countAfter}`);
-      await evaluate(tab, "[...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === 'Imported Git').click()");
+      await evaluate(tab, "[...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === 'Imported Git').click(); document.getElementById('detail-edit').click()");
       const extra = await evaluate(tab, "[...document.querySelectorAll('#custom .custom')].map((r) => [r.querySelector('.c-name').value, r.querySelector('.c-value').value, r.querySelector('.c-value').type].join(' ')).join(' | ')");
       check('the editor shows imported custom fields',
         extra === 'Folder Work text | pin 1234 text', extra);
@@ -458,7 +458,7 @@ try {
         r.querySelector('.c-name').value = 'Recovery'; r.querySelector('.c-value').value = 'abc-123'; r.querySelector('.c-secret').click();
         f.requestSubmit(); })()`);
       const saved = await waitFor(tab, "document.getElementById('status').textContent", 10000);
-      const custom = await evaluate(tab, `(() => { [...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === 'Custom test')?.click();
+      const custom = await evaluate(tab, `(() => { [...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === 'Custom test')?.click(); document.getElementById('detail-edit').click();
         const r = [...document.querySelectorAll('#custom .custom')].pop(); const v = r && [r.querySelector('.c-name').value, r.querySelector('.c-value').value, r.querySelector('.c-value').type].join(' ');
         document.getElementById('cancel').click(); document.getElementById('new-type').value = 'login';
         document.getElementById('status').textContent = ''; return v; })()`);
@@ -471,7 +471,7 @@ try {
         f.elements.name.value = 'Work'; f.requestSubmit(); })()`);
       await waitFor(tab, "[...document.getElementById('filter').options].some((o) => o.textContent === 'Work') && 'y'", 10000);
       await evaluate(tab, `(() => { document.getElementById('status').textContent = '';
-        [...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === 'Custom test').click();
+        [...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === 'Custom test').click(); document.getElementById('detail-edit').click();
         const f = document.getElementById('editor'); f.elements.folder.value = [...f.elements.folder.options].find((o) => o.textContent === 'Work').value;
         f.requestSubmit(); })()`);
       await waitFor(tab, "document.getElementById('status').textContent === 'Saved.' && 'y'", 10000);
@@ -499,7 +499,7 @@ try {
         s.value = 'health:reused'; s.dispatchEvent(new Event('change')); const reused = names();
         s.value = 'health:old'; s.dispatchEvent(new Event('change')); const old = names();
         s.value = ''; s.dispatchEvent(new Event('change'));
-        [...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === 'Health A').click();
+        [...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === 'Health A').click(); document.getElementById('detail-edit').click();
         const note = document.getElementById('health').textContent; document.getElementById('cancel').click();
         return [weak, reused, old, note].join(' | '); })()`);
       check('password health finds weak and reused passwords',
@@ -538,11 +538,11 @@ try {
       await waitFor(tab, "document.getElementById('status').textContent === 'Saved.' && 'y'");
       const stored = await evaluate(tab, `(() => { const li = [...document.querySelectorAll('#items li')].find((l) => l.querySelector('button.link')?.textContent === 'With code');
         const copyCode = !![...li.querySelectorAll('button')].find((b) => b.textContent === 'Copy code');
-        li.querySelector('button.link').click(); const v = document.getElementById('editor').elements.totp.value;
+        li.querySelector('button.link').click(); document.getElementById('detail-edit').click(); const v = document.getElementById('editor').elements.totp.value;
         document.getElementById('cancel').click(); return copyCode + ' ' + v; })()`);
       check('a login with a TOTP is stored normalized and offers Copy code', stored === 'true otpauth://totp/?secret=JBSWY3DPEHPK3PXP', stored);
       // [TOT-3]: a new key is offered only while the field is empty.
-      const newKey = await evaluate(tab, `(() => { [...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === 'With code').click();
+      const newKey = await evaluate(tab, `(() => { [...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === 'With code').click(); document.getElementById('detail-edit').click();
         const withKey = document.querySelector('#editor .new-key').hidden; document.getElementById('cancel').click();
         document.getElementById('new-type').value = 'login'; document.getElementById('new').click();
         const empty = document.querySelector('#editor .new-key').hidden; document.getElementById('cancel').click();
@@ -555,7 +555,7 @@ try {
         f.elements.private_key.value = '-----BEGIN OPENSSH PRIVATE KEY-----\\nb3Blbg==\\n-----END OPENSSH PRIVATE KEY-----';
         f.requestSubmit(); })()`);
       const ssh = await waitFor(tab, `document.getElementById('status').textContent === 'Saved.' && (() => {
-        [...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === 'Server key').click();
+        [...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === 'Server key').click(); document.getElementById('detail-edit').click();
         const t = document.getElementById('editor').elements.private_key; const r = t.classList.contains('masked') + ' ' + t.value.split('\\n').length;
         document.getElementById('cancel').click(); document.getElementById('new-type').value = 'login'; return r; })()`, 5000);
       check('an SSH key is saved with its private key masked', ssh === 'true 3', String(ssh));
@@ -563,14 +563,18 @@ try {
       await evaluate(tab, "document.getElementById('search').value = 'With'; document.getElementById('codes-toggle').click()");
       const codes = await waitFor(tab, `(() => { const rows = [...document.querySelectorAll('#code-list .code-row')];
         return rows.length === 1 && /^\\d{3} \\d{3}$/.test(rows[0].querySelector('button.code').textContent)
-          && document.getElementById('items').hidden && rows[0].querySelector('span').textContent; })()`, 5000);
+          && document.getElementById('items').hidden && rows[0].querySelector('.text span').textContent; })()`, 5000);
       check('the code view lists live codes', codes === 'With code',
         String(codes) + ' ' + await evaluate(tab, "document.getElementById('code-list').innerText"));
       await evaluate(tab, "document.getElementById('codes-toggle').click(); document.getElementById('search').value = ''");
       // [FLD-7]: the editor shows the dates.
-      const dates = await evaluate(tab, `(() => { [...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === 'With code').click();
+      const dates = await evaluate(tab, `(() => { [...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === 'With code').click(); document.getElementById('detail-edit').click();
         const d = document.getElementById('dates').textContent; document.getElementById('cancel').click(); return d; })()`);
       check('the editor shows the dates', /^Created .+$/.test(dates), dates);
+      await evaluate(tab, "[...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === 'With code').click()");
+      const liveDetail = await waitFor(tab, `(() => { const c = document.querySelector('#detail:not([hidden]) .value.code')?.textContent;
+        return /^\\d{3} \\d{3}$/.test(c ?? '') && c + ' ' + document.getElementById('detail').textContent.includes('JBSWY3DP'); })()`, 5000);
+      check('the detail view shows the live code, not the key', / false$/.test(liveDetail ?? ''), String(liveDetail));
       await evaluate(tab, `(() => { document.getElementById('new').click(); const f = document.getElementById('editor');
         f.elements.title.value = 'Bad code'; f.elements.totp.value = 'otpauth://hotp/x?secret=JBSWY3DP'; f.requestSubmit(); })()`);
       const refused = await waitFor(tab, "/One-time code/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 5000);
@@ -586,10 +590,18 @@ try {
       const inert = await evaluate(tab, `(() => { const b = [...document.querySelectorAll('#items button.link')].find((x) => x.textContent.startsWith('<img'));
         return !!b && !document.querySelector('#items img, #items b') && window.pwned === undefined; })()`);
       check('markup in an item is shown as text', inert);
-      const hidden = await evaluate(tab, `(() => { [...document.querySelectorAll('#items button.link')].find((x) => x.textContent.startsWith('<img')).click();
+      const hidden = await evaluate(tab, `(() => { [...document.querySelectorAll('#items button.link')].find((x) => x.textContent.startsWith('<img')).click(); document.getElementById('detail-edit').click();
         const f = document.getElementById('editor'); const r = [f.elements.password.type, f.elements.totp.type].join(' ');
         document.getElementById('cancel').click(); return r; })()`);
       check('secrets are hidden in the editor', hidden === 'password password', hidden);
+      // The detail view: markup stays text, and a secret is not in the page until the user shows it ([FLD-4]).
+      const detail = await evaluate(tab, `(() => { [...document.querySelectorAll('#items button.link')].find((x) => x.textContent.startsWith('<img')).click();
+        const d = document.getElementById('detail'); const before = d.textContent.includes('hunter2');
+        const markup = !!d.querySelector('img, b') || window.pwned !== undefined;
+        const show = [...d.querySelectorAll('button')].find((b) => b.textContent === 'Show password'); show.click();
+        const after = d.textContent.includes('hunter2'); show.click(); const again = d.textContent.includes('hunter2');
+        return [!d.hidden, before, markup, after, again].join(' '); })()`);
+      check('the detail view shows markup as text and a secret only when shown', detail === 'true false false true false', detail);
 
       // The fill function on a login form ([CLI-5]): checks the origin, fills the visible fields.
       const { fillPage } = await import('../src/autofill.js');
