@@ -35,10 +35,19 @@ class RootpassAutofillService : AutofillService() {
         }
         val response = FillResponse.Builder()
         var n = 0
+        // An app's logins are offered by match only for websites bound to it by Digital Asset Links (AR-P15); an
+        // unknown app is checked in the background, for its next request.
+        val appOrigins = if (target.webOrigin != null) emptyList() else AssetLinks.cached(Vault.db, this, target.packageName) ?: run {
+            val pkg = target.packageName
+            Thread { AssetLinks.verify(Vault.db, applicationContext, pkg) }.start()
+            emptyList()
+        }
         if (Vault.unlocked) {
             for (type in target.types) {
                 val offered = Vault.items.filterValues { it.optString("type") == type }
-                    .filterValues { type != "login" || Items.fillsOrigin(it, target.webOrigin) }
+                    .filterValues {
+                        type != "login" || Items.fillsOrigin(it, target.webOrigin) || appOrigins.any { o -> Items.fillsOrigin(it, o) }
+                    }
                     .entries.sortedWith { a, b -> Items.order.compare(a.value, b.value) }.take(5)
                 for ((id, item) in offered) {
                     response.addDataset(dataset(this, target, type, presentation(Items.title(item), AutofillActivity.subtitle(item)), id, n++))
@@ -60,7 +69,12 @@ class RootpassAutofillService : AutofillService() {
 
     override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) {
         Vault.init(this)
-        val captured = Save.capture(request.fillContexts.map { it.structure }) { pkg -> installedSigners(this, pkg) }
+        var captured = Save.capture(request.fillContexts.map { it.structure }) { pkg -> installedSigners(this, pkg) }
+        // An app bound to exactly one website by Digital Asset Links saves its login with that address.
+        if (captured != null && captured.origin == null) {
+            val bound = AssetLinks.cached(Vault.db, this, captured.packageName).orEmpty()
+            if (bound.size == 1) captured = Captured(captured.packageName, bound[0], captured.username, captured.password)
+        }
         if (captured == null || captured.packageName == packageName) {
             callback.onSuccess()
             return

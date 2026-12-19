@@ -23,6 +23,11 @@
         <package android:name="com.vivaldi.browser" />
         <package android:name="com.duckduckgo.mobile.android" />
         <package android:name="app.vanadium.browser" />
+        <!-- Apps with a launcher icon, to read their signers and asset statements for Digital Asset Links (AR-P15). -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
     <!-- No backup: the device half and the cached R must stay on this phone ([DEV-1]). -->
