@@ -16,6 +16,8 @@ import android.os.PersistableBundle
 class RootpassApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        // The e2e build type talks to dev hosts over http on 127.0.0.1; every other build allows https only.
+        if (BuildConfig.E2E) Http.loopbackForTests = true
         Vault.init(this)
         registerReceiver(
             object : BroadcastReceiver() {

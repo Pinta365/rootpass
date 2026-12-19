@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The e2e build type only (instrumented end-to-end tests against local dev hosts through adb reverse); never shipped. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application
+        android:networkSecurityConfig="@xml/e2e_network"
+        tools:replace="android:usesCleartextTraffic"
+        android:usesCleartextTraffic="false" />
+</manifest>

@@ -17,6 +17,7 @@ android {
         versionCode = System.getenv("ROOTPASS_VERSION_CODE")?.toIntOrNull() ?: 1
         versionName = "0.1.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("boolean", "E2E", "false")
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
@@ -35,6 +36,8 @@ android {
         }
     }
 
+    // Instrumented tests run on the e2e build type with -Pe2e (CI job android-device); unit tests stay on debug.
+    testBuildType = if (project.hasProperty("e2e")) "e2e" else "debug"
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
@@ -43,6 +46,14 @@ android {
         release {
             isMinifyEnabled = false
             if (signing != null) signingConfig = signing
+        }
+        // Instrumented end-to-end tests only (CI job android-device): http to dev hosts on 127.0.0.1 through adb
+        // reverse. Never uploaded or shipped; its own package, so it never touches a real install.
+        create("e2e") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".e2e"
+            buildConfigField("boolean", "E2E", "true")
+            matchingFallbacks += listOf("debug")
         }
     }
 

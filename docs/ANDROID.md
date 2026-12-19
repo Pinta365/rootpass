@@ -25,7 +25,10 @@ sh scripts/build-rust.sh                   # the core for arm64 and x86_64, and 
 `ROOTPASS_TEST_IDENTITY` (the output of `cargo run -p rootpass-ffi --example test_identity`) are set, as CI does.
 
 Instrumented tests (`app/src/androidTest`) run on an emulator or a phone with a screen-lock PIN of `1234`:
-`./gradlew connectedDebugAndroidTest`. They check the core through JNA on the device, direct sync's WebRTC between two WebViews, the Keystore key behind `D`
+`./gradlew -Pe2e connectedE2eAndroidTest`. The `e2e` build type (package `guru.k56.rootpass.e2e`, never shipped) also
+allows http to `127.0.0.1`, so `EndToEndTest` can set up, unlock, save and sync against a rootcard dev host and
+rootpassd forwarded with `adb reverse` (instrumentation arguments `rootcardHost`, `rootcardHandle`,
+`rootcardPassword`, `rootpassServer`; skipped without them). They check the core through JNA on the device, direct sync's WebRTC between two WebViews, the Keystore key behind `D`
 ([DEV-4]: no export, user verification for every use, the system prompt answered with the PIN) and the setup screen.
 CI's job `android-device` runs them on an API 36 x86_64 emulator. With another PIN only the prompt test fails.
 
