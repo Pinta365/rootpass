@@ -22,7 +22,7 @@ Settled design decisions. The roadmap and open work are the [GitHub issues](http
 | Unlock default | Everyday mode; strict mode is the user's choice (SPEC §17 question 1, 2026-12-19) |
 | Re-entry interval | 30 days by default and at most; the user may only shorten it ([UNL-3], 2026-12-19) |
 | Concurrent edits | The later edit wins; the other is kept as a visibly marked conflict copy ([CLI-8], [FLD-6], 2026-12-18) |
-| Site matching | No implicit www rule; `site` is `origin` until a Public Suffix List ships ([ITM-4], 2026-12-19) |
+| Site matching | No implicit www rule: `www.example.com` and `example.com` are different origins; `site` is `origin` until a Public Suffix List ships; at most 32 addresses per login ([ITM-4], 2026-12-19) |
 | Android package | `guru.k56.rootpass`, own RSA 4096 signing key (docs/ANDROID.md) |
 
 ## Known gaps
