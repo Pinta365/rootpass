@@ -150,51 +150,71 @@ fn fixed<const N: usize>(m: &Map, k: &str) -> rootpass::Result<[u8; N]> {
     Ok(base64url_decode_fixed::<N>(text(m, k)?)?)
 }
 
+fn identity_to_value(account: &str, id: &Identity) -> Value {
+    let devices: Vec<Value> = id
+        .devices
+        .iter()
+        .map(|(d, k)| {
+            Map::new()
+                .with("id", base64url_encode(d))
+                .with("auth", format_key(KeyType::Ed25519, k))
+                .into()
+        })
+        .collect();
+    let stores: Vec<Value> = id
+        .stores
+        .values()
+        .map(|s| {
+            Map::new()
+                .with(
+                    "head",
+                    rootcard::json::parse_json(&s.head.to_bytes()).unwrap_or_else(|_| Map::new().into()),
+                )
+                .with("epochs", s.epochs.iter().map(EpochRecord::to_value).collect::<Vec<_>>())
+                .with(
+                    "records",
+                    s.records.values().map(|r| r.to_map().into()).collect::<Vec<Value>>(),
+                )
+                .into()
+        })
+        .collect();
+    Map::new()
+        .with("account", account)
+        .with("log", id.log.clone())
+        .with("instance", base64url_encode(&id.instance))
+        .with("devices", devices)
+        .with("stores", stores)
+        .with("mode", id.mode.name())
+        .into()
+}
+
 impl State {
     /// The durable part as JSON: identities with their logs, devices and stores.
     pub fn to_value(&self) -> Value {
-        let ids: Vec<Value> = self
-            .identities
-            .iter()
-            .map(|(account, id)| {
-                let devices: Vec<Value> = id
-                    .devices
-                    .iter()
-                    .map(|(d, k)| {
-                        Map::new()
-                            .with("id", base64url_encode(d))
-                            .with("auth", format_key(KeyType::Ed25519, k))
-                            .into()
-                    })
-                    .collect();
-                let stores: Vec<Value> = id
-                    .stores
-                    .values()
-                    .map(|s| {
-                        Map::new()
-                            .with(
-                                "head",
-                                rootcard::json::parse_json(&s.head.to_bytes()).unwrap_or_else(|_| Map::new().into()),
-                            )
-                            .with("epochs", s.epochs.iter().map(EpochRecord::to_value).collect::<Vec<_>>())
-                            .with(
-                                "records",
-                                s.records.values().map(|r| r.to_map().into()).collect::<Vec<Value>>(),
-                            )
-                            .into()
-                    })
-                    .collect();
-                Map::new()
-                    .with("account", account.as_str())
-                    .with("log", id.log.clone())
-                    .with("instance", base64url_encode(&id.instance))
-                    .with("devices", devices)
-                    .with("stores", stores)
-                    .with("mode", id.mode.name())
-                    .into()
-            })
-            .collect();
+        let ids: Vec<Value> = self.identities.iter().map(|(a, id)| identity_to_value(a, id)).collect();
         Map::new().with("v", 1i64).with("identities", ids).into()
+    }
+
+    /// One identity as a file of its own ([SRV-19]): `{ "v": 1, "identities": [ … ] }` with that identity only, so a
+    /// directory of them reads like one state file per identity.
+    pub fn identity_value(&self, account: &str) -> Option<Value> {
+        let id = self.identities.get(account)?;
+        Some(
+            Map::new()
+                .with("v", 1i64)
+                .with("identities", vec![identity_to_value(account, id)])
+                .into(),
+        )
+    }
+
+    /// Add the identities of a state file (or of one identity's file) to this state. → `bad_field` on a duplicate
+    pub fn merge_value(&mut self, v: &Value) -> rootpass::Result<()> {
+        for (account, id) in State::from_value(v)?.identities {
+            if self.identities.insert(account, id).is_some() {
+                return Err(bad());
+            }
+        }
+        Ok(())
     }
 
     /// Load the durable part. Heads and records are parsed again; logs were verified when they were stored.

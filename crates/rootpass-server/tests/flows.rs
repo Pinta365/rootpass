@@ -681,3 +681,50 @@ fn signals() {
     assert_eq!(str_of(&servers[0], "urls"), "stun:stun.example:3478");
     assert_eq!(t.call("GET", "/v0/ice", None, None).0, 401);
 }
+
+/// [SRV-19]: the server names the identities a request touched, each identity's file loads on its own, the files
+/// together give the whole state back, and a forgotten identity is named so that its file goes.
+#[test]
+fn per_identity_files() {
+    let mut t = T::new(b"server-per-identity");
+    let one = identity(&mut t.rng);
+    let two = identity(&mut t.rng);
+    let (d1, _) = device(&mut t.rng, &one.account);
+    let (d2, _) = device(&mut t.rng, &two.account);
+    let (_, v) = t.register(&one, &d1);
+    let token = str_of(&v, "token").to_string();
+    t.register(&two, &d2);
+    let mut touched = t.server.take_touched();
+    touched.sort();
+    let mut both = vec![one.account.clone(), two.account.clone()];
+    both.sort();
+    assert_eq!(touched, both);
+    assert!(t.server.take_touched().is_empty());
+
+    // A store write touches only its own identity.
+    let store = OpenStore::create(&one.account, "Personal", &d1, "Laptop", false, None, T0, &mut t.rng).unwrap();
+    let path = format!("/v0/stores/{}", base64url_encode(&store.head().store));
+    assert_eq!(t.call("PUT", &path, Some(&token), Some(put_body(&store, &[]))).0, 200);
+    assert_eq!(t.server.take_touched(), vec![one.account.clone()]);
+
+    // The files of each identity add up to the whole state; a duplicate is refused.
+    let mut merged = State::default();
+    for account in &both {
+        let file = t.server.state.identity_value(account).unwrap();
+        let alone = State::from_value(&file).unwrap();
+        assert_eq!(alone.identities.len(), 1);
+        merged.merge_value(&file).unwrap();
+    }
+    assert_eq!(canonical(&merged.to_value()), canonical(&t.server.state.to_value()));
+    let again = t.server.state.identity_value(&one.account).unwrap();
+    assert!(merged.merge_value(&again).is_err());
+    assert!(t.server.state.identity_value("nobody").is_none());
+
+    // Forgetting names the identity, which then has no file.
+    let c = t.challenge(&one.account);
+    let proof = prove(&one.state, ProofBy::Account, &one.seed, &c, ORIGIN).unwrap();
+    let body: Value = Map::new().with("log", one.log.clone()).with("proof", proof).into();
+    assert_eq!(t.call("POST", "/v0/forget", Some(&token), Some(body)).0, 200);
+    assert!(t.server.take_touched().contains(&one.account));
+    assert!(t.server.state.identity_value(&one.account).is_none());
+}

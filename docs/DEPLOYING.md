@@ -25,7 +25,7 @@ After=network.target
 [Service]
 Environment=ROOTPASSD_URL=https://pass.56k.guru
 Environment=ROOTPASSD_PORT=8788
-Environment=ROOTPASSD_DATA=/var/lib/rootpassd/state.json
+Environment=ROOTPASSD_DATA=/var/lib/rootpassd/
 Environment=ROOTPASSD_TRUST_PROXY=1
 # Optional, for direct sync between networks ([SRV-18]): STUN and TURN servers as a JSON array.
 #Environment=ROOTPASSD_ICE=[{"urls":"stun:turn.example.com:3478"},{"urls":"turn:turn.example.com:3478","username":"rootpass","credential":"…"}]
@@ -42,8 +42,12 @@ Restart=on-failure
 WantedBy=multi-user.target
 ```
 
-`ROOTPASSD_DATA` is rewritten whole and atomically on every change; back it up like any database. It holds rootcard
-logs, device public keys and ciphertext, no secrets. Sessions live in memory: a restart signs devices out, and they sign
+`ROOTPASSD_DATA` ending in `/` (or naming an existing directory) keeps one file per identity, `<account id>.json`; a
+change rewrites only that identity's file, atomically and synced to disk, and forgetting an identity deletes its file
+([SRV-19]). Any other path is a single state file rewritten whole on every change, which suits only small servers. To
+move from a single file, stop rootpassd, run `rootpassd split <state file> <new empty directory>`, point
+`ROOTPASSD_DATA` at the directory (with a trailing `/`) and start it again. Back the directory up like any database.
+It holds rootcard logs, device public keys and ciphertext, no secrets. Sessions live in memory: a restart signs devices out, and they sign
 in again with their device key on the next sync.
 
 ## TLS proxy (Caddy)

@@ -89,7 +89,7 @@ jobs:
       - name: Start the hosts and create a test identity
         run: |
           rootcard/target/debug/examples/host > "$RUNNER_TEMP/host.log" 2>&1 &
-          ROOTPASSD_PORT=8799 target/debug/rootpassd > "$RUNNER_TEMP/rootpassd.log" 2>&1 &
+          ROOTPASSD_PORT=8799 ROOTPASSD_DATA="$RUNNER_TEMP/rootpassd/" target/debug/rootpassd > "$RUNNER_TEMP/rootpassd.log" 2>&1 &
           for i in $(seq 1 30); do
             curl -fsS -o /dev/null http://127.0.0.1:8787/.well-known/rootcard && curl -sS -o /dev/null http://127.0.0.1:8799/ && break
             sleep 1

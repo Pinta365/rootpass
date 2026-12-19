@@ -570,6 +570,12 @@ THREAT_MODEL.md AR-P2.
   401 `unauthorized`, 404 `not_found`, 409 `stale` and `fork`, 409 `direct` (a head write in direct mode) and
   `not_empty` ([SRV-16]), 413 `too_large`, 429 `rate_limited`, 507 `quota` (more than the server's per-identity limit of
   stores or bytes).
+- **[SRV-19]** **Durable state.** The server keeps each identity's log, devices, mode, stores, epochs and records durably
+  and makes a change durable before it answers; sessions, challenges, mailboxes and signals may live in memory only. A
+  server that serves many identities keeps them apart, so that a change rewrites only the identity it touched and
+  forgetting ([SRV-9]) removes that identity's data. If a change cannot be made durable the server stops instead of
+  answering as if it were. *Rationale:* rewriting every identity on each write grows with the user count and puts all
+  of them at risk from one torn write.
 
 ### 11.5 Direct sync
 

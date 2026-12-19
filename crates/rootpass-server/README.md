@@ -8,5 +8,5 @@ The library is framework independent: [`http::route`] maps a request to a respon
 parameters. `rootpassd` wires it to a minimal HTTP/1.1 server on the standard library; run it behind a TLS proxy.
 
 ```text
-ROOTPASSD_URL=https://sync.example.com ROOTPASSD_PORT=8788 ROOTPASSD_DATA=/var/lib/rootpassd/state.json rootpassd
+ROOTPASSD_URL=https://sync.example.com ROOTPASSD_PORT=8788 ROOTPASSD_DATA=/var/lib/rootpassd/ rootpassd
 ```

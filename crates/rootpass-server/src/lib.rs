@@ -158,6 +158,8 @@ pub struct Server {
     pub config: Config,
     /// The state; persist it after a change.
     pub state: State,
+    /// Identities whose durable state may have changed since [`Server::take_touched`] ([SRV-19]).
+    touched: std::collections::BTreeSet<String>,
 }
 
 fn obj(v: &Value) -> ApiResult<&Map> {
@@ -195,7 +197,22 @@ fn value_of(bytes: &[u8]) -> Value {
 impl Server {
     /// A server over `state`.
     pub fn new(config: Config, state: State) -> Server {
-        Server { config, state }
+        Server {
+            config,
+            state,
+            touched: Default::default(),
+        }
+    }
+
+    /// The identities whose durable state may have changed since the last call, so that an application that stores
+    /// identities apart writes only those ([SRV-19]). An identity that no longer exists was forgotten.
+    pub fn take_touched(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.touched).into_iter().collect()
+    }
+
+    /// Mark identities as changed, so that the next [`Server::take_touched`] names them (to write them all out).
+    pub fn touch(&mut self, accounts: &[String]) {
+        self.touched.extend(accounts.iter().cloned());
     }
 
     fn options(&self, now: i64) -> VerifyOptions {
@@ -290,6 +307,7 @@ impl Server {
             .as_ref()
             .map(|i| i.hash)
             .ok_or(rootcard::Error::NoInstance)?;
+        self.touched.insert(account.clone());
         let id = self
             .state
             .identities
@@ -343,6 +361,7 @@ impl Server {
         let account = self.check_proof(m, now)?;
         if let Some(id) = self.state.identities.get_mut(&account) {
             id.devices.insert(device, auth);
+            self.touched.insert(account.clone());
         }
         Ok(self.open_session(&account, device, now, random))
     }
@@ -392,6 +411,7 @@ impl Server {
     }
 
     fn identity(&mut self, auth: &Auth) -> ApiResult<&mut Identity> {
+        self.touched.insert(auth.account.clone());
         self.state.identities.get_mut(&auth.account).ok_or(UNAUTHORIZED)
     }
 
@@ -639,6 +659,7 @@ impl Server {
             return Err(UNAUTHORIZED);
         }
         self.state.identities.remove(&account);
+        self.touched.insert(account.clone());
         self.state.sessions.retain(|_, s| s.account != account);
         self.state.mailboxes.retain(|(a, _), _| *a != account);
         self.state.signals.retain(|(a, _), _| *a != account);
