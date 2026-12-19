@@ -113,16 +113,17 @@ class ItemsTest {
 
     @Test
     fun searchSortAndConflicts() {
-        val a = login("https://mail.example.com").put("favorite", true)
-        a.getJSONObject("fields").put("title", "b")
-        val b = login("https://x.org")
-        b.getJSONObject("fields").put("title", "a")
+        // An old favorite flag no longer changes the order.
+        val a = login("https://mail.example.com")
+        a.getJSONObject("fields").put("title", "a")
+        val b = login("https://x.org").put("favorite", true)
+        b.getJSONObject("fields").put("title", "B")
         assertTrue(Items.matches(a, "MAIL.example"))
         assertFalse(Items.matches(b, "mail"))
         assertEquals(listOf(a, b), listOf(b, a).sortedWith(Items.order))
-        val copy = Items.conflictCopy(b, "id1")
+        val copy = Items.conflictCopy(a, "id1")
         assertTrue(Items.isConflict(copy))
-        assertFalse(Items.isConflict(b))
+        assertFalse(Items.isConflict(a))
         assertEquals("id1", copy.getJSONObject("fields").getJSONObject("conflict").getString("of"))
     }
 
@@ -139,26 +140,30 @@ class ItemsTest {
         assertEquals(listOf<Byte>(0xfb.toByte(), 0xff.toByte()), unb64("-_8").toList())
     }
 
-    /** [FLD-3]: custom fields are added, kept, marked secret and checked; [FLD-8]: folder and favorite. */
+    /** [FLD-3]: custom fields are added, kept, marked secret and checked; [FLD-8]: folders; an old favorite flag is kept but not used. */
     @Test
-    fun customFieldsFoldersAndFavorites() {
+    fun customFieldsAndFolders() {
         val rows = listOf(Items.Custom(" PIN ", "1234", true), Items.Custom("", ""), Items.Custom("Note", "x"))
-        val item = Items.build("login", mapOf("title" to "Bank"), 100, null, rows, Items.Place("F1", true))
+        val item = Items.build("login", mapOf("title" to "Bank"), 100, null, rows, Items.Place("F1"))
         val c = item.getJSONObject("fields").getJSONArray("custom")
         assertEquals(2, c.length())
         assertEquals("PIN", c.getJSONObject(0).getString("name"))
         assertTrue(c.getJSONObject(0).getBoolean("secret"))
         assertFalse(c.getJSONObject(1).has("secret"))
         assertEquals("F1", item.getString("folder"))
-        assertTrue(item.getBoolean("favorite"))
+        assertFalse(item.has("favorite"))
         assertEquals(rows.filter { it.name.isNotEmpty() }.map { it.copy(name = it.name.trim()) }, Items.customFields(item))
-        // Kept when not given; replaced (here removed) when given; a dropped folder and favorite are removed.
+        // Kept when not given; replaced (here removed) when given; a dropped folder is removed.
         val kept = Items.build("login", mapOf("title" to "Bank"), 200, item)
         assertEquals(2, kept.getJSONObject("fields").getJSONArray("custom").length())
-        val cleared = Items.build("login", mapOf("title" to "Bank"), 300, item, emptyList(), Items.Place("", false))
+        val cleared = Items.build("login", mapOf("title" to "Bank"), 300, item, emptyList(), Items.Place(""))
         assertFalse(cleared.getJSONObject("fields").has("custom"))
-        assertFalse(cleared.has("folder") || cleared.has("favorite"))
-        assertTrue(Items.inFilter(item, "favorites") && Items.inFilter(item, "F1") && !Items.inFilter(item, "F2") && Items.inFilter(item, null))
+        assertFalse(cleared.has("folder"))
+        assertTrue(Items.inFilter(item, "F1") && !Items.inFilter(item, "F2") && Items.inFilter(item, null))
+        // An old favorite flag is not an error: it is kept as an unknown field ([FLD-1]) and selects nothing.
+        val old = JSONObject(item.toString()).put("favorite", true)
+        assertTrue(Items.build("login", mapOf("title" to "Bank"), 400, old, null, Items.Place("F1")).getBoolean("favorite"))
+        assertFalse(Items.inFilter(old, "favorites"))
         for (bad in listOf(listOf(Items.Custom("", "value")), listOf(Items.Custom("x".repeat(257), "")), List(65) { Items.Custom("n$it", "v") })) {
             try {
                 Items.build("login", mapOf("title" to "T"), 1, null, bad)

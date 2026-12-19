@@ -449,9 +449,9 @@ private fun ItemList(onOpen: (String) -> Unit, onNew: (String) -> Unit, onSettin
     var q by remember { mutableStateOf("") }
     var newType by remember { mutableStateOf(false) }
     var type by remember { mutableStateOf<String?>(null) }
-    var place by remember { mutableStateOf<String?>(null) } // [FLD-8]: "favorites" or a folder id
+    var place by remember { mutableStateOf<String?>(null) } // [FLD-8]: "health" or a folder id
     // A folder removed elsewhere reads as no filter.
-    val active = place?.takeIf { p -> p == "favorites" || p == "health" || Vault.folders.any { it.first == p } }
+    val active = place?.takeIf { p -> p == "health" || Vault.folders.any { it.first == p } }
     // [FLD-9]: weak, reused and old passwords, computed here from the items on this phone.
     val health = remember(Vault.items) { Health.of(Vault.items, now()) }
     val shown = Vault.items.entries
@@ -469,12 +469,11 @@ private fun ItemList(onOpen: (String) -> Unit, onNew: (String) -> Unit, onSettin
                 TextButton(onClick = { autoUnlock = false; Vault.lock() }) { Text("Lock") }
             }
             Field("Search", q, { q = it }, last = true)
-            if (Vault.folders.isNotEmpty() || health.isNotEmpty() || Vault.items.values.any { it.optBoolean("favorite") }) {
+            if (Vault.folders.isNotEmpty() || health.isNotEmpty()) {
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (health.isNotEmpty()) {
                         FilterChip(active == "health", { place = if (active == "health") null else "health" }, label = { Text("Password health (${health.size})") })
                     }
-                    FilterChip(active == "favorites", { place = if (active == "favorites") null else "favorites" }, label = { Text("★ Favorites") })
                     for ((fid, name) in Vault.folders) FilterChip(active == fid, { place = if (active == fid) null else fid }, label = { Text(name) })
                 }
             }
@@ -507,7 +506,7 @@ private fun ItemList(onOpen: (String) -> Unit, onNew: (String) -> Unit, onSettin
                                 // [FLD-6]: a conflict copy carries a visible mark until it is deleted or edited.
                                 Text("Conflict copy", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
                             }
-                            Text((if (item.optBoolean("favorite")) "★ " else "") + Items.title(item), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1)
+                            Text(Items.title(item), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1)
                             val sub = f.optString("username").ifEmpty { f.optString("fingerprint") }.ifEmpty { Items.TYPES[item.optString("type")]?.label ?: "" }
                             Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                             if (active == "health") {
@@ -563,10 +562,9 @@ private fun Editor(id: String?, type: String, close: () -> Unit) {
         androidx.compose.runtime.mutableStateMapOf<String, String>().apply { putAll(m) }
     }
     val revealed = remember(id) { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
-    // [FLD-3]: custom fields; [FLD-8]: folder (a folder no longer in the body reads as none) and favorite.
+    // [FLD-3]: custom fields; [FLD-8]: folder (a folder no longer in the body reads as none).
     val custom = remember(id) { androidx.compose.runtime.mutableStateListOf<Items.Custom>().apply { addAll(Items.customFields(item)) } }
     var folder by remember(id) { mutableStateOf(item?.optString("folder")?.takeIf { f -> Vault.folders.any { it.first == f } } ?: "") }
-    var favorite by remember(id) { mutableStateOf(item?.optBoolean("favorite") == true) }
     var status by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     var urlError by remember { mutableStateOf("") }
@@ -599,7 +597,7 @@ private fun Editor(id: String?, type: String, close: () -> Unit) {
                         }
                     }
                 }
-                val built = Items.build(type, v, now(), item, custom.toList(), Items.Place(folder, favorite))
+                val built = Items.build(type, v, now(), item, custom.toList(), Items.Place(folder))
                 Vault.put(id, built)
                 Vault.status = "Saved."
                 close()
@@ -705,10 +703,6 @@ private fun Editor(id: String?, type: String, close: () -> Unit) {
         }
         if (custom.size < Items.CUSTOM_MAX) {
             TextButton(onClick = { custom.add(Items.Custom("", "")) }) { Text("Add field") }
-        }
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Favorite", Modifier.weight(1f))
-            Switch(favorite, { favorite = it })
         }
         if (Vault.folders.isNotEmpty()) {
             Text("Folder", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
@@ -1059,63 +1053,6 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
             }
         }
 
-        val shown = newKit
-        if (shown != null) {
-            KitConfirm(shown, title = "Your new emergency kit", failed = "Could not replace the kit", cancel = {
-                shown.wipe()
-                newKit = null
-            }) {
-                newKit = null
-                status = "Putting the new kit in place…"
-                error = ""
-                scope.launch {
-                    try {
-                        Vault.replaceKit(shown)
-                        status = "The new kit is in place and the store has a new key. Destroy the old kit."
-                    } catch (e: Exception) {
-                        status = ""
-                        error = "Could not replace the kit: ${friendly(e)}"
-                    }
-                }
-            }
-        } else {
-            SectionCard("Emergency kit") {
-                Text("Lost or exposed your kit? Make a new one. The store gets a new key, so the old kit opens nothing saved from now on.")
-                Field("rootcard password", kitPassword, { kitPassword = it }, secret = true, last = true)
-                PrimaryButton("Make a new kit", enabled = kitPassword.isNotEmpty(), busy = kitBusy, onClick = {
-                    val pw = kitPassword
-                    kitPassword = ""
-                    kitBusy = true
-                    error = ""
-                    scope.launch {
-                        try {
-                            newKit = Vault.newKit(pw)
-                        } catch (e: Exception) {
-                            error = "Could not make a new kit: ${friendly(e)}"
-                        } finally {
-                            kitBusy = false
-                        }
-                    }
-                })
-                TextButton(onClick = {
-                    // Two taps instead of a modal dialog.
-                    if (!confirmKey) {
-                        confirmKey = true
-                        return@TextButton
-                    }
-                    confirmKey = false
-                    scope.launch {
-                        try {
-                            Vault.newStoreKey()
-                            status = "The store key was changed."
-                        } catch (e: Exception) {
-                            error = "Could not change the key: ${friendly(e)}"
-                        }
-                    }
-                }) { Text(if (confirmKey) "Tap again for a new store key" else "New store key") }
-            }
-        }
-
         SectionCard("Folders") {
             if (Vault.folders.isEmpty()) Text("Group items in folders. Removing a folder keeps its items.")
             for ((fid, name) in Vault.folders) {
@@ -1235,6 +1172,63 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
                 }) { Text("Turn on autofill") }
             }
         }
+        val shown = newKit
+        if (shown != null) {
+            KitConfirm(shown, title = "Your new emergency kit", failed = "Could not replace the kit", cancel = {
+                shown.wipe()
+                newKit = null
+            }) {
+                newKit = null
+                status = "Putting the new kit in place…"
+                error = ""
+                scope.launch {
+                    try {
+                        Vault.replaceKit(shown)
+                        status = "The new kit is in place and the store has a new key. Destroy the old kit."
+                    } catch (e: Exception) {
+                        status = ""
+                        error = "Could not replace the kit: ${friendly(e)}"
+                    }
+                }
+            }
+        } else {
+            SectionCard("Emergency kit") {
+                Text("Lost or exposed your kit? Make a new one. The store gets a new key, so the old kit opens nothing saved from now on.")
+                Field("rootcard password", kitPassword, { kitPassword = it }, secret = true, last = true)
+                PrimaryButton("Make a new kit", enabled = kitPassword.isNotEmpty(), busy = kitBusy, onClick = {
+                    val pw = kitPassword
+                    kitPassword = ""
+                    kitBusy = true
+                    error = ""
+                    scope.launch {
+                        try {
+                            newKit = Vault.newKit(pw)
+                        } catch (e: Exception) {
+                            error = "Could not make a new kit: ${friendly(e)}"
+                        } finally {
+                            kitBusy = false
+                        }
+                    }
+                })
+                TextButton(onClick = {
+                    // Two taps instead of a modal dialog.
+                    if (!confirmKey) {
+                        confirmKey = true
+                        return@TextButton
+                    }
+                    confirmKey = false
+                    scope.launch {
+                        try {
+                            Vault.newStoreKey()
+                            status = "The store key was changed."
+                        } catch (e: Exception) {
+                            error = "Could not change the key: ${friendly(e)}"
+                        }
+                    }
+                }) { Text(if (confirmKey) "Tap again for a new store key" else "New store key") }
+            }
+        }
+
         Spacer(Modifier.height(24.dp))
         Text("Rootpass ${BuildConfig.VERSION_NAME} · test build", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)

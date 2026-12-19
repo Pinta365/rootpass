@@ -136,8 +136,8 @@ object Items {
     /** A custom field ([FLD-3]). */
     data class Custom(val name: String, val value: String, val secret: Boolean = false)
 
-    /** Where an item is listed ([FLD-8]): a folder id from the body or empty, and the favorite mark. */
-    data class Place(val folder: String, val favorite: Boolean)
+    /** Where an item is listed ([FLD-8]): a folder id from the body or empty. An old `favorite` flag is ignored. */
+    data class Place(val folder: String)
 
     const val CUSTOM_MAX = 64
     const val CUSTOM_NAME_MAX = 256
@@ -168,17 +168,13 @@ object Items {
         return out
     }
 
-    /** Whether an item is in the list filter: null for all, "favorites", or a folder id ([FLD-8]). */
-    fun inFilter(item: JSONObject, filter: String?): Boolean = when (filter) {
-        null -> true
-        "favorites" -> item.optBoolean("favorite")
-        else -> item.optString("folder") == filter
-    }
+    /** Whether an item is in the list filter: null for all, or a folder id ([FLD-8]). */
+    fun inFilter(item: JSONObject, filter: String?): Boolean = filter == null || item.optString("folder") == filter
 
     /**
      * Build the item to save from form values. `previous` is the decrypted item when editing: its unknown fields and
      * `created` are kept ([FLD-1], [FLD-5]). `custom`, if given, replaces the custom fields ([FLD-3]); `place`, if
-     * given, sets `folder` and `favorite` ([FLD-8]). Throws [Invalid] with a user-facing message.
+     * given, sets `folder` ([FLD-8]); an old `favorite` flag is kept as an unknown field. Throws [Invalid] with a user-facing message.
      */
     fun build(
         type: String,
@@ -250,9 +246,7 @@ object Items {
             .put("modified", now).put("fields", fields)
         if (place != null) {
             item.remove("folder")
-            item.remove("favorite")
             if (place.folder.isNotEmpty()) item.put("folder", place.folder)
-            if (place.favorite) item.put("favorite", true)
         }
         return item
     }
@@ -275,9 +269,8 @@ object Items {
         return hay.any { it.lowercase().contains(needle) }
     }
 
-    /** Sort order: favorites first, then title. */
-    val order: Comparator<JSONObject> = compareBy<JSONObject> { if (it.optBoolean("favorite")) 0 else 1 }
-        .thenBy(String.CASE_INSENSITIVE_ORDER) { fields(it).optString("title") }
+    /** Sort order: by title. */
+    val order: Comparator<JSONObject> = compareBy(String.CASE_INSENSITIVE_ORDER) { fields(it).optString("title") }
 
     /** A conflict copy of the losing version `item` of item `of` ([FLD-6], [CLI-8]). */
     fun conflictCopy(item: JSONObject, of: String): JSONObject {
