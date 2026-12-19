@@ -136,7 +136,7 @@ object Items {
     /** A custom field ([FLD-3]). */
     data class Custom(val name: String, val value: String, val secret: Boolean = false)
 
-    /** Where an item is listed ([FLD-8]): a folder id from the body or empty. An old `favorite` flag is ignored. */
+    /** Where an item is listed ([FLD-8]): a folder id from the body or empty. */
     data class Place(val folder: String)
 
     const val CUSTOM_MAX = 64
@@ -174,7 +174,7 @@ object Items {
     /**
      * Build the item to save from form values. `previous` is the decrypted item when editing: its unknown fields and
      * `created` are kept ([FLD-1], [FLD-5]). `custom`, if given, replaces the custom fields ([FLD-3]); `place`, if
-     * given, sets `folder` ([FLD-8]); an old `favorite` flag is kept as an unknown field. Throws [Invalid] with a user-facing message.
+     * given, sets `folder` ([FLD-8]); an old `favorite` flag is dropped. Throws [Invalid] with a user-facing message.
      */
     fun build(
         type: String,
@@ -244,6 +244,7 @@ object Items {
         val item = if (previous != null) JSONObject(previous.toString()) else JSONObject()
         item.put("v", 1).put("type", type).put("created", previous?.optLong("created", now) ?: now)
             .put("modified", now).put("fields", fields)
+        item.remove("favorite") // [FLD-8]: an old favorite flag is ignored and dropped on save.
         if (place != null) {
             item.remove("folder")
             if (place.folder.isNotEmpty()) item.put("folder", place.folder)

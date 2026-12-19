@@ -140,7 +140,7 @@ class ItemsTest {
         assertEquals(listOf<Byte>(0xfb.toByte(), 0xff.toByte()), unb64("-_8").toList())
     }
 
-    /** [FLD-3]: custom fields are added, kept, marked secret and checked; [FLD-8]: folders; an old favorite flag is kept but not used. */
+    /** [FLD-3]: custom fields are added, kept, marked secret and checked; [FLD-8]: folders; an old favorite flag is dropped on save. */
     @Test
     fun customFieldsAndFolders() {
         val rows = listOf(Items.Custom(" PIN ", "1234", true), Items.Custom("", ""), Items.Custom("Note", "x"))
@@ -160,9 +160,10 @@ class ItemsTest {
         assertFalse(cleared.getJSONObject("fields").has("custom"))
         assertFalse(cleared.has("folder"))
         assertTrue(Items.inFilter(item, "F1") && !Items.inFilter(item, "F2") && Items.inFilter(item, null))
-        // An old favorite flag is not an error: it is kept as an unknown field ([FLD-1]) and selects nothing.
+        // An old favorite flag is not an error: it selects nothing and is dropped on save, with or without a place.
         val old = JSONObject(item.toString()).put("favorite", true)
-        assertTrue(Items.build("login", mapOf("title" to "Bank"), 400, old, null, Items.Place("F1")).getBoolean("favorite"))
+        assertFalse(Items.build("login", mapOf("title" to "Bank"), 400, old, null, Items.Place("F1")).has("favorite"))
+        assertFalse(Items.build("login", mapOf("title" to "Bank"), 400, old).has("favorite"))
         assertFalse(Items.inFilter(old, "favorites"))
         for (bad in listOf(listOf(Items.Custom("", "value")), listOf(Items.Custom("x".repeat(257), "")), List(65) { Items.Custom("n$it", "v") })) {
             try {
