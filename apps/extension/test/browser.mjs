@@ -661,7 +661,7 @@ try {
       const epoch = () => evaluate(tab, "(async () => { const db = await import('./db.js'); return JSON.parse((await db.all('heads'))[0]).epoch; })()");
       const count = () => evaluate(tab, "document.querySelectorAll('#items li button.link').length");
       const [e0, n0] = [await epoch(), await count()];
-      await evaluate(tab, `(() => { document.getElementById('keys').open = true; const f = document.getElementById('kit-new');
+      await evaluate(tab, `(() => { document.getElementById('advanced').open = true; const f = document.getElementById('kit-new');
         f.password.value = ${JSON.stringify(password)}; f.requestSubmit(); })()`);
       const shown = await waitFor(tab, "!document.getElementById('kit-show').hidden && document.getElementById('kit-code').textContent", 30000);
       check('a new kit is shown', /^RP1-/.test(shown ?? ''), shown ? 'RP1-…' : await evaluate(tab, "document.getElementById('status').textContent"));

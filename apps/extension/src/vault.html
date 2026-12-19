@@ -74,25 +74,6 @@
       <p class="sub">An export file holds your stores encrypted, as the server does. With it, your rootcard password and
         your emergency kit you can recover everything, even without a server.</p>
       <button type="button" id="export">Download export file</button>
-      <h3>Unencrypted export</h3>
-      <p class="sub">To move to another password manager. The file holds every password in the clear: anyone who gets it
-        can read them. Import it right away and then delete it.</p>
-      <form id="plain-export">
-        <label>Format <select name="format">
-          <option value="bitwarden-json">Bitwarden JSON (every item type)</option>
-          <option value="bitwarden-csv">Bitwarden CSV (logins and notes only)</option>
-        </select></label>
-        <label>rootcard password <input name="password" type="password" autocomplete="current-password" required></label>
-        <label><input name="understood" type="checkbox" required> I understand that this file is not protected</label>
-        <button class="danger">Download unencrypted file</button>
-      </form>
-      <h3>Import from another password manager</h3>
-      <p class="sub">Bitwarden (JSON or CSV), Proton Pass (data.json or CSV), KeePassXC or KeePass (CSV), Chrome, Edge or
-        Firefox (CSV). Use an unencrypted export; KeePass .kdbx files cannot be read, export CSV instead. Imported items
-        are added as new items. A rootpass export file updates this device if it is newer, or brings back items deleted
-        since it was made.</p>
-      <label>Export file <input id="import-file" type="file" accept=".json,.csv,application/json,text/csv"></label>
-      <p id="import-ask" hidden><span id="import-summary"></span> <button type="button" id="import-go">Add them</button></p>
     </details>
     <details id="sync">
       <summary>Sync <span id="sync-state" class="sub"></span></summary>
@@ -119,8 +100,27 @@
           setting up yourself right now. <button type="button" id="enroll-approve">Approve</button></p>
       </form>
     </details>
-    <details id="keys">
-      <summary>Emergency kit and store key</summary>
+    <details id="advanced">
+      <summary>Advanced settings</summary>
+      <h3>Import from another password manager</h3>
+      <p class="sub">Bitwarden (JSON or CSV), Proton Pass (data.json or CSV), KeePassXC or KeePass (CSV), Chrome, Edge or
+        Firefox (CSV). Use an unencrypted export; KeePass .kdbx files cannot be read, export CSV instead. Imported items
+        are added as new items. A rootpass export file updates this device if it is newer, or brings back items deleted
+        since it was made.</p>
+      <label>Export file <input id="import-file" type="file" accept=".json,.csv,application/json,text/csv"></label>
+      <p id="import-ask" hidden><span id="import-summary"></span> <button type="button" id="import-go">Add them</button></p>
+      <h3>Unencrypted export</h3>
+      <p class="sub">To move to another password manager. The file holds every password in the clear: anyone who gets it
+        can read them. Import it right away and then delete it.</p>
+      <form id="plain-export">
+        <label>Format <select name="format">
+          <option value="bitwarden-json">Bitwarden JSON (every item type)</option>
+          <option value="bitwarden-csv">Bitwarden CSV (logins and notes only)</option>
+        </select></label>
+        <label>rootcard password <input name="password" type="password" autocomplete="current-password" required></label>
+        <label><input name="understood" type="checkbox" required> I understand that this file is not protected</label>
+        <button class="danger">Download unencrypted file</button>
+      </form>
       <h3>New emergency kit</h3>
       <p class="sub">Make a new kit if yours is lost or someone may have seen it. The store gets a new key and the old kit
         stops working for everything from now on. You need your rootcard password.</p>
