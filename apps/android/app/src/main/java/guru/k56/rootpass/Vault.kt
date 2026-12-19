@@ -319,6 +319,31 @@ object Vault {
         records = sync.recordsOf(sid)
     }
 
+    /**
+     * After a failed sync, open the store again from the head and records this phone saved, which a sync changes only
+     * once it has succeeded; nothing saved here is lost and the next sync tries again. Locks only if even that fails.
+     * Call with the mutex held. Returns the sync state to show, or null after locking.
+     */
+    private fun reopenSaved(code: String): String? {
+        val dev = device
+        val sid = storeId
+        val head = sid?.let { db.get("heads", it) }
+        if (dev == null || sid == null || head == null) {
+            main.post { lock("Sync failed ($code), so Rootpass locked to be safe. Unlock to try again.") }
+            return null
+        }
+        val fresh = try {
+            Store.open(head, dev)
+        } catch (e: Exception) {
+            main.post { lock("Sync failed ($code), so Rootpass locked to be safe. Unlock to try again.") }
+            return null
+        }
+        store?.let { runCatching { it.erase(); it.destroy() } } // may already be closed by the failed sync
+        store = fresh
+        records = sync.recordsOf(sid)
+        return "Sync failed ($code). Your items on this phone are unchanged; will try again later."
+    }
+
     private fun requireOpen(): Triple<Store, Device, String> {
         val s = store ?: throw IllegalStateException("Locked.")
         val d = device ?: throw IllegalStateException("Locked.")
@@ -668,7 +693,21 @@ object Vault {
 
     private suspend fun setSyncState(s: String) = withContext(Dispatchers.Main) { syncState = s }
 
+    /**
+     * Sync now. Never throws: a sync error is shown as the sync state and never locks or undoes an unlock (an unlock
+     * ends with a sync, and an error there used to lock again right after every unlock).
+     */
     suspend fun runSync() {
+        try {
+            syncOnce()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            setSyncState(syncFailed(e.code()))
+        }
+    }
+
+    private suspend fun syncOnce() {
         val cfg = syncConfig()
         if (cfg == null || !cfg.optBoolean("registered")) {
             setSyncState("")
@@ -726,13 +765,14 @@ object Vault {
                 } catch (e: IllegalStateException) {
                     syncFailed(e.code())
                 } catch (e: CoreException) {
-                    // A core error in the middle of a sync can leave the open store unusable: lock, unlock to retry.
                     if (e.code() == "not_enrolled") {
                         lock("This phone was removed from Rootpass on another device.")
+                        null
                     } else {
-                        lock("Sync failed (${e.code()}), so Rootpass locked to be safe. Unlock to try again.")
+                        // A core error in the middle of a sync can leave the open store unusable: go back to what
+                        // this phone saved. Locking instead would lock again after every unlock while the error lasts.
+                        reopenSaved(e.code())
                     }
-                    null
                 }
             }
         }
@@ -830,8 +870,9 @@ object Vault {
                         else -> throw SyncError("bad_field")
                     }
                 } catch (e: CoreException) {
-                    // A core error after the store was handed over leaves it unusable: lock, and unlock to retry.
-                    main.post { lock("Sync failed (${e.code()}), so Rootpass locked to be safe. Unlock to try again.") }
+                    // A core error after the store was handed over leaves it unusable: go back to what this phone saved.
+                    val msg = reopenSaved(e.code())
+                    if (msg != null) scope.launch { publish(); setSyncState(msg) }
                     throw e
                 }
             }
@@ -885,7 +926,11 @@ object Vault {
         try {
             directOnce(cfg)
         } catch (e: CoreException) {
-            lock("Sync failed (${e.code()}), so Rootpass locked to be safe. Unlock to try again.")
+            val msg = withContext(Dispatchers.IO) { mutex.withLock { reopenSaved(e.code()) } }
+            if (msg != null) {
+                publish()
+                setSyncState(msg)
+            }
         } finally {
             directRunning = false
         }
