@@ -32,6 +32,9 @@ import guru.k56.rootpass.core.enrollmentMailbox
 import guru.k56.rootpass.core.enrollmentOpen
 import guru.k56.rootpass.core.exportBuild
 import guru.k56.rootpass.core.importParse
+import guru.k56.rootpass.core.exportParse
+import guru.k56.rootpass.core.exportPlain
+import guru.k56.rootpass.core.verifyHead
 import guru.k56.rootpass.core.kitBox
 import guru.k56.rootpass.core.kitGenerate
 import guru.k56.rootpass.core.seedCacheOpen
@@ -345,6 +348,117 @@ object Vault {
         publish()
         scheduleSync()
         return newId
+    }
+
+    // -- Plaintext export ([EXP-3], [EXP-7]) and an export on a device that holds the store ([EXP-6]) -------------------
+
+    /**
+     * A plaintext file for another password manager, only after the rootcard password ([EXP-3]): `R` from the rootcard
+     * vault, checked against this phone's pin ([RC-4]). The caller writes the bytes and erases them.
+     */
+    suspend fun exportPlain(password: String, format: String): guru.k56.rootpass.core.PlainExport = withContext(Dispatchers.IO) {
+        val meta = meta() ?: throw IllegalStateException("not_set_up")
+        requireOpen()
+        val s = signIn(password)
+        var r: ByteArray? = null
+        try {
+            r = seedFromValue(s.seedValue() ?: throw SeedMissing(true))
+            seedCheckPin(r, unb64(meta.getString("pin")))
+        } finally {
+            r?.wipe()
+            s.close()
+        }
+        mutex.withLock {
+            val (st, _, _) = requireOpen()
+            val list = JSONArray()
+            for (item in items.values) list.put(item)
+            val folders = JSONObject(st.body()).optJSONObject("folders") ?: JSONObject()
+            exportPlain(list.toString(), folders.toString(), format)
+        }
+    }
+
+    /** What an own export file means for the open store ([EXP-6]). */
+    class ExportPlan(val text: String, val go: String? = null, internal val run: (suspend () -> Unit)? = null)
+
+    /** Whether `bytes` look like rootpass's own export file ([EXP-1]). */
+    fun isOwnExport(bytes: ByteArray): Boolean = try {
+        JSONObject(String(bytes, Charsets.UTF_8)).optString("kind") == "rootpass-export"
+    } catch (_: Exception) {
+        false
+    }
+
+    /**
+     * [EXP-6]: a newer copy of the open store is adopted as a peer's put would be; an older or diverged one is never
+     * adopted: it is verified on its own, opened with this device's key, and the items it lists that this device lacks
+     * (no copy with the same type and fields) are offered as new items.
+     */
+    suspend fun readExport(bytes: ByteArray): ExportPlan = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val (s, d, sid) = requireOpen()
+            val account = account() ?: throw IllegalStateException("not_set_up")
+            val file = JSONObject(exportParse(bytes, account))
+            val stores = file.getJSONArray("stores")
+            val entry = (0 until stores.length()).map { stores.getJSONObject(it) }
+                .firstOrNull { it.getJSONObject("head").optString("store") == sid }
+                ?: return@withLock ExportPlan("This export holds no copy of the open store.")
+            val head = canon(entry.getJSONObject("head"))
+            val epochs = canon(entry.getJSONArray("epochs"))
+            val local = s.head()
+            if (head == local) return@withLock ExportPlan("This phone already holds everything in this export.")
+            val order = try {
+                verifyHead(head, local, epochs, account, unb64(sid))
+                "newer"
+            } catch (e: CoreException) {
+                e.code()
+            }
+            val whenMade = java.text.DateFormat.getDateTimeInstance().format(java.util.Date(file.optLong("created") * 1000))
+            if (order == "newer") {
+                val body = JSONObject().put("head", entry.getJSONObject("head")).put("epochs", entry.getJSONArray("epochs"))
+                    .put("records", entry.getJSONArray("items"))
+                return@withLock ExportPlan("The export from $whenMade is newer than this phone.", "Update to it") {
+                    withContext(Dispatchers.IO) {
+                        mutex.withLock {
+                            val (st, dv, id) = requireOpen()
+                            records = sync.acceptPut(dv, account, id, st, records, body).first
+                        }
+                    }
+                    publish()
+                    scheduleSync()
+                }
+            }
+            if (order != "stale" && order != "fork") throw IllegalStateException(order)
+            verifyHead(head, "", epochs, account, unb64(sid)) // first contact ([HED-2])
+            val old = Store.open(head, d)
+            val same = { it: JSONObject -> canon(JSONObject().put("type", it.optString("type")).put("fields", it.optJSONObject("fields") ?: JSONObject())) }
+            val here = items.values.map(same).toHashSet()
+            val missing = mutableListOf<JSONObject>()
+            try {
+                val listedThere = JSONObject(old.body()).getJSONObject("items")
+                val recs = entry.getJSONArray("items")
+                for (i in 0 until recs.length()) {
+                    val r = recs.getJSONObject(i)
+                    val rid = r.getString("id")
+                    if (!listedThere.has(rid) || items.containsKey(rid)) continue
+                    val it = JSONObject(old.read(canon(r))) // [HED-11]
+                    if (same(it) !in here) missing.add(it)
+                }
+            } finally {
+                old.erase()
+                old.destroy()
+            }
+            if (missing.isEmpty()) return@withLock ExportPlan("The export from $whenMade has no item that this phone lacks.")
+            val names = missing.take(10).joinToString(", ") { Items.title(it) } + if (missing.size > 10) ", …" else ""
+            val n = missing.size
+            ExportPlan(
+                "The export from $whenMade is older than this phone. $n item${if (n == 1) " in it is" else "s in it are"} no longer here: " +
+                    "$names. Items this phone has are kept as they are.",
+                "Restore them",
+            ) {
+                val list = JSONArray()
+                for (it in missing) list.put(it)
+                importItems(ImportPlan("rootpass-export", list, 0))
+            }
+        }
     }
 
     // -- Folders ([FLD-8]) ---------------------------------------------------------------------------------------------
