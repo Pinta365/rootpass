@@ -4,13 +4,14 @@ Agents prepare a release; the owner publishes it by pushing a tag. Before the ex
 pre-releases marked as unreviewed are published; `v0.0.2` is the first, and also validates trusted publishing. On crates.io, `rootpass`, `rootpass-server` and `rootpassd` 0.0.1 are placeholders that reserve the names (no
 code); the first real release of each must be a higher version.
 
-1. **Prepare (agent):** bump `version` in the root `Cargo.toml` and the `rootpass` dependency of `rootpass-server`,
+1. **Prepare (agent):** write `docs/releases/vX.Y.Z.md`, bump `version` in the root `Cargo.toml` and the `rootpass` dependency of `rootpass-server`,
    bump `packages/rootpass/package.json`, update `Cargo.lock`, record changes, run every command
    in AGENTS.md, and commit.
 2. **Tag (owner):** push the tag `vX.Y.Z` from the remote crossbox. The tag must equal the workspace version.
-3. **GitHub release (agent, then owner):** the agent writes `docs/releases/vX.Y.Z.md` and creates a *draft*
-   pre-release for the tag with those notes and the CI artifacts of the tagged commit (extension zip, signed APK and
-   AAB). The owner publishes the draft after the tag is pushed.
+3. **GitHub release (CI):** `.github/workflows/github-release.yml` runs on the same tag. It waits for CI of the tagged
+   commit, then creates or updates the release: the notes come from `docs/releases/vX.Y.Z.md` (the agent writes them
+   in step 1), and the files are the packaged extension, the signed APK and AAB, and `SHA256SUMS`. Versions below 1.0
+   are marked as pre-releases. For an existing tag, run the workflow by hand with the tag as input.
 4. **Publish (CI):** `.github/workflows/release.yml` verifies (fmt, clippy, tests, tag = version, `cargo publish
    --dry-run`) and then publishes in the `release` environment with crates.io and npm trusted publishing.
 

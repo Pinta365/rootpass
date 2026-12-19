@@ -1,0 +1,99 @@
+# Fills the GitHub release of a tag vX.Y.Z: the notes from docs/releases/vX.Y.Z.md and, as files, the artifacts that CI
+# built from the tagged commit (the packaged extension and the signed Android APK and AAB). Versions below 1.0 are
+# marked as pre-releases. Runs on the tag push next to release.yml, or by hand for an existing tag. It publishes no
+# package; release.yml does that (docs/RELEASING.md).
+
+name: GitHub release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The tag to fill, such as v0.1.0"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Notes and files
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Wait for CI of the tagged commit
+        id: ci
+        run: |
+          case "$TAG" in v[0-9]*.[0-9]*.[0-9]*) ;; *) echo "not a version tag: $TAG" >&2; exit 1 ;; esac
+          sha="$(git rev-parse HEAD)"
+          for i in $(seq 1 120); do
+            run="$(gh run list --workflow ci.yml --commit "$sha" --limit 1 --json databaseId,status,conclusion \
+              --jq '.[0] | "\(.databaseId) \(.status) \(.conclusion)"')"
+            set -- $run
+            if [ -z "${1:-}" ] || [ "$1" = null ]; then
+              echo "no CI run for $sha yet"
+            elif [ "$2" = completed ]; then
+              [ "$3" = success ] || { echo "CI run $1 ended with $3" >&2; exit 1; }
+              echo "run=$1" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 60
+          done
+          echo "CI did not finish in time" >&2
+          exit 1
+      - name: Files
+        run: |
+          v="${TAG#v}"
+          mkdir -p out dl
+          gh run download "${{ steps.ci.outputs.run }}" -n rootpass-extension -D dl/extension
+          (cd dl/extension && zip -qr "../../out/rootpass-extension-$v.zip" .)
+          if gh run download "${{ steps.ci.outputs.run }}" -n rootpass-android-release -D dl/android; then
+            cp "$(find dl/android -name app-release.apk)" "out/rootpass-$v.apk"
+            cp "$(find dl/android -name app-release.aab)" "out/rootpass-$v.aab"
+          else
+            echo "::warning::no signed Android build in CI run ${{ steps.ci.outputs.run }} (signing secrets missing)"
+          fi
+          (cd out && sha256sum * > SHA256SUMS)
+          ls -l out
+      - name: Notes
+        run: |
+          notes="docs/releases/$TAG.md"
+          base="https://github.com/$GH_REPO/blob/$TAG"
+          if [ -f "$notes" ]; then
+            head -n 1 "$notes" | sed 's/^# *//' > title.txt
+            tail -n +3 "$notes" | sed -e "s#](\.\./\.\./#]($base/#g" -e "s#](\.\./#]($base/docs/#g" > notes.md
+          else
+            echo "rootpass ${TAG#v}" > title.txt
+            echo "Not yet reviewed: see docs/REVIEW.md." > notes.md
+          fi
+          prev="$(git tag --list 'v*' --sort=-v:refname | grep -vx "$TAG" | head -n 1 || true)"
+          if [ -n "$prev" ]; then
+            printf '\n**Full Changelog**: https://github.com/%s/compare/%s...%s\n' "$GH_REPO" "$prev" "$TAG" >> notes.md
+          fi
+      - name: Create or update the release
+        run: |
+          pre=""
+          case "$TAG" in v0.*) pre="--prerelease" ;; esac
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release edit "$TAG" --title "$(cat title.txt)" --notes-file notes.md $pre
+            gh release upload "$TAG" out/* --clobber
+          else
+            gh release create "$TAG" out/* --verify-tag --title "$(cat title.txt)" --notes-file notes.md $pre
+          fi
