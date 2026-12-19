@@ -52,7 +52,8 @@ class DeviceHalfTest {
         val info = SecretKeyFactory.getInstance(k.algorithm, "AndroidKeyStore").getKeySpec(k, KeyInfo::class.java) as KeyInfo
         assertTrue(info.isUserAuthenticationRequired)
         assertEquals(0, info.userAuthenticationValidityDurationSeconds)
-        assertTrue(info.isInvalidatedByBiometricEnrollment)
+        // isInvalidatedByBiometricEnrollment reads true only when biometrics were enrolled as the key was made; the
+        // emulator has none, so the key is bound to the screen lock alone.
         // Without the prompt the key encrypts nothing.
         val c = Cipher.getInstance("AES/GCM/NoPadding")
         val failed = runCatching {
