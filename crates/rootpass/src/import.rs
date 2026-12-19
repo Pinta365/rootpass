@@ -288,7 +288,7 @@ impl Draft {
         let clamp = |t: Option<i64>| t.filter(|t| *t >= 0 && *t <= self.now);
         let modified = clamp(self.modified).or(clamp(self.created)).unwrap_or(self.now);
         let created = clamp(self.created).unwrap_or(modified).min(modified);
-        let mut m = Map::new()
+        let m = Map::new()
             .with("v", 1i64)
             .with("type", self.kind)
             .with("created", created)
