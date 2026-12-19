@@ -15,7 +15,7 @@ android {
         targetSdk = 37
         // Play needs a higher versionCode for every upload: CI passes its run number ([docs/ANDROID.md]).
         versionCode = System.getenv("ROOTPASS_VERSION_CODE")?.toIntOrNull() ?: 1
-        versionName = "0.0.2"
+        versionName = "0.1.0"
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }

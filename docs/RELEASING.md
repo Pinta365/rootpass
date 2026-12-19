@@ -8,7 +8,10 @@ code); the first real release of each must be a higher version.
    bump `packages/rootpass/package.json`, update `Cargo.lock`, record changes, run every command
    in AGENTS.md, and commit.
 2. **Tag (owner):** push the tag `vX.Y.Z` from the remote crossbox. The tag must equal the workspace version.
-3. **Publish (CI):** `.github/workflows/release.yml` verifies (fmt, clippy, tests, tag = version, `cargo publish
+3. **GitHub release (agent, then owner):** the agent writes `docs/releases/vX.Y.Z.md` and creates a *draft*
+   pre-release for the tag with those notes and the CI artifacts of the tagged commit (extension zip, signed APK and
+   AAB). The owner publishes the draft after the tag is pushed.
+4. **Publish (CI):** `.github/workflows/release.yml` verifies (fmt, clippy, tests, tag = version, `cargo publish
    --dry-run`) and then publishes in the `release` environment with crates.io and npm trusted publishing.
 
 Published crates: `rootpass` and `rootpass-server` (with the binary `rootpassd`), in that order. The crate
