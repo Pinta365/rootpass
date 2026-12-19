@@ -637,6 +637,13 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   "items": [ … ] } ] }`, where `epochs` holds the epoch records ([ROT-4]) from epoch 2 up to the head's. It
   is already encrypted, holds no `R`, `D` or `K`, and is opened like a server copy ([UNL-4]). A device imports a store
   from it only by [HED-3]: an export never rolls a device back.
+- **[EXP-6]** **An export on a device that holds the store.** If the file's head extends the device's ([HED-3]), the
+  device adopts it after the user confirms, with the record checks of a server copy ([HED-11]). If the file's head is
+  older or diverged, the device never adopts it; it verifies the head on its own ([HED-2]), opens it with its own key,
+  and offers, by title, the items the head lists that the device's store no longer lists and that it holds no copy of
+  (the same type and fields). After the user confirms they
+  are added as new items; items the device holds are never replaced. *Rationale:* the export is the way back from a
+  mistaken delete (§17 question 5) without letting an old file roll a device back.
 - **[EXP-2]** In local-only mode (no server) and in direct mode ([SRV-16]), a client reminds the user to export regularly and shows when the last
   export was made, since the devices and the export files are the only copies.
 - **[EXP-3]** **Plaintext export** (CSV or JSON for another password manager) is allowed only after the rootcard password

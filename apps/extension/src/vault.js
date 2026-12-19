@@ -1227,6 +1227,63 @@ const IMPORT_ERRORS = {
   too_large: 'The file is too large, or has more items than a store holds.',
 };
 
+// A rootpass export file ([EXP-1]) on a device that holds the store ([EXP-6]): a newer copy is adopted like a peer's
+// ([HED-3]); from an older or diverged copy only the items this device no longer has are offered, as new items.
+const EXPORT_ERRORS = {
+  account_mismatch: 'This export belongs to another rootcard identity.',
+};
+
+async function readExport(bytes) {
+  const account = (await db.get('meta', 'device')).account;
+  const file = JSON.parse(core.exportParse(bytes, account));
+  const entry = file.stores.find((s) => s.head.store === storeId);
+  if (!entry) return { text: 'This export holds no copy of the open store.' };
+  const head = canonicalString(entry.head);
+  const epochs = canonicalString(entry.epochs);
+  const local = store.head();
+  if (head === local) return { text: 'This device already holds everything in this export.' };
+  let order;
+  try {
+    core.verifyHead(head, local, epochs, account, unb64(storeId));
+    order = 'newer';
+  } catch (e) {
+    order = e.message;
+  }
+  const when = new Date(file.created * 1000).toLocaleString();
+  if (order === 'newer') {
+    return {
+      text: `The export from ${when} is newer than this device.`, go: 'Update to it',
+      run: async () => took(await acceptPut(await syncCtx(), { head: entry.head, epochs: entry.epochs, records: entry.items })),
+    };
+  }
+  if (order !== 'stale' && order !== 'fork') throw new Error(order);
+  // Older or diverged: open that copy on its own (first contact, [HED-2]) and read the items it lists ([HED-11]).
+  core.verifyHead(head, '', epochs, account, unb64(storeId));
+  const old = core.Store.open(head, device);
+  const missing = [];
+  // An item restored before is a new item with the same type and fields: not offered again.
+  const same = (it) => canonicalString({ type: it.type, fields: it.fields });
+  const here = new Set([...items.values()].map(same));
+  try {
+    const listedThere = JSON.parse(old.body()).items;
+    for (const r of entry.items) {
+      if (!listedThere[r.id] || items.has(r.id)) continue;
+      const it = JSON.parse(old.read(canonicalString(r)));
+      if (!here.has(same(it))) missing.push(it);
+    }
+  } finally {
+    old.free();
+  }
+  if (missing.length === 0) return { text: `The export from ${when} has no item that this device lacks.` };
+  const names = missing.slice(0, 10).map((it) => it.fields?.title ?? '(untitled)').join(', ');
+  return {
+    text: `The export from ${when} is older than this device. ${missing.length} item${missing.length === 1 ? '' : 's'} ` +
+      `in it ${missing.length === 1 ? 'is' : 'are'} no longer here: ${names}${missing.length > 10 ? ', …' : ''}. ` +
+      'Items this device has are kept as they are.',
+    go: 'Restore them', items: missing,
+  };
+}
+
 $('import-file').addEventListener('change', async (ev) => {
   pendingImport = undefined;
   $('import-ask').hidden = true;
@@ -1234,16 +1291,33 @@ $('import-file').addEventListener('change', async (ev) => {
   if (!file || !store) return;
   try {
     if (file.size > 64 * 1024 * 1024) throw new Error('too_large');
-    const parsed = JSON.parse(core.importParse(new Uint8Array(await file.arrayBuffer()), now()));
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let own;
+    try {
+      own = JSON.parse(new TextDecoder().decode(bytes))?.kind === 'rootpass-export';
+    } catch {
+      own = false;
+    }
+    if (own) {
+      const plan = await readExport(bytes);
+      $('import-summary').textContent = plan.text;
+      $('import-go').textContent = plan.go ?? '';
+      $('import-go').hidden = !plan.go;
+      $('import-ask').hidden = false;
+      if (plan.go) pendingImport = plan.run ? { run: plan.run } : { items: plan.items, restore: true };
+      return;
+    }
+    const parsed = JSON.parse(core.importParse(bytes, now()));
     if (items.size + parsed.items.length > 10_000) throw new Error('too_large');
     pendingImport = parsed;
+    $('import-go').textContent = 'Add them';
     const left = parsed.skipped ? `, ${parsed.skipped} left out (trash, aliases or empty entries)` : '';
     $('import-summary').textContent = `${FORMATS[parsed.format] ?? parsed.format}: ${parsed.items.length} items${left}.`;
     $('import-go').hidden = parsed.items.length === 0;
     $('import-ask').hidden = false;
   } catch (e) {
     clearImport();
-    status(`Import failed: ${IMPORT_ERRORS[e.message] ?? e.message}`);
+    status(`Import failed: ${IMPORT_ERRORS[e.message] ?? EXPORT_ERRORS[e.message] ?? e.message}`);
   }
 });
 
@@ -1252,6 +1326,24 @@ $('import-go').addEventListener('click', async () => {
   if (!parsed || !store) return;
   pendingImport = undefined;
   $('import-ask').hidden = true;
+  if (parsed.run) {
+    if (syncing) {
+      status('A sync is running; choose the file again in a moment.');
+      return;
+    }
+    syncing = true;
+    try {
+      await parsed.run();
+      status('Updated from the export.');
+    } catch (e) {
+      status(`Could not update from the export: ${e.message}`);
+    } finally {
+      syncing = false;
+      clearImport();
+    }
+    scheduleSync();
+    return;
+  }
   let added = 0;
   try {
     for (const item of parsed.items) {
@@ -1275,7 +1367,8 @@ $('import-go').addEventListener('click', async () => {
   render();
   clearImport();
   if (added === parsed.items.length) {
-    status(`Imported ${added} items. Delete the export file now: it holds your passwords unencrypted.`);
+    status(parsed.restore ? `Restored ${added} items from the export.`
+      : `Imported ${added} items. Delete the export file now: it holds your passwords unencrypted.`);
   }
   scheduleSync();
 });

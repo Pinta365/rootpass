@@ -197,6 +197,7 @@ try {
 
       // Sync with a rootpassd at ROOTPASS_TEST_SERVER: register with a rootcard proof, upload, then push a change.
       const syncUrl = process.env.ROOTPASS_TEST_SERVER;
+      let exportPath;
       if (syncUrl) {
         await evaluate(tab, `(() => { const f = document.getElementById('connect'); f.elements.url.value = ${JSON.stringify(syncUrl)};
           f.elements.password.value = ${JSON.stringify(password)}; f.requestSubmit(); })()`);
@@ -346,6 +347,7 @@ try {
           file = readdirSync(downloads).find((n) => n.startsWith('rootpass-export-') && n.endsWith('.json'));
         }
         check('the vault downloads an export file', !!file, file ?? 'none');
+        if (file) exportPath = join(downloads, file);
         if (file) {
           await d.evaluate(tabD, `(() => { const f = document.getElementById('signin');
             f.kit.value = ${JSON.stringify(kit)}; f.server.value = ''; f.label.value = 'From file';
@@ -375,6 +377,23 @@ try {
       await evaluate(tab, "[...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === 'Example 2').click(); document.getElementById('delete').click(); document.getElementById('delete').click()");
       const left = await waitFor(tab, "document.getElementById('status').textContent === 'Deleted.' && String(document.querySelectorAll('#items li button.link').length)");
       check('vault deletes an item', left === String(before - 1), String(left));
+
+      // [EXP-6]: the older export file brings back the deleted item as a new item, and changes nothing else.
+      if (exportPath) {
+        await evaluate(tab, "document.getElementById('status').textContent = ''");
+        const { root } = await send('DOM.getDocument', {}, tab);
+        const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector: '#import-file' }, tab);
+        await send('DOM.setFileInputFiles', { nodeId, files: [exportPath] }, tab);
+        const offer = await waitFor(tab, "!document.getElementById('import-ask').hidden && document.getElementById('import-summary').textContent + ' / ' + document.getElementById('import-go').textContent", 10000);
+        check('an older export offers the deleted item', /older than this device\. 1 item in it is no longer here: From A\./.test(offer ?? '') && /Restore them$/.test(offer), offer);
+        await evaluate(tab, "document.getElementById('import-go').click()");
+        const restored = await waitFor(tab, "/Restored|failed|could not/i.test(document.getElementById('status').textContent) && document.getElementById('status').textContent + ' / ' + String(document.querySelectorAll('#items li button.link').length) + ' / ' + [...document.querySelectorAll('#items li button.link')].some((b) => b.textContent === 'From A')", 10000);
+        check('the deleted item is restored', restored === `Restored 1 items from the export. / ${before} / true`, restored);
+        await send('DOM.setFileInputFiles', { nodeId, files: [exportPath] }, tab);
+        const none = await waitFor(tab, "/no item that this device lacks/.test(document.getElementById('import-summary').textContent) && document.getElementById('import-go').hidden && 'y'", 10000);
+        check('the same export again offers nothing', none === 'y', await evaluate(tab, "document.getElementById('import-summary').textContent"));
+        await evaluate(tab, "document.getElementById('import-file').value = ''; document.getElementById('import-ask').hidden = true; document.getElementById('status').textContent = ''");
+      }
 
       // Import from another password manager ([EXP-4], [EXP-5]): counts first, then new items, extra fields shown.
       const importDir = mkdtempSync(join(tmpdir(), 'rootpass-import-'));
