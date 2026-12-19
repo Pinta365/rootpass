@@ -220,6 +220,11 @@ try {
           f.querySelector('input[value=join]').click(); f.server.value = ${JSON.stringify(syncUrl)}; f.requestSubmit(); })()`);
         const code = await b.waitFor(tabB, "!document.getElementById('join').hidden && document.getElementById('join-code').textContent", 60000);
         check('a joining browser shows a code', /^[0-9A-Z]{26}$/.test(code ?? ''), code || await b.evaluate(tabB, "document.getElementById('status').textContent"));
+        // [ENR-2]: the same code as a QR code, drawn from exactly those 26 characters.
+        const qrSame = await b.evaluate(tabB, `import('./qr.js').then(({ qrMatrix, qrSvg }) =>
+          qrSvg(document, qrMatrix(${JSON.stringify(code ?? '')})).querySelector('path').getAttribute('d')
+            === document.querySelector('#join-qr svg path')?.getAttribute('d'))`);
+        check('the joining browser shows the code as a QR code', qrSame === true, String(qrSame));
         await evaluate(tab, `(() => { const f = document.getElementById('enroll'); f.elements.code.value = ${JSON.stringify(code)}; f.requestSubmit(); })()`);
         const label = await waitFor(tab, "!document.getElementById('enroll-ask').hidden && document.getElementById('enroll-label').textContent");
         check('the approver sees the label', label === 'Second', label || await evaluate(tab, "document.getElementById('status').textContent"));

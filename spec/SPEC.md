@@ -439,7 +439,8 @@ device (the **applicant**), and a channel the user controls between them.
 
 - **[ENR-1]** The applicant first obtains `R` with the rootcard password ([RC-2]) and derives its keys ([DEV-5]).
 - **[ENR-2]** One of the two devices shows an **enrollment code** `t`, 16 random bytes, as 26 Crockford base32
-  characters (and MAY show it as a QR code too); the user types it, or scans it, on the other device. `t` is valid for one enrollment and at most
+  characters (and MAY show it as a QR code too: alphanumeric mode, exactly those 26 characters in upper case, no
+  separators or scheme); the user types it, or scans it, on the other device. `t` is valid for one enrollment and at most
   10 minutes.
 - **[ENR-3]** The applicant sends the **enrollment request** `{ "v": 1, "account": …, "device": …, "box": …, "auth": …,
   "label": …, "weak"?: true }`, encrypted with `AES-256-GCM(HKDF(t, "", frame("rootpass/enroll/key/v1", canonical({ "account": … }))),

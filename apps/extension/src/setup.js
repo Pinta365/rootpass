@@ -6,6 +6,7 @@ import { b64, unb64 } from './device.js';
 import { SyncError, server } from './sync.js';
 import { peers } from './peer.js';
 import { canonicalString } from './vendor/rootcard/src/index.js';
+import { qrMatrix, qrSvg } from './qr.js';
 
 const $ = (id) => document.getElementById(id);
 const status = (t) => { $('status').textContent = t; };
@@ -32,7 +33,10 @@ async function join(core, api, device, account, label) {
   const t = core.enrollmentCode(random);
   const request = device.enrollmentRequest(t, account, label, false, random);
   await api.call('PUT', `/mailbox/${b64(core.enrollmentMailbox(t))}`, { msg: b64(request) });
-  $('join-code').textContent = core.enrollmentCodeText(t);
+  const text = core.enrollmentCodeText(t);
+  $('join-code').textContent = text;
+  // [ENR-2]: the same code as a QR code, its 26 characters without separators.
+  $('join-qr').replaceChildren(qrSvg(document, qrMatrix(text.replace(/[^0-9A-Z]/gi, '').toUpperCase())));
   t.fill(0);
   $('signin').hidden = true;
   $('join').hidden = false;
@@ -48,6 +52,7 @@ async function join(core, api, device, account, label) {
       const joined = await adopt(core, device, account, copies);
       if (joined > 0) {
         $('join-code').textContent = '';
+        $('join-qr').replaceChildren();
         $('join').hidden = true;
         return joined;
       }
