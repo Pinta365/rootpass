@@ -226,7 +226,11 @@ enrolled.
   secret whose public key is the kit `box`. The kit box is the same for every store of the identity. Unlocking with the
   kit needs `K`, `R` (the rootcard password) and a copy of the store.
 - **[KIT-4]** A new kit (after loss or exposure) replaces the kit wrap in every store and, if the old kit may be
-  exposed, rotates every store key (§10).
+  exposed, rotates every store key (§10). Since a lost kit may be found, clients rotate on every replacement: the new
+  kit is wrapped for the new epoch only, so the old kit opens nothing written after it. Making a new kit needs `R`
+  from the rootcard vault (the rootcard password), checked against the device's pin ([RC-4]), and the kit is confirmed
+  as at setup ([KIT-2]). A replacement made offline or overtaken by another device's head is made again on top of the
+  newer head ([CLI-8]).
 
 ---
 

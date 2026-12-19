@@ -59,6 +59,27 @@
       <p class="sub">An export file holds your stores encrypted, as the server does. With it, your rootcard password and
         your emergency kit you can recover everything, even without a server.</p>
       <button type="button" id="export">Download export file</button>
+      <h3>Emergency kit</h3>
+      <p class="sub">Make a new kit if yours is lost or someone may have seen it. The store gets a new key and the old kit
+        stops working for everything from now on. You need your rootcard password.</p>
+      <form id="kit-new">
+        <label>rootcard password <input name="password" type="password" autocomplete="current-password" required></label>
+        <button>Make a new kit</button>
+      </form>
+      <div id="kit-show" hidden>
+        <p>Write this down or print it, and keep it apart from your rootcard recovery card.</p>
+        <pre id="kit-code"></pre>
+        <form id="kit-confirm">
+          <label>Type group <span id="g1"></span> <input name="a" required autocomplete="off"></label>
+          <label>Type group <span id="g2"></span> <input name="b" required autocomplete="off"></label>
+          <button>I have saved it</button>
+          <button type="button" id="kit-cancel">Cancel</button>
+        </form>
+      </div>
+      <h3>Store key</h3>
+      <p class="sub">Give the store a new key and re-encrypt every item, for example if you think a key may have leaked.
+        Every enrolled device and your kit keep working.</p>
+      <button type="button" id="rotate" class="danger">New store key</button>
       <h3>Import from another password manager</h3>
       <p class="sub">Bitwarden (JSON or CSV), Proton Pass (data.json or CSV), KeePassXC or KeePass (CSV), Chrome, Edge or
         Firefox (CSV). Use an unencrypted export; KeePass .kdbx files cannot be read, export CSV instead. Imported items

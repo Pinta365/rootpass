@@ -465,6 +465,29 @@ try {
       const card = await evaluate(shop, `(${body})(location.origin, ${JSON.stringify(values)}) + ' ' + [num, hid, holder, mm, yy, cvc, mail, note].map((x) => x.value).join('|')`);
       check('card fill fills by token and name, not hidden or other fields', card === '5 4111111111111111||Ada L|03|29|123||', card);
 
+      // [KIT-4], [ROT-3]: a new kit rotates the store key; so does the New store key button (two clicks).
+      const epoch = () => evaluate(tab, "(async () => { const db = await import('./db.js'); return JSON.parse((await db.all('heads'))[0]).epoch; })()");
+      const count = () => evaluate(tab, "document.querySelectorAll('#items li button.link').length");
+      const [e0, n0] = [await epoch(), await count()];
+      await evaluate(tab, `(() => { document.getElementById('backup').open = true; const f = document.getElementById('kit-new');
+        f.password.value = ${JSON.stringify(password)}; f.requestSubmit(); })()`);
+      const shown = await waitFor(tab, "!document.getElementById('kit-show').hidden && document.getElementById('kit-code').textContent", 30000);
+      check('a new kit is shown', /^RP1-/.test(shown ?? ''), shown ? 'RP1-…' : await evaluate(tab, "document.getElementById('status').textContent"));
+      await evaluate(tab, `(() => { const g = ${JSON.stringify(shown ?? '')}.split('-').slice(1); const f = document.getElementById('kit-confirm');
+        f.a.value = g[+document.getElementById('g1').textContent - 1]; f.b.value = g[+document.getElementById('g2').textContent - 1];
+        f.requestSubmit(); })()`);
+      const placed = await waitFor(tab, "/new kit is in place/.test(document.getElementById('status').textContent) && document.getElementById('kit-code').textContent === '' && 'y'", 30000);
+      const [e1, n1] = [await epoch(), await count()];
+      check('the new kit rotates the store key and keeps every item', placed === 'y' && e1 === e0 + 1 && n1 === n0,
+        `${e0}→${e1}, ${n0}→${n1}: ${await evaluate(tab, "document.getElementById('status').textContent")}`);
+      await evaluate(tab, "document.getElementById('rotate').click(); document.getElementById('rotate').click()");
+      await waitFor(tab, "/key was changed|Could not/.test(document.getElementById('status').textContent) && 'y'", 30000);
+      check('New store key rotates again', await epoch() === e1 + 1 && await count() === n0,
+        `${await epoch()} ${await count()}: ${await evaluate(tab, "document.getElementById('status').textContent")}`);
+      await evaluate(tab, "document.getElementById('lock').click(); document.getElementById('unlock').requestSubmit()");
+      const reopen = await waitFor(tab, "!document.getElementById('open').hidden && document.querySelectorAll('#items li button.link').length", 30000);
+      check('the rotated store unlocks with every item', reopen === n0, `${reopen}: ${await evaluate(tab, "document.getElementById('status').textContent")}`);
+
       // [RC-5]: a `fresh` rootcard instance holds no seed; this device writes its R back after the user confirms. Last,
       // because it replaces the identity's instance. Needs the key tool and the recovery card.
       const { ROOTPASS_TEST_ROOTCARD: tool, ROOTPASS_TEST_CARD: card_ } = process.env;

@@ -12,7 +12,7 @@ import {
 import { fieldValues, itemMatches, originOf } from './autofill.js';
 import { totpCode } from './totp.js';
 import {
-  SyncError, acceptPut, finishRevocations, markDirty, rotateStore, server, storeReply, syncStore,
+  SyncError, acceptPut, finishKit, finishRevocations, markDirty, rotateStore, server, storeReply, syncStore,
 } from './sync.js';
 import { asServer, peers } from './peer.js';
 import * as db from './db.js';
@@ -122,20 +122,113 @@ function renderDevices() {
   }
 }
 
+// [KIT-4], [ROT-3]: a new kit. R comes from the rootcard vault with the password (checked against this device's pin,
+// [RC-4]); the kit is shown once and two groups retyped ([KIT-2]); then the store key rotates and the new kit is
+// wrapped for the new epoch, so the old kit opens nothing written from now on. Until the server has it, the new kit
+// waits in `kit:<store>` and is applied again on top of a newer head ([CLI-8]).
+let newKit; // { kit box, groups, the two asked group numbers } while the kit is shown
+$('kit-new').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const f = ev.target;
+  let s;
+  let r;
+  try {
+    status('Checking your rootcard password…');
+    const identity = await db.get('meta', 'identity');
+    const meta = await db.get('meta', 'device');
+    s = await signIn({ base: identity.home, handle: identity.handle, password: f.password.value });
+    const value = s.seedValue();
+    if (value === undefined) throw new Error('your rootcard identity holds no rootpass key; unlock again to restore it');
+    r = core.seedFromValue(JSON.stringify(value));
+    core.seedCheckPin(r, unb64(meta.pin));
+    const kit = core.kitGenerate(random);
+    const pick = () => crypto.getRandomValues(new Uint8Array(1))[0];
+    newKit = { box: core.kitBox(kit, r, meta.account), groups: kit.split('-').slice(1), i: 1 + (pick() % 7), j: 8 + (pick() % 6) };
+    $('kit-code').textContent = kit;
+    $('g1').textContent = newKit.i;
+    $('g2').textContent = newKit.j;
+    f.hidden = true;
+    $('kit-show').hidden = false;
+    status('');
+  } catch (e) {
+    status(`Could not make a new kit: ${e.message}`);
+  } finally {
+    f.password.value = '';
+    r?.fill(0);
+    await s?.close().catch(() => {});
+  }
+});
+
+function hideKit() {
+  newKit = undefined;
+  $('kit-code').textContent = '';
+  $('kit-confirm').reset();
+  $('kit-show').hidden = true;
+  $('kit-new').hidden = false;
+}
+$('kit-cancel').addEventListener('click', hideKit);
+
+$('kit-confirm').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const g = new FormData(ev.target);
+  const { box, groups, i, j } = newKit ?? {};
+  if (!box) return;
+  if (g.get('a').trim().toUpperCase() !== groups[i - 1] || g.get('b').trim().toUpperCase() !== groups[j - 1]) {
+    status('Those groups do not match. Check what you wrote down.');
+    return;
+  }
+  try {
+    await db.put('meta', `kit:${storeId}`, b64(box));
+    await rotateHere([], box);
+    hideKit();
+    status('The new kit is in place and the store has a new key. Destroy the old kit.');
+    await runSync();
+  } catch (e) {
+    status(`Could not replace the kit: ${e.message}`);
+  }
+});
+
+$('rotate').addEventListener('click', async (e) => {
+  // Two clicks instead of a modal dialog.
+  if (e.target.textContent === 'New store key') { e.target.textContent = 'Click again for a new key'; return; }
+  e.target.textContent = 'New store key';
+  try {
+    await rotateHere([]);
+    status('The store key was changed.');
+    await runSync();
+  } catch (err) {
+    status(`Could not change the key: ${err.message}`);
+  }
+});
+
+// Rotate the store key here ([ROT-1]), optionally with a new kit ([KIT-4]), and keep the result.
+// A sync that runs meanwhile would replace the store under the rotation, so wait for it and hold the next one off.
+async function rotateHere(revokeIds, kitBox) {
+  for (let i = 0; (syncing || directRun) && i < 300; i++) await new Promise((r) => setTimeout(r, 100));
+  if (syncing || directRun) throw new Error('a sync is still running; try again in a moment');
+  syncing = true;
+  try {
+    const rotated = rotateStore(store, revokeIds, records);
+    if (kitBox) store.setKit(kitBox, now(), random);
+    const head = store.commit(random);
+    records = rotated;
+    for (const [rid, r] of rotated) await db.put('records', `${storeId}/${rid}`, r);
+    await db.put('heads', storeId, head);
+  } finally {
+    syncing = false;
+  }
+  decryptAll();
+  render();
+  renderDevices();
+}
+
 // Revoke a device ([ROT-1]): rotate the key here, then sync, which uploads the new epoch and removes the device at
 // the server ([SRV-4]). Offline, the rotation waits in `revoke:<store>` and is made again if the server moved on.
 async function revoke(id, label) {
   try {
     const pending = (await db.get('meta', `revoke:${storeId}`)) ?? [];
     await db.put('meta', `revoke:${storeId}`, [...new Set([...pending, id])]);
-    const rotated = rotateStore(store, [id], records);
-    const head = store.commit(random);
-    for (const [rid, r] of rotated) await db.put('records', `${storeId}/${rid}`, r);
-    await db.put('heads', storeId, head);
-    records = rotated;
-    decryptAll();
-    render();
-    renderDevices();
+    await rotateHere([id]);
     status(`${label} was removed and the store has a new key.`);
     await runSync();
   } catch (e) {
@@ -773,6 +866,7 @@ async function directOnce(cfg) {
     }
   }
   await finishRevocations({ call: (...args) => call(cfg, ...args) }, storeId);
+  if (done.length > 0 && away.length === 0) await finishKit(storeId);
   const t = new Date().toLocaleTimeString();
   // [PER-4]: changes that no device took yet are offered again while unlocked.
   const dirty = Object.keys((await db.get('meta', `dirty:${storeId}`)) ?? {}).length > 0;
@@ -811,6 +905,7 @@ async function runSync() {
     const { s, r } = res;
     took(r);
     await finishRevocations(s, storeId);
+    await finishKit(storeId);
     $('sync-state').textContent = `with ${cfg.url}: ${r.outcome} at ${new Date().toLocaleTimeString()}`;
   } catch (e) {
     if (e.code === 'unauthorized') {

@@ -50,6 +50,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # End to end against a real rootcard host and rootpassd: setup, unlock, sync, a second browser, direct sync.
+      # The rootcard checkout is pinned to the release the core uses (Cargo.lock), not to a moving branch.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: rootcard/rootcard
+          ref: 79c4efbef9172fbeb66ab905e89049f138fed048 # v0.3.6
+          path: rootcard
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch
         with:
           toolchain: stable
@@ -73,17 +81,10 @@ jobs:
       - name: Core through the binding (Node)
         working-directory: apps/extension
         run: npm test
-      # End to end against a real rootcard host and rootpassd: setup, unlock, sync, a second browser, direct sync.
-      # The rootcard checkout is pinned to the release the core uses (Cargo.lock), not to a moving branch.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: rootcard/rootcard
-          ref: 79c4efbef9172fbeb66ab905e89049f138fed048 # v0.3.6
-          path: rootcard
-          persist-credentials: false
       - name: Build the rootcard dev host, the key tool and rootpassd
         run: |
-          cargo build --manifest-path rootcard/Cargo.toml -p rootcard-host --example host -p rootcard-cli
+          cargo build --manifest-path rootcard/Cargo.toml -p rootcard-host --example host
+          cargo build --manifest-path rootcard/Cargo.toml -p rootcard-cli --bin rootcard
           cargo build -p rootpass-server --bin rootpassd
       - name: Start the hosts and create a test identity
         run: |
