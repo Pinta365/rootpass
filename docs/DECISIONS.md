@@ -23,13 +23,13 @@ Settled design decisions. The roadmap and open work are the [GitHub issues](http
 | Re-entry interval | 30 days by default and at most; the user may only shorten it ([UNL-3], 2026-12-19) |
 | Concurrent edits | The later edit wins; the other is kept as a visibly marked conflict copy ([CLI-8], [FLD-6], 2026-12-18) |
 | Site matching | No implicit www rule: `www.example.com` and `example.com` are different origins; `site` is `origin` until a Public Suffix List ships; at most 32 addresses per login ([ITM-4], 2026-12-19) |
+| Extension autofill without the vault tab | An offscreen keeper holds the device keys after unlock and locks on idle, Lock and screen lock ([CLI-3], AR-P22, 2026-12-19) |
 | Android package | `guru.k56.rootpass`, own RSA 4096 signing key (docs/ANDROID.md) |
 
 ## Known gaps
 
 Decrypted items are wiped by the core when dropped; copies in the JSON parser, the importer and the bindings' strings
-are not, so bindings keep their lifetime short (`rootpass::plain::Plain`, THREAT_MODEL.md AR-P10). The popup needs an
-open vault tab to fill (#21).
+are not, so bindings keep their lifetime short (`rootpass::plain::Plain`, THREAT_MODEL.md AR-P10).
 The unpacked source directory's CSP allows `connect-src http://127.0.0.1:* http://localhost:*` for local dev hosts in
 tests; `apps/extension/scripts/package.sh`, which builds the CI artifact, removes it and fails if any `http:` remains,
 so store packages must be built with it.

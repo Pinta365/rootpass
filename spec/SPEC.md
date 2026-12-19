@@ -668,6 +668,10 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   password and the kit code are typed only there, never into a web page or a content script.
 - **[CLI-3]** Keys are kept only in memory and only while a store is unlocked; WebCrypto keys are imported
   non-extractable. The client locks after an idle time and when the screen locks, and erases `VK` and derived keys.
+  The extension's unlocked state lives in its own extension documents, never in the service worker: the vault page,
+  and an offscreen document (the keeper) that the vault page hands `R` and `D` at unlock so that autofill works after
+  the page closes. The keeper derives the device keys, erases the halves it received, answers only the extension's own
+  popup, locks after the same idle time without use, and locks with the vault page's Lock and with the screen.
 - **[CLI-4]** Copied secrets are cleared from the clipboard after 30 seconds by default. The Android app sets
   `FLAG_SECURE` on every screen that shows a secret.
 - **[CLI-5]** **Autofill** fills only after a user action (a click in the client's own UI or a keyboard shortcut), only in

@@ -1,0 +1,95 @@
+// The keeper: an offscreen document that keeps this device unlocked for autofill after the vault page closes ([CLI-3],
+// [CLI-5]). The vault page hands it the two halves `R` and `D` once it has unlocked; the keeper derives the device keys
+// and drops the halves. It answers the popup from the store as the vault page last saved it in IndexedDB, and locks
+// after IDLE_MS without use, when the vault page locks, and when the screen locks. The service worker holds nothing.
+import { loadCore } from './core.js';
+import * as db from './db.js';
+import { b64, unb64 } from './device.js';
+import { ASKS, IDLE_MS, answer } from './answer.js';
+
+let core;
+let device;
+let idle;
+
+function lock() {
+  device?.free();
+  device = undefined;
+  clearTimeout(idle);
+}
+
+function touch() {
+  clearTimeout(idle);
+  idle = setTimeout(lock, IDLE_MS);
+}
+
+// The newest saved store, opened and decrypted for one answer, then freed.
+async function withItems(f) {
+  const heads = await db.all('heads');
+  if (heads.length === 0) return undefined;
+  const store = core.Store.open(heads[0], device);
+  try {
+    const storeId = JSON.parse(heads[0]).store;
+    const body = JSON.parse(store.body());
+    const items = new Map();
+    for (const id of Object.keys(body.items)) {
+      const rec = await db.get('records', `${storeId}/${id}`);
+      if (rec) items.set(id, JSON.parse(store.read(rec)));
+    }
+    return await f(items);
+  } finally {
+    store.free();
+  }
+}
+
+const vaultPage = chrome.runtime.getURL('src/vault.html');
+// This extension's own documents only: not a content script (which runs in a web page's tab and origin), not another
+// extension. The service worker reports no `origin`, so its URL is checked instead.
+const ownPage = (sender) => sender.id === chrome.runtime.id && (sender.origin ?? new URL(sender.url ?? 'about:blank').origin) === location.origin;
+
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (!ownPage(sender)) return false;
+  if (msg?.to === 'all' && msg.kind === 'lock') {
+    lock();
+    return false;
+  }
+  if (msg?.to !== 'keeper' && !(msg?.to === undefined && ASKS.includes(msg?.kind))) return false;
+  if (msg.kind === 'keep' && sender.url?.split(/[?#]/)[0] === vaultPage) {
+    (async () => {
+      core ??= await loadCore();
+      const meta = await db.get('meta', 'device');
+      const r = unb64(msg.r);
+      const d = unb64(msg.d);
+      try {
+        lock();
+        device = core.Device.derive(r, d, meta.account, unb64(meta.id));
+        if (b64(device.id) !== meta.id) throw new Error('bad_device');
+        touch();
+        reply(true);
+      } catch {
+        lock();
+        reply(false);
+      } finally {
+        r.fill(0);
+        d.fill(0);
+      }
+    })();
+    return true;
+  }
+  if (msg.kind === 'lock') {
+    lock();
+    reply(true);
+    return false;
+  }
+  if (msg.kind === 'touch') {
+    if (device) touch();
+    return false;
+  }
+  // Autofill questions, from the popup only (not from a tab), and only while unlocked ([CLI-5]).
+  if (!device || sender.tab) return false;
+  withItems((items) => answer({ core, items, msg }))
+    .then((res) => {
+      if (res !== undefined) touch();
+      reply(res);
+    }, () => reply(undefined));
+  return true;
+});

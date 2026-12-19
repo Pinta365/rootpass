@@ -147,6 +147,37 @@ try {
       const again = await waitFor(tab, "!document.getElementById('open').hidden && document.querySelector('#items li button.link')?.textContent");
       check('item survives lock and unlock', again === 'Example', again || await evaluate(tab, "document.getElementById('status').textContent"));
 
+      // [CLI-3], [CLI-5]: the keeper answers the popup after the vault page is gone, and locks with it on Lock.
+      {
+        const { targetInfos } = await send('Target.getTargets');
+        const sw = targetInfos.find((t) => t.type === 'service_worker' && t.url.startsWith(`chrome-extension://${id}/`));
+        const { sessionId: bg } = await send('Target.attachToTarget', { targetId: sw.targetId, flatten: true });
+        // The service worker stands in for the popup (an extension document outside any tab). Its evaluation does not
+        // await promises, so the answer is left in a global and polled.
+        const askBg = async (m) => {
+          await evaluate(bg, `globalThis.__answer = undefined; chrome.runtime.sendMessage(${JSON.stringify(m)})
+            .then((r) => { globalThis.__answer = JSON.stringify(r ?? null); }, (e) => { globalThis.__answer = 'error ' + e.message; }); 0`);
+          return waitFor(bg, 'globalThis.__answer', 10000);
+        };
+        await send('Page.navigate', { url: 'about:blank' }, tab);
+        await sleep(1000);
+        const kept = await askBg({ kind: 'matches', url: 'https://example.com/login' });
+        check('the keeper answers after the vault page closes', /"title":"Example"/.test(kept ?? ''), kept);
+        const id0 = JSON.parse(kept ?? '[]')[0]?.id;
+        const secret = await askBg({ kind: 'secret', id: id0, url: 'https://example.com/login' });
+        const other = await askBg({ kind: 'secret', id: id0, url: 'https://evil.example/' });
+        check('the keeper releases a secret only for a matching page', /"username":"astra"/.test(secret ?? '') && other === 'null', `${!!secret} ${other}`);
+        await send('Page.navigate', { url: `chrome-extension://${id}/src/vault.html` }, tab);
+        await sleep(1500);
+        await evaluate(tab, "document.getElementById('unlock').requestSubmit()");
+        await waitFor(tab, "!document.getElementById('open').hidden && 'open'");
+        await evaluate(tab, "document.getElementById('lock').click()");
+        await sleep(500);
+        check('Lock in the vault locks the keeper too', await askBg({ kind: 'matches', url: 'https://example.com/login' }) === 'null');
+        await evaluate(tab, "document.getElementById('unlock').requestSubmit()");
+        await waitFor(tab, "!document.getElementById('open').hidden && 'open'");
+      }
+
       // [UNL-3], [RC-6]: the rootcard password is asked again after the interval and after a new instance.
       for (const [why, change, text] of [
         ['interval', 'c.at -= 31 * 86400', /asked every 30 days/],
