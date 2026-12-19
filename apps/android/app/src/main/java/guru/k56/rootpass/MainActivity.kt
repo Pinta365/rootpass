@@ -72,13 +72,13 @@ import guru.k56.rootpass.core.totpGenerate
 
 /**
  * rootpass's own screens: setup, unlock, the item list and editor, and settings (sync, devices, export). Every screen
- * sets FLAG_SECURE ([CLI-4]); values are shown as text only ([ITM-5]).
+ * sets FLAG_SECURE unless the user allowed screenshots ([CLI-4]); values are shown as text only ([ITM-5]).
  */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         Vault.init(this)
+        Screenshots.apply(this)
         setContent { Theme { Root(this) } }
     }
 
@@ -874,6 +874,8 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
     var password by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var pending by remember { mutableStateOf<Vault.Pending?>(null) }
+    var advanced by remember { mutableStateOf(false) }
+    var screenshots by remember { mutableStateOf(Screenshots.allowed()) }
     var scanning by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf<String?>(null) }
     var backup by remember { mutableStateOf(Vault.backupState()) }
@@ -1129,139 +1131,175 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
             }) { Text("Add folder") }
         }
 
-        SectionCard("Import") {
-            val plan = importPlan
-            val own = exportPlan
-            if (own != null) {
-                Text(own.text)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val run = own.run
-                    if (own.go != null && run != null) {
-                        Button(enabled = !importing, onClick = {
-                            importing = true
-                            scope.launch {
-                                try {
-                                    run()
-                                    status = "Done."
-                                } catch (e: Exception) {
-                                    error = "Could not use the export: ${friendly(e)}"
-                                } finally {
-                                    exportPlan = null
-                                    importing = false
-                                }
-                            }
-                        }) { Text(own.go) }
-                    }
-                    OutlinedButton(onClick = { exportPlan = null }) { Text(if (own.go != null) "Cancel" else "OK") }
-                }
-            } else if (plan == null) {
-                Text("Bring in logins and more from Bitwarden, Proton Pass, KeePassXC, KeePass, Chrome, Edge or Firefox (their unencrypted export), or restore items from a Rootpass export file.")
-                OutlinedButton(onClick = { pickImport.launch(arrayOf("*/*")) }) { Text("Choose export file") }
-            } else {
-                val name = IMPORT_FORMATS[plan.format] ?: plan.format
-                val left = if (plan.skipped > 0) ", ${plan.skipped} left out (trash, aliases or empty entries)" else ""
-                Text("$name: ${plan.items.length()} items$left.")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(enabled = plan.items.length() > 0 && !importing, onClick = {
-                        importing = true
-                        scope.launch {
-                            try {
-                                val n = Vault.importItems(plan)
-                                status = "Imported $n items. Delete the export file now: it holds your passwords unencrypted."
-                            } catch (e: Exception) {
-                                error = "Import failed: ${friendly(e)}"
-                            } finally {
-                                importPlan = null
-                                importing = false
-                            }
-                        }
-                    }) { Text("Import") }
-                    OutlinedButton(onClick = { importPlan = null }) { Text("Cancel") }
-                }
-            }
-        }
-
         SectionCard("Backup") {
             Text(backup)
             OutlinedButton(onClick = { save.launch("rootpass-export-${java.time.LocalDate.now()}.json") }) { Text("Export file") }
         }
 
-        SectionCard("Move to another password manager") {
-            Text("Writes every item unencrypted, in Bitwarden's format, which most managers read. Anyone who gets the file can read all your passwords.")
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(plainFormat == "bitwarden-json", { plainFormat = "bitwarden-json" }, label = { Text("JSON (all items)") })
-                FilterChip(plainFormat == "bitwarden-csv", { plainFormat = "bitwarden-csv" }, label = { Text("CSV (logins, notes)") })
-            }
-            Field("rootcard password", plainPassword, { plainPassword = it }, secret = true, last = true)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                androidx.compose.material3.Checkbox(plainUnderstood, { plainUnderstood = it })
-                Text("I understand the file is not encrypted")
-            }
-            PrimaryButton("Export unencrypted", enabled = plainUnderstood && plainPassword.isNotEmpty(), busy = plainBusy, onClick = {
-                val ext = if (plainFormat == "bitwarden-csv") "csv" else "json"
-                savePlain.launch("rootpass-unencrypted-${java.time.LocalDate.now()}.$ext")
-            })
+        // Rarely used settings, folded away ([CLI-4] screenshots, import, plaintext export, kit).
+        TextButton(onClick = { advanced = !advanced }, modifier = Modifier.fillMaxWidth()) {
+            Text(if (advanced) "Hide advanced settings" else "Advanced settings")
         }
-
-        val shown = newKit
-        if (shown != null) {
-            KitConfirm(shown, title = "Your new emergency kit", failed = "Could not replace the kit", cancel = {
-                shown.wipe()
-                newKit = null
-            }) {
-                newKit = null
-                status = "Putting the new kit in place…"
-                error = ""
-                scope.launch {
-                    try {
-                        Vault.replaceKit(shown)
-                        status = "The new kit is in place and the store has a new key. Destroy the old kit."
-                    } catch (e: Exception) {
-                        status = ""
-                        error = "Could not replace the kit: ${friendly(e)}"
+        if (advanced || newKit != null) {
+            SectionCard("Import") {
+                val plan = importPlan
+                val own = exportPlan
+                if (own != null) {
+                    Text(own.text)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val run = own.run
+                        if (own.go != null && run != null) {
+                            Button(enabled = !importing, onClick = {
+                                importing = true
+                                scope.launch {
+                                    try {
+                                        run()
+                                        status = "Done."
+                                    } catch (e: Exception) {
+                                        error = "Could not use the export: ${friendly(e)}"
+                                    } finally {
+                                        exportPlan = null
+                                        importing = false
+                                    }
+                                }
+                            }) { Text(own.go) }
+                        }
+                        OutlinedButton(onClick = { exportPlan = null }) { Text(if (own.go != null) "Cancel" else "OK") }
+                    }
+                } else if (plan == null) {
+                    Text("Bring in logins and more from Bitwarden, Proton Pass, KeePassXC, KeePass, Chrome, Edge or Firefox (their unencrypted export), or restore items from a Rootpass export file.")
+                    OutlinedButton(onClick = { pickImport.launch(arrayOf("*/*")) }) { Text("Choose export file") }
+                } else {
+                    val name = IMPORT_FORMATS[plan.format] ?: plan.format
+                    val left = if (plan.skipped > 0) ", ${plan.skipped} left out (trash, aliases or empty entries)" else ""
+                    Text("$name: ${plan.items.length()} items$left.")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(enabled = plan.items.length() > 0 && !importing, onClick = {
+                            importing = true
+                            scope.launch {
+                                try {
+                                    val n = Vault.importItems(plan)
+                                    status = "Imported $n items. Delete the export file now: it holds your passwords unencrypted."
+                                } catch (e: Exception) {
+                                    error = "Import failed: ${friendly(e)}"
+                                } finally {
+                                    importPlan = null
+                                    importing = false
+                                }
+                            }
+                        }) { Text("Import") }
+                        OutlinedButton(onClick = { importPlan = null }) { Text("Cancel") }
                     }
                 }
             }
-        } else {
-            SectionCard("Emergency kit") {
-                Text("Lost or exposed your kit? Make a new one. The store gets a new key, so the old kit opens nothing saved from now on.")
-                Field("rootcard password", kitPassword, { kitPassword = it }, secret = true, last = true)
-                PrimaryButton("Make a new kit", enabled = kitPassword.isNotEmpty(), busy = kitBusy, onClick = {
-                    val pw = kitPassword
-                    kitPassword = ""
-                    kitBusy = true
+
+            SectionCard("Move to another password manager") {
+                Text("Writes every item unencrypted, in Bitwarden's format, which most managers read. Anyone who gets the file can read all your passwords.")
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(plainFormat == "bitwarden-json", { plainFormat = "bitwarden-json" }, label = { Text("JSON (all items)") })
+                    FilterChip(plainFormat == "bitwarden-csv", { plainFormat = "bitwarden-csv" }, label = { Text("CSV (logins, notes)") })
+                }
+                Field("rootcard password", plainPassword, { plainPassword = it }, secret = true, last = true)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.Checkbox(plainUnderstood, { plainUnderstood = it })
+                    Text("I understand the file is not encrypted")
+                }
+                PrimaryButton("Export unencrypted", enabled = plainUnderstood && plainPassword.isNotEmpty(), busy = plainBusy, onClick = {
+                    val ext = if (plainFormat == "bitwarden-csv") "csv" else "json"
+                    savePlain.launch("rootpass-unencrypted-${java.time.LocalDate.now()}.$ext")
+                })
+            }
+
+            val shown = newKit
+            if (shown != null) {
+                KitConfirm(shown, title = "Your new emergency kit", failed = "Could not replace the kit", cancel = {
+                    shown.wipe()
+                    newKit = null
+                }) {
+                    newKit = null
+                    status = "Putting the new kit in place…"
                     error = ""
                     scope.launch {
                         try {
-                            newKit = Vault.newKit(pw)
+                            Vault.replaceKit(shown)
+                            status = "The new kit is in place and the store has a new key. Destroy the old kit."
                         } catch (e: Exception) {
-                            error = "Could not make a new kit: ${friendly(e)}"
-                        } finally {
-                            kitBusy = false
+                            status = ""
+                            error = "Could not replace the kit: ${friendly(e)}"
                         }
                     }
-                })
-                TextButton(onClick = {
-                    // Two taps instead of a modal dialog.
-                    if (!confirmKey) {
-                        confirmKey = true
-                        return@TextButton
-                    }
-                    confirmKey = false
-                    scope.launch {
-                        try {
-                            Vault.newStoreKey()
-                            status = "The store key was changed."
-                        } catch (e: Exception) {
-                            error = "Could not change the key: ${friendly(e)}"
+                }
+            } else {
+                SectionCard("Emergency kit") {
+                    Text("Lost or exposed your kit? Make a new one. The store gets a new key, so the old kit opens nothing saved from now on.")
+                    Field("rootcard password", kitPassword, { kitPassword = it }, secret = true, last = true)
+                    PrimaryButton("Make a new kit", enabled = kitPassword.isNotEmpty(), busy = kitBusy, onClick = {
+                        val pw = kitPassword
+                        kitPassword = ""
+                        kitBusy = true
+                        error = ""
+                        scope.launch {
+                            try {
+                                newKit = Vault.newKit(pw)
+                            } catch (e: Exception) {
+                                error = "Could not make a new kit: ${friendly(e)}"
+                            } finally {
+                                kitBusy = false
+                            }
                         }
-                    }
-                }) { Text(if (confirmKey) "Tap again for a new store key" else "New store key") }
+                    })
+                    TextButton(onClick = {
+                        // Two taps instead of a modal dialog.
+                        if (!confirmKey) {
+                            confirmKey = true
+                            return@TextButton
+                        }
+                        confirmKey = false
+                        scope.launch {
+                            try {
+                                Vault.newStoreKey()
+                                status = "The store key was changed."
+                            } catch (e: Exception) {
+                                error = "Could not change the key: ${friendly(e)}"
+                            }
+                        }
+                    }) { Text(if (confirmKey) "Tap again for a new store key" else "New store key") }
+                }
+            }
+
+            SectionCard("Screenshots") {
+                Text("Rootpass blocks screenshots and screen recording, and hides its screens in the recent apps list, so passwords do not end up in pictures. Allow them only for a moment, for example to show someone a screen, and turn this off again.")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Allow screenshots", Modifier.weight(1f))
+                    Switch(screenshots, { on ->
+                        screenshots = on
+                        Screenshots.set(activity, on)
+                    })
+                }
+                if (screenshots) Text("Screenshots are on. Anything on screen, passwords included, can be captured by apps that record the screen.", color = MaterialTheme.colorScheme.error)
             }
         }
 
         Spacer(Modifier.height(24.dp))
         Text("Rootpass ${BuildConfig.VERSION_NAME} · test build", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+    }
+}
+
+/**
+ * [CLI-4]: the app's screens set FLAG_SECURE unless the user allowed screenshots under Advanced settings (off by
+ * default, AR-P25). The autofill screens, shown over other apps, always keep it.
+ */
+object Screenshots {
+    fun allowed(): Boolean = Vault.db.get("meta", "screenshots") == "1"
+
+    fun apply(activity: android.app.Activity) {
+        if (allowed()) activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        else activity.window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    fun set(activity: android.app.Activity, on: Boolean) {
+        if (on) Vault.db.put("meta", "screenshots", "1") else Vault.db.del("meta", "screenshots")
+        apply(activity)
     }
 }

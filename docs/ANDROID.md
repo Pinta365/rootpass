@@ -42,7 +42,7 @@ The APK is `app/build/outputs/apk/debug/app-debug.apk`. CI builds the same and u
    too, which another phone scans under Settings → Add a device), or *Recover with my kit*.
 4. Settings → Autofill → *Turn on autofill* and choose rootpass. In Chrome, also turn on Settings → Autofill services
    → *Autofill using another service*; Firefox uses the system service directly.
-5. To bring in passwords from another manager: Settings → Import → *Choose export file* (Bitwarden, Proton Pass,
+5. To bring in passwords from another manager: Settings → Advanced settings → Import → *Choose export file* (Bitwarden, Proton Pass,
    KeePassXC, KeePass, Chrome, Edge or Firefox, unencrypted), then delete that file.
 
 An APK signed with another key does not install over the old one: Android refuses, and uninstalling erases the

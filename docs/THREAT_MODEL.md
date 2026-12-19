@@ -117,7 +117,7 @@ it still lacks `D` (G-P1).
 | T-P12 | Server sign-in by a rootcard password thief | Y4 | First sign-in needs a rootcard proof, later ones the device auth key (`R ‖ D`); a new instance drops all registrations | SRV-3–SRV-5 | A password thief can register a new device at the server and then delete or withhold data, but cannot write a head (T-P4) |
 | T-P13 | rootcard password typed into a phishing page that imitates rootpass | Y2, Y9 | The password is typed only into the extension's own pages or the app | RC-2, CLI-2 | A user who types it elsewhere gives away `R` and their rootcard identity, not their stores (T-P1) |
 | T-P14 | Modified extension or app | Y10 | Store distribution, reproducible builds, no remote code, strict CSP, minimal permissions, `cargo deny` | CLI-2, CLI-6 | A compromised store account or signing key (AR-P8) |
-| T-P15 | Clipboard and screen leaks | Y9, Y7 | Clipboard cleared after 30 s; `FLAG_SECURE` on Android | CLI-4 | Clipboard managers that copy before clearing |
+| T-P15 | Clipboard and screen leaks | Y9, Y7 | Clipboard cleared after 30 s; `FLAG_SECURE` on Android unless the user allows screenshots | CLI-4 | Clipboard managers that copy before clearing; screenshots the user allowed (AR-P25) |
 | T-P16 | Cross-protocol reuse of rootcard and rootpass signatures | all | Separate `rootpass/` labels, never a `rootcard/` label; server login binds origin and device | DS-1, DS-2, SRV-5 | – |
 | T-P17 | Padding or parser differentials in imports and heads | Y5, Y9 | rootcard's strict canonical JSON, fixed padding with zero check, fuzzed parsers, size limits | PAD-1, EXP-4, LIM-1 | – |
 | T-P19 | A hostile import file (from another manager, or planted) | Y9 | The parser is pure, in the core, size and item limited and fuzzed; every item it returns passes the item schema; only http(s) addresses without user info become autofill addresses, others stay inert text; values are shown as text only; nothing is added before the user sees the counts | EXP-4, EXP-5, ITM-4, ITM-5 | A planted file can still add misleading items (for example a login for a look-alike site) that the user then trusts |
@@ -210,6 +210,10 @@ it still lacks `D` (G-P1).
 - **AR-P24: The unencrypted export.** [EXP-3] writes every secret of the store in the clear to a file the browser saves
   to disk, where rootpass cannot erase it from the downloads folder, backups or sync tools. It needs the rootcard
   password and an acknowledgement each time, and the client says to delete the file once it is imported.
+- **AR-P25: Screenshots the user allowed.** With *Allow screenshots* on (Android, Advanced settings, off by default,
+  [CLI-4]) the app's screens, passwords on them included, can be captured by screenshots, screen recording, screen
+  sharing and the recent apps preview, and by any app the user lets record the screen. The setting warns while it is
+  on; the autofill screens keep `FLAG_SECURE` regardless.
 
 ---
 
