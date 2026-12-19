@@ -34,5 +34,8 @@ functions, so this one crate allows the `unsafe_code` lint; its hand-written cod
 The Android app depends on Jetpack Compose (Material 3, `activity-compose`), `kotlinx-coroutines-android` and JNA
 (which UniFFI's Kotlin uses to call the library), all pinned in `apps/android/gradle/libs.versions.toml`. The system
 prompt is the platform `BiometricPrompt` (no `androidx.biometric`), HTTP is `HttpURLConnection` and JSON is the
-platform's `org.json`, so no networking or serialization library is in the app.
+platform's `org.json`, so no networking or serialization library is in the app. For enrollment codes as QR codes
+([ENR-2]) it adds CameraX (`camera-camera2`, `camera-lifecycle`, `camera-view`: the scanner's preview and frames) and
+ZXing `core` (Apache-2.0, pure Java: draws and reads the QR code); the camera permission is asked for only when the
+user taps Scan.
 

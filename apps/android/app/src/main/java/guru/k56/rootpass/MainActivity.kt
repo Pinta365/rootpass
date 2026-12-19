@@ -162,13 +162,14 @@ private fun SetupScreen(activity: MainActivity, done: () -> Unit) {
             }
             code != null -> {
                 SectionCard("Approve on your other device") {
-                    Text("On a device that already has Rootpass, open Settings → Add a device and type this code:")
+                    Text("On a device that already has Rootpass, open Settings → Add a device, then scan this QR code or type the code under it:")
+                    QrCode(code!!, Modifier.padding(top = 12.dp).align(Alignment.CenterHorizontally))
                     Text(
                         code!!,
                         fontFamily = FontFamily.Monospace,
                         style = MaterialTheme.typography.headlineSmall,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
                     )
                     StatusText(status)
                 }
@@ -873,6 +874,7 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
     var password by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var pending by remember { mutableStateOf<Vault.Pending?>(null) }
+    var scanning by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf<String?>(null) }
     var backup by remember { mutableStateOf(Vault.backupState()) }
     var kitPassword by remember { mutableStateOf("") }
@@ -1053,17 +1055,24 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
         if (registered) {
             SectionCard("Add a device") {
                 val p = pending
-                if (p == null) {
-                    Field("Code shown on the new device", code, { code = it })
-                    OutlinedButton(enabled = code.isNotBlank(), onClick = {
-                        scope.launch {
-                            try {
-                                pending = Vault.readEnrollment(code)
-                            } catch (e: Exception) {
-                                error = "Could not read the request: ${friendly(e)}"
-                            }
+                fun lookUp() {
+                    scope.launch {
+                        try {
+                            pending = Vault.readEnrollment(code)
+                        } catch (e: Exception) {
+                            error = "Could not read the request: ${friendly(e)}"
                         }
-                    }) { Text("Look up") }
+                    }
+                }
+                if (p == null && scanning) {
+                    // [ENR-2]: a scanned code is the typed code; the request is still shown for approval.
+                    QrScanner(onCode = { scanning = false; code = it; lookUp() }, onCancel = { scanning = false })
+                } else if (p == null) {
+                    Field("Code shown on the new device", code, { code = it })
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(enabled = code.isNotBlank(), onClick = { lookUp() }) { Text("Look up") }
+                        OutlinedButton(onClick = { error = ""; scanning = true }) { Text("Scan QR code") }
+                    }
                 } else {
                     Text("Add the device “${p.label}”? Approve only if this is the device you are setting up.")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

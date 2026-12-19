@@ -38,7 +38,8 @@ The APK is `app/build/outputs/apk/debug/app-debug.apk`. CI builds the same and u
 2. On the phone, open `app-debug.apk` and allow installing from that app when Android asks; or, with USB debugging,
    `adb install -r app-debug.apk`.
 3. In rootpass: set up with your rootcard host, handle and password. Choose *Start a new rootpass*, or *Add this phone*
-   to join a rootpass you have in the extension (approve the code there under Devices), or *Recover with my kit*.
+   to join a rootpass you have in the extension (approve the code there under Devices; a phone shows it as a QR code
+   too, which another phone scans under Settings → Add a device), or *Recover with my kit*.
 4. Settings → Autofill → *Turn on autofill* and choose rootpass. In Chrome, also turn on Settings → Autofill services
    → *Autofill using another service*; Firefox uses the system service directly.
 5. To bring in passwords from another manager: Settings → Import → *Choose export file* (Bitwarden, Proton Pass,

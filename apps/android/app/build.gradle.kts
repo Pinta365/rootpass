@@ -75,6 +75,10 @@ dependencies {
     implementation(libs.compose.ui)
     implementation(libs.activity.compose)
     implementation(libs.coroutines.android)
+    implementation(libs.camera.camera2)
+    implementation(libs.camera.lifecycle)
+    implementation(libs.camera.view)
+    implementation(libs.zxing.core)
     // UniFFI's Kotlin binding calls the Rust library through JNA.
     implementation("${libs.jna.get()}@aar")
 

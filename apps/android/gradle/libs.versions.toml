@@ -6,6 +6,8 @@ compose-bom = "2026.12.00"
 activity-compose = "1.13.1"
 coroutines = "1.11.0"
 jna = "5.19.1"
+camerax = "1.7.0"
+zxing = "3.5.4"
 
 [libraries]
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose-bom" }
@@ -14,6 +16,12 @@ compose-ui = { module = "androidx.compose.ui:ui" }
 activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity-compose" }
 coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
+# QR enrollment codes ([ENR-2]): CameraX for the scanner's preview and frames, ZXing core (Apache-2.0, pure Java, no
+# network) to draw and read the QR code. Used only on the "Add a device" and "Add this phone" screens.
+camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "camerax" }
+camera-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camerax" }
+camera-view = { module = "androidx.camera:camera-view", version.ref = "camerax" }
+zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 junit = { module = "junit:junit", version = "4.13.2" }
 json = { module = "org.json:json", version = "20261213" }
 # Instrumented tests on an emulator (androidTest, never in the app): runner, JUnit rules, Compose UI tests and

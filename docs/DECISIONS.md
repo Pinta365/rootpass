@@ -25,7 +25,7 @@ Settled design decisions. The roadmap and open work are the [GitHub issues](http
 | Site matching | No implicit www rule: `www.example.com` and `example.com` are different origins; `site` is `origin`: v1 ships no Public Suffix List; at most 32 addresses per login ([ITM-4], 2026-12-19) |
 | Favorites | None: removed to keep the list simple; old `favorite` flags are ignored ([FLD-8], owner, 2026-12-19) |
 | Passkeys | Not in v1 (#24, v2): ES256 is outside rootcard's primitives ([CRY-1]) and an extension provider needs `webAuthenticationProxy`; both widen what the external review covers (2026-12-19) |
-| Enrollment without a server | Not in v1: local-only devices are added from an export file with the kit ([UNL-4]); the enrollment code is typed, QR later (SPEC §17 question 3, 2026-12-19) |
+| Enrollment without a server | Not in v1: local-only devices are added from an export file with the kit ([UNL-4]); the enrollment code is typed, or on Android shown and scanned as a QR code (SPEC §17 question 3, 2026-12-19; QR #39) |
 | Autofill in frames | The top frame, or a frame of the same origin whose ancestors are all that origin ([CLI-5], 2026-12-19) |
 | Extension autofill without the vault tab | An offscreen keeper holds the device keys after unlock and locks on idle, Lock and screen lock ([CLI-3], AR-P22, 2026-12-19) |
 | Server data | One durable file per identity ([SRV-19]); quotas set by the operator, by default 16 stores and 64 MiB per identity; no old heads and no expiry, recovery is the export (SPEC §17 question 5, [SRV-10], 2026-12-19) |
