@@ -449,9 +449,13 @@ private fun ItemList(onOpen: (String) -> Unit, onNew: (String) -> Unit, onSettin
     var q by remember { mutableStateOf("") }
     var newType by remember { mutableStateOf(false) }
     var type by remember { mutableStateOf<String?>(null) }
+    var place by remember { mutableStateOf<String?>(null) } // [FLD-8]: "favorites" or a folder id
+    // A folder removed elsewhere reads as no filter.
+    val active = place?.takeIf { p -> p == "favorites" || Vault.folders.any { it.first == p } }
     val shown = Vault.items.entries
         .filter { Items.TYPES.containsKey(it.value.optString("type")) && Items.matches(it.value, q) }
         .filter { type == null || it.value.optString("type") == type }
+        .filter { Items.inFilter(it.value, active) }
         .sortedWith { a, b -> Items.order.compare(a.value, b.value) }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -463,6 +467,12 @@ private fun ItemList(onOpen: (String) -> Unit, onNew: (String) -> Unit, onSettin
                 TextButton(onClick = { autoUnlock = false; Vault.lock() }) { Text("Lock") }
             }
             Field("Search", q, { q = it }, last = true)
+            if (Vault.folders.isNotEmpty() || Vault.items.values.any { it.optBoolean("favorite") }) {
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(active == "favorites", { place = if (active == "favorites") null else "favorites" }, label = { Text("★ Favorites") })
+                    for ((fid, name) in Vault.folders) FilterChip(active == fid, { place = if (active == fid) null else fid }, label = { Text(name) })
+                }
+            }
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 FilterChip(type == null, { type = null }, label = { Text("All") })
                 for ((t, def) in Items.TYPES) FilterChip(type == t, { type = if (type == t) null else t }, label = { Text(def.label) })
@@ -492,7 +502,7 @@ private fun ItemList(onOpen: (String) -> Unit, onNew: (String) -> Unit, onSettin
                                 // [FLD-6]: a conflict copy carries a visible mark until it is deleted or edited.
                                 Text("Conflict copy", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
                             }
-                            Text(Items.title(item), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1)
+                            Text((if (item.optBoolean("favorite")) "★ " else "") + Items.title(item), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1)
                             val sub = f.optString("username").ifEmpty { f.optString("fingerprint") }.ifEmpty { Items.TYPES[item.optString("type")]?.label ?: "" }
                             Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                         }
@@ -545,6 +555,10 @@ private fun Editor(id: String?, type: String, close: () -> Unit) {
         androidx.compose.runtime.mutableStateMapOf<String, String>().apply { putAll(m) }
     }
     val revealed = remember(id) { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
+    // [FLD-3]: custom fields; [FLD-8]: folder (a folder no longer in the body reads as none) and favorite.
+    val custom = remember(id) { androidx.compose.runtime.mutableStateListOf<Items.Custom>().apply { addAll(Items.customFields(item)) } }
+    var folder by remember(id) { mutableStateOf(item?.optString("folder")?.takeIf { f -> Vault.folders.any { it.first == f } } ?: "") }
+    var favorite by remember(id) { mutableStateOf(item?.optBoolean("favorite") == true) }
     var status by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     var urlError by remember { mutableStateOf("") }
@@ -577,7 +591,7 @@ private fun Editor(id: String?, type: String, close: () -> Unit) {
                         }
                     }
                 }
-                val built = Items.build(type, v, now(), item)
+                val built = Items.build(type, v, now(), item, custom.toList(), Items.Place(folder, favorite))
                 Vault.put(id, built)
                 Vault.status = "Saved."
                 close()
@@ -662,6 +676,35 @@ private fun Editor(id: String?, type: String, close: () -> Unit) {
         val noteSecret = Items.noteIsSecret(type)
         Field("Note", values["note"] ?: "", { values["note"] = it }, secret = noteSecret, reveal = revealed["note"] == true || !noteSecret, singleLine = false,
             onReveal = if (noteSecret) ({ revealed["note"] = revealed["note"] != true }) else null)
+        Text("Custom fields", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
+        custom.forEachIndexed { i, c ->
+            Field("Name", c.name, { custom[i] = c.copy(name = it.take(Items.CUSTOM_NAME_MAX)); error = "" })
+            Field("Value", c.value, { custom[i] = c.copy(value = it); error = "" }, secret = c.secret, reveal = revealed["custom$i"] == true,
+                singleLine = false, onReveal = if (c.secret) ({ revealed["custom$i"] = revealed["custom$i"] != true }) else null)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(c.secret, { custom[i] = c.copy(secret = it) })
+                Text("Secret", Modifier.padding(start = 8.dp).weight(1f))
+                TextButton(onClick = {
+                    Clip.copy(context, c.value)
+                    status = "Copied. The clipboard is cleared in 30 seconds."
+                }) { Text("Copy") }
+                TextButton(onClick = { custom.removeAt(i); revealed.clear() }) { Text("Remove") }
+            }
+        }
+        if (custom.size < Items.CUSTOM_MAX) {
+            TextButton(onClick = { custom.add(Items.Custom("", "")) }) { Text("Add field") }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Favorite", Modifier.weight(1f))
+            Switch(favorite, { favorite = it })
+        }
+        if (Vault.folders.isNotEmpty()) {
+            Text("Folder", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(folder.isEmpty(), { folder = "" }, label = { Text("No folder") })
+                for ((fid, name) in Vault.folders) FilterChip(folder == fid, { folder = fid }, label = { Text(name) })
+            }
+        }
         PrimaryButton("Save", { save() })
         Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (id != null) {
@@ -810,6 +853,8 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
     var newKit by remember { mutableStateOf<Vault.NewKit?>(null) }
     var confirmKey by remember { mutableStateOf(false) }
     var importPlan by remember { mutableStateOf<Vault.ImportPlan?>(null) }
+    var newFolder by remember { mutableStateOf("") }
+    var confirmFolder by remember { mutableStateOf<String?>(null) }
     var importing by remember { mutableStateOf(false) }
     val pickImport = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -1018,6 +1063,42 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
                     }
                 }) { Text(if (confirmKey) "Tap again for a new store key" else "New store key") }
             }
+        }
+
+        SectionCard("Folders") {
+            if (Vault.folders.isEmpty()) Text("Group items in folders. Removing a folder keeps its items.")
+            for ((fid, name) in Vault.folders) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(name, Modifier.weight(1f))
+                    TextButton(onClick = {
+                        // Two taps instead of a modal dialog. The items stay, without a folder.
+                        if (confirmFolder != fid) {
+                            confirmFolder = fid
+                        } else {
+                            confirmFolder = null
+                            scope.launch {
+                                try {
+                                    Vault.removeFolder(fid)
+                                } catch (e: Exception) {
+                                    error = "Could not remove the folder: ${friendly(e)}"
+                                }
+                            }
+                        }
+                    }) { Text(if (confirmFolder == fid) "Tap again to remove" else "Remove", color = MaterialTheme.colorScheme.error) }
+                }
+            }
+            Field("New folder", newFolder, { newFolder = it.take(Items.FOLDER_NAME_MAX) }, last = true)
+            OutlinedButton(enabled = newFolder.isNotBlank(), onClick = {
+                val n = newFolder
+                newFolder = ""
+                scope.launch {
+                    try {
+                        Vault.setFolder(null, n)
+                    } catch (e: Exception) {
+                        error = "Could not add the folder: ${if (e is Items.Invalid) e.code() else friendly(e)}"
+                    }
+                }
+            }) { Text("Add folder") }
         }
 
         SectionCard("Import") {

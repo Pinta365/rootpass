@@ -248,6 +248,15 @@ fn device_store_kit_and_export() {
     let new_rec = s(&parse_json(rotated.as_bytes()).unwrap().as_array().unwrap()[0]);
     assert!(store.read(new_rec.clone()).unwrap().contains("Example"));
 
+    // Folders live in the body ([FLD-8]).
+    let folder = store.set_folder(vec![], "Work".into()).unwrap();
+    assert_eq!(store.set_folder(folder.clone(), "Jobb".into()).unwrap(), folder);
+    assert!(store.body().unwrap().contains("Jobb"));
+    assert!(store.set_folder(vec![], String::new()).is_err());
+    assert!(store.remove_folder(folder.clone()).unwrap());
+    assert!(!store.remove_folder(folder).unwrap());
+    store.commit().unwrap();
+
     // A new kit always rotates ([KIT-4], [ROT-3]): the old kit opens nothing written after it.
     let kit2 = kit_generate().unwrap();
     let kb2 = kit_box(kit2.clone(), r.clone(), account.clone()).unwrap();

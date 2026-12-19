@@ -7,6 +7,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 /** The item rules of docs/ITEMS.md as the app applies them; the same cases as the extension's items.test.mjs. */
@@ -136,5 +137,34 @@ class ItemsTest {
     fun base64url() {
         assertEquals("-_8", b64(byteArrayOf(0xfb.toByte(), 0xff.toByte())))
         assertEquals(listOf<Byte>(0xfb.toByte(), 0xff.toByte()), unb64("-_8").toList())
+    }
+
+    /** [FLD-3]: custom fields are added, kept, marked secret and checked; [FLD-8]: folder and favorite. */
+    @Test
+    fun customFieldsFoldersAndFavorites() {
+        val rows = listOf(Items.Custom(" PIN ", "1234", true), Items.Custom("", ""), Items.Custom("Note", "x"))
+        val item = Items.build("login", mapOf("title" to "Bank"), 100, null, rows, Items.Place("F1", true))
+        val c = item.getJSONObject("fields").getJSONArray("custom")
+        assertEquals(2, c.length())
+        assertEquals("PIN", c.getJSONObject(0).getString("name"))
+        assertTrue(c.getJSONObject(0).getBoolean("secret"))
+        assertFalse(c.getJSONObject(1).has("secret"))
+        assertEquals("F1", item.getString("folder"))
+        assertTrue(item.getBoolean("favorite"))
+        assertEquals(rows.filter { it.name.isNotEmpty() }.map { it.copy(name = it.name.trim()) }, Items.customFields(item))
+        // Kept when not given; replaced (here removed) when given; a dropped folder and favorite are removed.
+        val kept = Items.build("login", mapOf("title" to "Bank"), 200, item)
+        assertEquals(2, kept.getJSONObject("fields").getJSONArray("custom").length())
+        val cleared = Items.build("login", mapOf("title" to "Bank"), 300, item, emptyList(), Items.Place("", false))
+        assertFalse(cleared.getJSONObject("fields").has("custom"))
+        assertFalse(cleared.has("folder") || cleared.has("favorite"))
+        assertTrue(Items.inFilter(item, "favorites") && Items.inFilter(item, "F1") && !Items.inFilter(item, "F2") && Items.inFilter(item, null))
+        for (bad in listOf(listOf(Items.Custom("", "value")), listOf(Items.Custom("x".repeat(257), "")), List(65) { Items.Custom("n$it", "v") })) {
+            try {
+                Items.build("login", mapOf("title" to "T"), 1, null, bad)
+                fail("accepted $bad")
+            } catch (_: Items.Invalid) {
+            }
+        }
     }
 }

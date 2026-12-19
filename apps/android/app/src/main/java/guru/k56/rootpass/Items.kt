@@ -133,12 +133,66 @@ object Items {
      * Build the item to save from form values. `previous` is the decrypted item when editing: its unknown fields and
      * `created` are kept ([FLD-1], [FLD-5]); a saved edit drops a conflict mark ([FLD-6]).
      */
-    fun build(type: String, values: Map<String, String>, now: Long, previous: JSONObject?): JSONObject {
+    /** A custom field ([FLD-3]). */
+    data class Custom(val name: String, val value: String, val secret: Boolean = false)
+
+    /** Where an item is listed ([FLD-8]): a folder id from the body or empty, and the favorite mark. */
+    data class Place(val folder: String, val favorite: Boolean)
+
+    const val CUSTOM_MAX = 64
+    const val CUSTOM_NAME_MAX = 256
+    const val FOLDER_NAME_MAX = 64
+
+    /** An item's custom fields as the editor shows them; entries that do not fit the schema are left out. */
+    fun customFields(item: JSONObject?): List<Custom> {
+        val c = item?.optJSONObject("fields")?.optJSONArray("custom") ?: return emptyList()
+        return (0 until c.length()).mapNotNull { i ->
+            val x = c.optJSONObject(i) ?: return@mapNotNull null
+            val name = x.opt("name") as? String ?: return@mapNotNull null
+            val value = x.opt("value") as? String ?: return@mapNotNull null
+            Custom(name, value, x.opt("secret") == true)
+        }
+    }
+
+    /** Check and normalize the editor's custom fields ([FLD-3]): rows without a name and value are dropped. */
+    fun checkCustom(rows: List<Custom>): List<Custom> {
+        val out = mutableListOf<Custom>()
+        for (r in rows) {
+            val name = r.name.trim()
+            if (name.isEmpty() && r.value.isEmpty()) continue
+            if (name.isEmpty()) throw Invalid("A custom field needs a name.")
+            if (name.length > CUSTOM_NAME_MAX) throw Invalid("A custom field name is longer than $CUSTOM_NAME_MAX characters.")
+            out.add(Custom(name, r.value, r.secret))
+        }
+        if (out.size > CUSTOM_MAX) throw Invalid("At most $CUSTOM_MAX custom fields.")
+        return out
+    }
+
+    /** Whether an item is in the list filter: null for all, "favorites", or a folder id ([FLD-8]). */
+    fun inFilter(item: JSONObject, filter: String?): Boolean = when (filter) {
+        null -> true
+        "favorites" -> item.optBoolean("favorite")
+        else -> item.optString("folder") == filter
+    }
+
+    /**
+     * Build the item to save from form values. `previous` is the decrypted item when editing: its unknown fields and
+     * `created` are kept ([FLD-1], [FLD-5]). `custom`, if given, replaces the custom fields ([FLD-3]); `place`, if
+     * given, sets `folder` and `favorite` ([FLD-8]). Throws [Invalid] with a user-facing message.
+     */
+    fun build(
+        type: String,
+        values: Map<String, String>,
+        now: Long,
+        previous: JSONObject?,
+        custom: List<Custom>? = null,
+        place: Place? = null,
+    ): JSONObject {
         val def = TYPES[type] ?: throw Invalid("Unknown item type.")
         val title = (values["title"] ?: "").trim()
         if (title.isEmpty()) throw Invalid("A title is required.")
         if (title.length > TITLE_MAX) throw Invalid("The title is longer than $TITLE_MAX characters.")
-        val known = setOf("title", "note", "urls") + def.fields.map { it.name }
+        val known = setOf("title", "note", "urls") + def.fields.map { it.name } + (if (custom != null) setOf("custom") else emptySet())
         val fields = JSONObject()
         val prevFields = previous?.optJSONObject("fields")
         prevFields?.keyList()?.forEach { k -> if (k !in known && k != "conflict") fields.put(k, prevFields.get(k)) }
@@ -166,11 +220,29 @@ object Items {
                 fields.put(f.name, v)
             }
         }
+        if (custom != null) {
+            val c = checkCustom(custom)
+            if (c.isNotEmpty()) {
+                val a = JSONArray()
+                for (x in c) {
+                    val o = JSONObject().put("name", x.name).put("value", x.value)
+                    if (x.secret) o.put("secret", true)
+                    a.put(o)
+                }
+                fields.put("custom", a)
+            }
+        }
         val note = values["note"] ?: ""
         if (note.isNotEmpty()) fields.put("note", note)
         val item = if (previous != null) JSONObject(previous.toString()) else JSONObject()
         item.put("v", 1).put("type", type).put("created", previous?.optLong("created", now) ?: now)
             .put("modified", now).put("fields", fields)
+        if (place != null) {
+            item.remove("folder")
+            item.remove("favorite")
+            if (place.folder.isNotEmpty()) item.put("folder", place.folder)
+            if (place.favorite) item.put("favorite", true)
+        }
         return item
     }
 

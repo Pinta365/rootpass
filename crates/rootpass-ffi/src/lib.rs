@@ -364,6 +364,19 @@ impl Store {
         })
     }
 
+    /// Add a folder (`id` empty) or rename one ([FLD-8]). Returns its id. → `bad_field` for a name outside 1–64
+    /// characters, `too_large` past the folder limit
+    pub fn set_folder(&self, id: Vec<u8>, name: String) -> R<Vec<u8>> {
+        let id = if id.is_empty() { None } else { Some(arr::<16>(&id)?) };
+        self.with(|s| Ok(s.set_folder(id, &name, &mut random()?).map_err(err)?.to_vec()))
+    }
+
+    /// Remove a folder ([FLD-8]); its items stay. Returns whether it existed.
+    pub fn remove_folder(&self, id: Vec<u8>) -> R<bool> {
+        let id = arr::<16>(&id)?;
+        self.with(|s| Ok(s.remove_folder(&id)))
+    }
+
     /// Replace the kit entry with the kit box `kit_box` ([KIT-4]); after [`Store::rotate`] it is wrapped for the new
     /// epoch.
     pub fn set_kit(&self, kit_box: Vec<u8>, now: i64) -> R<()> {

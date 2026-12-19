@@ -78,6 +78,10 @@ object Vault {
         private set
     var devices by mutableStateOf<List<DeviceEntry>>(emptyList())
         private set
+
+    /** The open store's folders ([FLD-8]), id → name, sorted by name. */
+    var folders by mutableStateOf<List<Pair<String, String>>>(emptyList())
+        private set
     var unlocked by mutableStateOf(false)
         private set
     var status by mutableStateOf("")
@@ -125,6 +129,7 @@ object Vault {
         main.post {
             items = emptyMap()
             devices = emptyList()
+            folders = emptyList()
             storeName = ""
             unlocked = false
             if (wasUnlocked) status = message
@@ -147,9 +152,12 @@ object Vault {
             devs.add(DeviceEntry(id, e.optString("label"), e.optLong("added"), e.optBoolean("weak"), id == self))
         }
         val name = body.optString("name")
+        val fo = body.optJSONObject("folders") ?: JSONObject()
+        val folderList = fo.keyList().map { it to (fo.optJSONObject(it)?.optString("name") ?: "") }.sortedBy { it.second.lowercase() }
         withContext(Dispatchers.Main) {
             items = decrypted
             devices = devs
+            folders = folderList
             storeName = name
             unlocked = true
             touch()
@@ -337,6 +345,38 @@ object Vault {
         publish()
         scheduleSync()
         return newId
+    }
+
+    // -- Folders ([FLD-8]) ---------------------------------------------------------------------------------------------
+
+    /** Add a folder (`id` null) or rename one. Returns its id. → `bad_field`, `too_large` */
+    suspend fun setFolder(id: String?, name: String): String {
+        val n = name.trim()
+        if (n.isEmpty() || n.length > Items.FOLDER_NAME_MAX) throw Items.Invalid("A folder name has 1–${Items.FOLDER_NAME_MAX} characters.")
+        val fid = withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val (s, _, _) = requireOpen()
+                val out = b64(s.setFolder(id?.let(::unb64) ?: ByteArray(0), n))
+                commitHead()
+                out
+            }
+        }
+        publish()
+        scheduleSync()
+        return fid
+    }
+
+    /** Remove a folder; its items stay, shown without a folder. */
+    suspend fun removeFolder(id: String) {
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val (s, _, _) = requireOpen()
+                s.removeFolder(unb64(id))
+                commitHead()
+            }
+        }
+        publish()
+        scheduleSync()
     }
 
     // -- Import from other password managers ([EXP-4], [EXP-5]) ------------------------------------------------------
