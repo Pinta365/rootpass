@@ -6,6 +6,25 @@
     <!-- The system prompt that opens the Keystore key ([DEV-4]). -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
+    <!-- Package visibility for the signature check of trusted browsers ([CLI-9]); generated from TRUSTED_BROWSERS. -->
+    <queries>
+        <package android:name="com.android.chrome" />
+        <package android:name="com.chrome.beta" />
+        <package android:name="com.chrome.dev" />
+        <package android:name="com.chrome.canary" />
+        <package android:name="org.chromium.chrome" />
+        <package android:name="org.mozilla.firefox" />
+        <package android:name="org.mozilla.firefox_beta" />
+        <package android:name="org.mozilla.fenix" />
+        <package android:name="org.mozilla.focus" />
+        <package android:name="com.microsoft.emmx" />
+        <package android:name="com.brave.browser" />
+        <package android:name="com.sec.android.app.sbrowser" />
+        <package android:name="com.vivaldi.browser" />
+        <package android:name="com.duckduckgo.mobile.android" />
+        <package android:name="app.vanadium.browser" />
+    </queries>
+
     <!-- No backup: the device half and the cached R must stay on this phone ([DEV-1]). -->
     <application
         android:name=".RootpassApp"

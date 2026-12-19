@@ -105,7 +105,8 @@ The spec comes before the code, and no real passwords go in before an external r
      (docs/ANDROID.md)
    - [ ] Run the app on real devices and an emulator in CI (the build machine has no KVM); end-to-end tests against
      rootpassd and a rootcard dev host
-   - [ ] Pin the trusted browsers' signing certificates (AR-P16); Digital Asset Links for apps (AR-P15)
+   - [x] Trusted browsers pinned to their signing certificates ([CLI-9], AR-P16)
+   - [ ] Digital Asset Links for apps (AR-P15)
    - [ ] Enrollment by QR code; import ([EXP-4]) in the app; save a login when a form is submitted
    - [ ] Credential Manager provider for passkeys (phase 6)
 6. **Rest of v1.** Kit flows, passkeys, editing custom fields, save-on-submit, password health.

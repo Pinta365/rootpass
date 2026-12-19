@@ -27,7 +27,7 @@ class RootpassAutofillService : AutofillService() {
     override fun onFillRequest(request: FillRequest, cancellationSignal: CancellationSignal, callback: FillCallback) {
         Vault.init(this)
         val structure = request.fillContexts.lastOrNull()?.structure
-        val target = structure?.let(::parse)
+        val target = structure?.let { parse(it) { pkg -> installedSigners(this, pkg) } }
         if (target == null || target.packageName == packageName || target.ids.isEmpty()) {
             callback.onSuccess(null)
             return

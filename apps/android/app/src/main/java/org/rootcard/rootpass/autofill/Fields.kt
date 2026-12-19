@@ -31,14 +31,28 @@ data class Target(
 }
 
 /**
- * Browsers whose reported web domain rootpass trusts ([CLI-9]). Any app can put a web domain on its own views, so a
- * domain from another app is ignored: there the user picks a login in rootpass's own screen, which names the app.
+ * Browsers whose reported web domain rootpass trusts ([CLI-9]), each with the SHA-256 digests of the signing
+ * certificates it may carry. Any app can put a web domain on its own views, so a domain is used only from one of these
+ * packages, and only when the installed package is signed by one of its certificates: a sideloaded app that takes a
+ * listed name is not trusted. The digests are from Google's list of privileged browsers for Credential Manager
+ * (www.gstatic.com/gpm-passkeys-privileged-apps/apps.json), copied into the app; nothing is fetched at run time.
  */
-val TRUSTED_BROWSERS = setOf(
-    "com.android.chrome", "com.chrome.beta", "com.chrome.dev", "com.chrome.canary", "org.chromium.chrome",
-    "org.mozilla.firefox", "org.mozilla.firefox_beta", "org.mozilla.fenix", "org.mozilla.focus",
-    "com.microsoft.emmx", "com.brave.browser", "com.sec.android.app.sbrowser", "com.vivaldi.browser",
-    "com.duckduckgo.mobile.android", "com.opera.browser", "com.kiwibrowser.browser",
+val TRUSTED_BROWSERS: Map<String, Set<String>> = mapOf(
+    "com.android.chrome" to setOf("f0fd6c5b410f25cb25c3b53346c8972fae30f8ee7411df910480ad6b2d60db83", "1975b2f17177bc89a5dff31f9e64a6cae281a53dc1d1d59b1d147fe1c82afa00"),
+    "com.chrome.beta" to setOf("da633d34b69e63ae2103b49d53ce052fc5f7f3c53aab94fdc2a208bdfd14249c", "3d7a1223019aa39d9ea0e3436ab7c0896bfb4fb679f4de5fe7c23f326c8f994a"),
+    "com.chrome.dev" to setOf("9044ee5fee4bbc5e21dd44665431c4eb1f1f71a32716a0bc927bcbb39233cabf", "3d7a1223019aa39d9ea0e3436ab7c0896bfb4fb679f4de5fe7c23f326c8f994a"),
+    "com.chrome.canary" to setOf("2019dfa1fb23efbf70c5bcd1443c5beab04f3f2ff4366e9ac1e3457639a24cfc"),
+    "org.chromium.chrome" to setOf("c6adb8b83c6d4c17d292afde56fd488a51d316ff8f2c11c5410223bff8a7dbb3", "1975b2f17177bc89a5dff31f9e64a6cae281a53dc1d1d59b1d147fe1c82afa00"),
+    "org.mozilla.firefox" to setOf("a78b62a5165b4494b2fead9e76a280d22d937fee6251aece599446b2ea319b04"),
+    "org.mozilla.firefox_beta" to setOf("a78b62a5165b4494b2fead9e76a280d22d937fee6251aece599446b2ea319b04"),
+    "org.mozilla.fenix" to setOf("5004779088e7f988d5bc5cc5f8798febf4f8cd084a1b2a46efd4c8ee4aeaf211"),
+    "org.mozilla.focus" to setOf("6203a473be36d64ee37f87fa500edbc79eab930610ab9b9fa4ca7d5c1f1b4ffc"),
+    "com.microsoft.emmx" to setOf("01e1999710a82c2749b4d50c445dc85d670b6136089d0a766a73827c82a1eac9"),
+    "com.brave.browser" to setOf("9c2db70513515fdbfbbc585b3edf3d7123d4dc67c94ffd306361c1d79bbf18ac"),
+    "com.sec.android.app.sbrowser" to setOf("34df0e7a9f1cf1892e45c056b4973cd81ccf148a4050d11aea4ac5a65f900a42", "c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8"),
+    "com.vivaldi.browser" to setOf("e8a78544655ba8c09817f732768f5689b1662ec4b2bc5a0bc0ec138d33ca3d1e"),
+    "com.duckduckgo.mobile.android" to setOf("bb7bb31c573c46a1da7fc5c528a6acf432108456feec50810c7f33694eb3d2d4"),
+    "app.vanadium.browser" to setOf("c6adb8b83c6d4c17d292afde56fd488a51d316ff8f2c11c5410223bff8a7dbb3"),
 )
 
 private fun AssistStructure.ViewNode.htmlAttr(name: String): String? =
@@ -122,7 +136,7 @@ private fun isTextField(n: AssistStructure.ViewNode) =
  * Find the fields of a screen: the first field of each kind. On a login form (a password field), an email field
  * before it counts as the username, and the last unrecognised text field before it too.
  */
-fun parse(structure: AssistStructure): Target? {
+fun parse(structure: AssistStructure, signers: (String) -> List<ByteArray>): Target? {
     val pkg = structure.activityComponent?.packageName ?: return null
     var domain: String? = null
     var scheme: String? = null
@@ -149,11 +163,32 @@ fun parse(structure: AssistStructure): Target? {
     // A lone email field on a login screen (first step of a two-step sign-in) is a username too.
     if (pw < 0 && Kind.USERNAME !in fields && fields.keys == setOf(Kind.EMAIL)) fields[Kind.USERNAME] = fields.getValue(Kind.EMAIL)
     if (fields.isEmpty()) return null
-    return Target(pkg, webOrigin(pkg, scheme, domain), fields)
+    val trusted = trustedBrowser(pkg, signers(pkg))
+    return Target(pkg, if (trusted) webOrigin(pkg, scheme, domain) else null, fields)
+}
+
+/** Whether `pkg` is a listed browser signed by one of its certificates (`signers`: DER certificates) ([CLI-9]). */
+fun trustedBrowser(pkg: String, signers: List<ByteArray>, list: Map<String, Set<String>> = TRUSTED_BROWSERS): Boolean {
+    val pins = list[pkg] ?: return false
+    val md = java.security.MessageDigest.getInstance("SHA-256")
+    return signers.isNotEmpty() && signers.any { cert -> md.digest(cert).joinToString("") { "%02x".format(it) } in pins }
+}
+
+/** The signing certificates of an installed package (the current signers, with rotation history), or none. */
+fun installedSigners(context: android.content.Context, pkg: String): List<ByteArray> = try {
+    val info = context.packageManager.getPackageInfo(pkg, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES).signingInfo
+    when {
+        info == null -> emptyList()
+        info.hasMultipleSigners() -> info.apkContentsSigners.map { it.toByteArray() }
+        else -> info.signingCertificateHistory.map { it.toByteArray() }
+    }
+} catch (_: Exception) {
+    emptyList()
 }
 
 /**
- * The page's origin, only from a trusted browser ([CLI-9]). Without a reported scheme there is no origin, so an http
+ * The page's origin from what a trusted browser reported ([CLI-9]); `parse` checks the browser's signature first.
+ * Without a reported scheme there is no origin, so an http
  * page is never taken for https ([CLI-5]).
  */
 fun webOrigin(pkg: String, scheme: String?, domain: String?): String? {

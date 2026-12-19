@@ -3,6 +3,10 @@ package org.rootcard.rootpass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.rootcard.rootpass.autofill.TRUSTED_BROWSERS
+import org.rootcard.rootpass.autofill.trustedBrowser
 import org.rootcard.rootpass.autofill.webOrigin
 
 /** [CLI-9]: a page origin only from a trusted browser that reports the scheme. */
@@ -18,5 +22,20 @@ class AutofillRulesTest {
         assertNull(webOrigin("com.android.chrome", null, "example.com"))
         assertNull(webOrigin("com.android.chrome", "javascript", "example.com"))
         assertNull(webOrigin("com.android.chrome", "https", ""))
+    }
+
+    @Test
+    fun browsersArePinnedToTheirCertificates() {
+        val cert = "a test certificate".toByteArray()
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(cert).joinToString("") { "%02x".format(it) }
+        val list = mapOf("com.example.browser" to setOf(digest))
+        assertTrue(trustedBrowser("com.example.browser", listOf(byteArrayOf(1), cert), list))
+        // The right name with another signer (a sideloaded look-alike), no signer, or an unlisted name: not trusted.
+        assertFalse(trustedBrowser("com.example.browser", listOf(byteArrayOf(1)), list))
+        assertFalse(trustedBrowser("com.example.browser", emptyList(), list))
+        assertFalse(trustedBrowser("com.other", listOf(cert), list))
+        assertFalse(trustedBrowser("com.android.chrome", listOf(cert)))
+        // Every pin is a SHA-256 digest in lower-case hex.
+        assertTrue(TRUSTED_BROWSERS.values.flatten().all { Regex("^[0-9a-f]{64}$").matches(it) })
     }
 }
