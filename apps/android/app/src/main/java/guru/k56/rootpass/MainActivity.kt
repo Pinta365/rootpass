@@ -385,6 +385,8 @@ fun UnlockScreen(activity: android.app.Activity, onUnlocked: () -> Unit = {}) {
             SectionCard("Write the Rootpass key back?") {
                 Text("Your rootcard identity has a new instance that no longer holds the Rootpass key. This phone has it " +
                     "and can store it in your rootcard identity again, so that your other devices and the emergency kit keep working.")
+                Banner("Only do this if you created the new instance yourself (for example after resetting your rootcard). " +
+                    "If you did not, someone else may control your rootcard identity: choose Not now and check it at your rootcard home.", Tone.WARNING)
                 PrimaryButton("Write it back", { ask.complete(true) })
                 OutlinedButton(onClick = { ask.complete(false) }, modifier = Modifier.fillMaxWidth()) { Text("Not now") }
             }
