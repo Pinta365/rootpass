@@ -55,6 +55,12 @@ fn json(s: &str) -> Result<Value, JsError> {
     parse_json(s.as_bytes()).map_err(|e| err(e.into()))
 }
 
+/// Plaintext JSON for the page: copied straight into a JavaScript string, with the Rust copy wiped ([IMP-1]).
+fn plain_out(v: &rootpass::plain::Plain) -> js_sys::JsString {
+    let bytes = v.canonical();
+    js_sys::JsString::from(core::str::from_utf8(&bytes).unwrap_or_default())
+}
+
 fn to_string(v: &Value) -> String {
     String::from_utf8(canonical(v)).unwrap_or_default()
 }
@@ -246,7 +252,8 @@ impl Store {
     #[wasm_bindgen(js_name = putItem)]
     pub fn put_item(&mut self, id: &[u8], item: &str, random: &js_sys::Function) -> Result<String, JsError> {
         let id = if id.is_empty() { None } else { Some(arr::<16>(id)?) };
-        let rec = self.0.put_item(id, &json(item)?, &mut checked(random)?).map_err(err)?;
+        let item = rootpass::plain::Plain::new(json(item)?);
+        let rec = self.0.put_item(id, &item, &mut checked(random)?).map_err(err)?;
         Ok(String::from_utf8(canonical_map(&rec.to_map())).unwrap_or_default())
     }
 
@@ -257,8 +264,8 @@ impl Store {
     }
 
     /// Decrypt a listed item record ([HED-11]). Returns the item, canonical JSON.
-    pub fn read(&self, record: &str) -> Result<String, JsError> {
-        self.0.read(&record_from(record)?).map(|v| to_string(&v)).map_err(err)
+    pub fn read(&self, record: &str) -> Result<js_sys::JsString, JsError> {
+        self.0.read(&record_from(record)?).map(|v| plain_out(&v)).map_err(err)
     }
 
     /// Enroll a device from a decrypted request ([ENR-4]). `by` is the approving device's id, or empty after a kit
@@ -503,15 +510,15 @@ pub fn export_parse(bytes: &[u8], account: &str) -> Result<String, JsError> {
 /// Parse an export of another password manager ([EXP-4], [EXP-5]). Returns `{format, items, skipped}` as canonical
 /// JSON; add each item with [`Store::put_item`]. → `too_large`, `bad_import`
 #[wasm_bindgen(js_name = importParse)]
-pub fn import_parse(bytes: &[u8], now: f64) -> Result<String, JsError> {
+pub fn import_parse(bytes: &[u8], now: f64) -> Result<js_sys::JsString, JsError> {
     let i = rootpass::import::parse(bytes, now as i64).map_err(err)?;
-    Ok(to_string(
-        &rootcard::json::Map::new()
+    Ok(plain_out(&rootpass::plain::Plain::new(
+        rootcard::json::Map::new()
             .with("format", i.format.name())
             .with("items", i.items)
             .with("skipped", i.skipped as i64)
             .into(),
-    ))
+    )))
 }
 
 /// Parse a TOTP URI or bare base32 secret ([TOT-1]). Returns `{uri, issuer, label, algorithm, digits, period}` as
@@ -533,8 +540,11 @@ pub fn totp_parse(text: &str) -> Result<String, JsError> {
 
 /// The secret of a TOTP URI, for importing an HMAC key into WebCrypto ([TOT-2]). Clear the array after use.
 #[wasm_bindgen(js_name = totpSecret)]
-pub fn totp_secret(uri: &str) -> Result<Vec<u8>, JsError> {
-    Ok(rootpass::totp::parse(uri).map_err(err)?.secret.to_vec())
+pub fn totp_secret(uri: &str) -> Result<js_sys::Uint8Array, JsError> {
+    // Copied straight into the page; the Rust copy is wiped on drop ([IMP-1]).
+    Ok(js_sys::Uint8Array::from(
+        &rootpass::totp::parse(uri).map_err(err)?.secret[..],
+    ))
 }
 
 /// The HMAC message for `now` (seconds) ([TOT-2]).

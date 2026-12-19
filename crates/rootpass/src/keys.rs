@@ -127,9 +127,14 @@ impl Wrap {
         let b = x25519_public(secret);
         let s = x25519(secret, &self.epk)?;
         let wk = wrap_key(&s, &self.epk, &b, account, store, epoch, id);
-        let vk = aes_gcm_decrypt(&wk, &self.nonce, &self.ct, b"")?;
-        let vk: [u8; 32] = vk.as_slice().try_into().map_err(|_| Error::UNLOCK_FAILED)?;
-        Ok(StoreKey(Zeroizing::new(vk)))
+        // The decrypted buffer holds the store key: wiped as soon as it is copied ([IMP-1]).
+        let vk = Zeroizing::new(aes_gcm_decrypt(&wk, &self.nonce, &self.ct, b"")?);
+        if vk.len() != 32 {
+            return Err(Error::UNLOCK_FAILED);
+        }
+        let mut k = Zeroizing::new([0u8; 32]);
+        k.copy_from_slice(&vk);
+        Ok(StoreKey(k))
     }
 
     pub(crate) fn to_map(&self) -> Map {
