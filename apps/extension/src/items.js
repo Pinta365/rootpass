@@ -7,7 +7,7 @@ export const TYPES = {
     fields: [
       { name: 'username', label: 'Username' },
       { name: 'password', label: 'Password', secret: true, generate: true },
-      { name: 'url', label: 'Address', kind: 'url' },
+      { name: 'url', label: 'Addresses', kind: 'url', multiline: true, hint: 'one per line, for example both example.com and www.example.com' },
       { name: 'totp', label: 'One-time code (TOTP)', secret: true, kind: 'totp', hint: 'an otpauth:// link or a setup key' },
     ],
   },
@@ -57,8 +57,12 @@ export const TITLE_MAX = 256;
 /** The note field counts as secret only for notes ([FLD-2]). */
 export const noteIsSecret = (type) => type === 'note';
 
-/** The address of a login, as written in the form, from its `urls` list ([ITM-4]). */
-export const firstUrl = (fields) => (Array.isArray(fields.urls) && typeof fields.urls[0]?.url === 'string' ? fields.urls[0].url : '');
+/** The addresses of a login as written in the form, one per line, from its `urls` list ([ITM-4]). */
+export const urlLines = (fields) =>
+  (Array.isArray(fields.urls) ? fields.urls : []).filter((u) => typeof u?.url === 'string').map((u) => u.url).join('\n');
+
+/** Most addresses one login may hold, so that a pasted list stays readable. */
+export const URLS_MAX = 32;
 
 /** Check an address for a login ([ITM-4]): absolute https, or http. Returns the normalized URL or throws. */
 export function checkUrl(s) {
@@ -100,17 +104,20 @@ export function buildItem(type, values, now, previous) {
     if (v === '') continue;
     if (f.pattern && !f.pattern.test(v)) throw new Error(`${f.label}: ${f.hint}.`);
     if (f.kind === 'url') {
-      const url = checkUrl(v.trim());
-      // Keep the match rule and any further addresses of the previous item ([ITM-4]).
+      // [ITM-4]: one address per line; each keeps its match rule from the previous version, a new one is `origin`.
       const old = Array.isArray(previous?.fields?.urls) ? previous.fields.urls : [];
-      const match = old[0]?.url === url ? old[0].match ?? 'origin' : 'origin';
-      fields.urls = [{ url, match }, ...old.slice(1)];
+      const urls = [];
+      for (const line of v.split('\n')) {
+        if (!line.trim()) continue;
+        const url = checkUrl(line);
+        if (urls.some((u) => u.url === url)) continue;
+        urls.push({ url, match: old.find((u) => u?.url === url)?.match === 'site' ? 'site' : 'origin' });
+      }
+      if (urls.length > URLS_MAX) throw new Error(`At most ${URLS_MAX} addresses.`);
+      if (urls.length) fields.urls = urls;
     } else {
       fields[f.name] = v;
     }
-  }
-  if (!fields.urls && type === 'login' && Array.isArray(previous?.fields?.urls) && previous.fields.urls.length > 1) {
-    fields.urls = previous.fields.urls.slice(1);
   }
   if (values.note) fields.note = values.note;
   const item = { ...(previous ?? {}), v: 1, type, created: previous?.created ?? now, modified: now, fields };
@@ -139,13 +146,6 @@ export function matches(item, q) {
 export const compare = (a, b) =>
   (b.favorite === true) - (a.favorite === true) || (a.fields?.title ?? '').localeCompare(b.fields?.title ?? '');
 
-/** List orders ([FLD-7]): by name (favorites first), newest change first, or newest first. */
-export const ORDERS = {
-  name: compare,
-  modified: (a, b) => (b.modified ?? 0) - (a.modified ?? 0) || compare(a, b),
-  created: (a, b) => (b.created ?? 0) - (a.created ?? 0) || compare(a, b),
-};
-
 /** An item's dates as text ([FLD-7]): `created` and `modified` are seconds. */
 export function datesText(item, locale) {
   const f = (t) => new Date(t * 1000).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
@@ -163,15 +163,12 @@ export function conflictCopy(item, of) {
 export const isConflict = (item) => typeof item?.fields?.conflict === 'object' && item.fields.conflict !== null;
 
 /**
- * Fields the editor does not edit but shows read-only, so that imported data is visible ([EXP-5]): further addresses
- * and custom fields ([FLD-3]). Saving an edit keeps them ([FLD-1]).
+ * Fields the editor does not edit but shows read-only, so that imported data is visible ([EXP-5]): custom fields
+ * ([FLD-3]). Saving an edit keeps them ([FLD-1]).
  */
 export function extraFields(item) {
   const f = item?.fields ?? {};
   const out = [];
-  if (Array.isArray(f.urls)) {
-    for (const u of f.urls.slice(1)) if (typeof u?.url === 'string') out.push({ label: 'Address', value: u.url, secret: false });
-  }
   if (Array.isArray(f.custom)) {
     for (const c of f.custom) {
       if (typeof c?.name === 'string' && typeof c?.value === 'string') {

@@ -219,7 +219,8 @@ impl Draft {
         }
     }
 
-    /// An address: http(s) URLs (a bare host gets `https://`) become `urls` ([ITM-4]); others a custom field.
+    /// An address: http(s) URLs (a bare host gets `https://`) become `urls` ([ITM-4]), up to the limit; others, and
+    /// those past the limit, a custom field.
     fn url(&mut self, s: &str) {
         let s = s.trim();
         if s.is_empty() {
@@ -232,7 +233,9 @@ impl Draft {
             .urls
             .iter()
             .any(|x| x.as_object().and_then(|m| m.get("url")).and_then(Value::as_str) == Some(u.as_str()));
-        if !known {
+        if !known && self.urls.len() >= crate::item::URLS_LIMIT {
+            self.custom("Address", &u, false);
+        } else if !known {
             self.urls.push(Map::new().with("url", u).with("match", "origin").into());
         }
     }

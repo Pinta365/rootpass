@@ -7,7 +7,7 @@ import { compareLogs, fetchLog, signIn } from './rootcard-client.js';
 import { REASONS, passwordReason } from './instance.js';
 import { generatePassword } from './generator.js';
 import {
-  ORDERS, TYPES, buildItem, compare, datesText, extraFields, firstUrl, isConflict, matches, noteIsSecret,
+  TYPES, buildItem, compare, datesText, extraFields, urlLines, isConflict, matches, noteIsSecret,
 } from './items.js';
 import { fieldValues, itemMatches, originOf } from './autofill.js';
 import { totpCode } from './totp.js';
@@ -147,16 +147,13 @@ function render() {
   const q = $('search').value;
   const list = $('items');
   list.replaceChildren();
-  const order = ORDERS[$('sort').value] ?? compare;
-  const shown = [...items].filter(([, it]) => TYPES[it.type] && matches(it, q)).sort(([, a], [, b]) => order(a, b));
-  const when = { modified: 'changed', created: 'created' }[$('sort').value];
+  const shown = [...items].filter(([, it]) => TYPES[it.type] && matches(it, q)).sort(([, a], [, b]) => compare(a, b));
   for (const [id, item] of shown) {
     const li = document.createElement('li');
     const open = button(item.fields.title ?? '(untitled)', () => edit(id), 'link');
     const sub = document.createElement('span');
     sub.className = 'sub';
-    sub.textContent = ` ${TYPES[item.type].label}${item.fields.username ? ` · ${item.fields.username}` : ''}`
-      + (when && item[$('sort').value] ? ` · ${when} ${new Date(item[$('sort').value] * 1000).toLocaleDateString()}` : '');
+    sub.textContent = ` ${TYPES[item.type].label}${item.fields.username ? ` · ${item.fields.username}` : ''}`;
     li.append(open, sub);
     if (isConflict(item)) {
       // [FLD-6]: a conflict copy carries a visible mark until it is deleted or edited.
@@ -254,7 +251,6 @@ $('codes-toggle').addEventListener('click', () => {
     $('code-list').replaceChildren();
   }
 });
-$('sort').addEventListener('change', render);
 
 function fieldRow(f, value) {
   const label = document.createElement('label');
@@ -264,6 +260,12 @@ function fieldRow(f, value) {
   input.autocomplete = 'off';
   input.value = value ?? '';
   if (f.multiline) input.rows = 3;
+  if (f.kind === 'url') {
+    // [ITM-4]: one address per line, e.g. both example.com and www.example.com.
+    input.rows = 2;
+    input.spellcheck = false;
+    input.placeholder = 'example.com\nwww.example.com';
+  }
   if (f.secret && f.multiline) {
     // [FLD-4]: a hidden key block is masked until shown.
     input.className = 'secret masked';
@@ -360,7 +362,7 @@ function edit(id, type) {
   form.elements.title.value = item?.fields.title ?? '';
   form.elements.note.value = item?.fields.note ?? '';
   form.elements.note.className = noteIsSecret(editing.type) ? 'secret' : '';
-  $('fields').replaceChildren(...def.fields.map((f) => fieldRow(f, f.kind === 'url' ? firstUrl(item?.fields ?? {}) : item?.fields[f.name])));
+  $('fields').replaceChildren(...def.fields.map((f) => fieldRow(f, f.kind === 'url' ? urlLines(item?.fields ?? {}) : item?.fields[f.name])));
   $('extra').replaceChildren(...extraFields(item).map(extraRow));
   if (editing.type === 'login') showCode(item?.fields.totp ?? '');
   $('delete').hidden = !item;

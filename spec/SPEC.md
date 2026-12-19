@@ -376,8 +376,9 @@ A failed tag → `bad_item`. Each encryption uses a fresh nonce.
 - **[ITM-4]** A `login` item's addresses are a list of `{ "url": "<absolute https URL, or http for a saved http site>",
   "match": "origin" | "site" }`. `origin` (the default) matches scheme, host and port exactly; `site` matches the same
   scheme and registrable domain (by the Public Suffix List the client ships). Autofill uses only these rules ([CLI-5]).
-  There is no implicit `www` rule: `https://www.example.com` and `https://example.com` are different origins, and a
-  user who signs in on both saves both addresses. A client that ships no Public Suffix List treats `site` as `origin`
+  A login holds at most 32 addresses and fills on any of them. There is no implicit `www` rule:
+  `https://www.example.com` and `https://example.com` are different origins, and a user who signs in on both saves
+  both addresses, which every client's editor lets the user enter. A client that ships no Public Suffix List treats `site` as `origin`
   (the stricter rule), never as a looser one.
   An address the user types without a scheme (`npmjs.org`, `example.com:8443`) is stored with `https://`; any other
   scheme is refused with a message, never silently.

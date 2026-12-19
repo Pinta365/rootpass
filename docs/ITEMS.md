@@ -22,8 +22,7 @@ the fields below when they write an item and show only fields they know. Rule id
   written to logs or page titles. Every value is shown as text only ([ITM-5]).
 - **[FLD-5]** A client that writes an item sets `modified` to the time of the change and keeps `created`; the core bumps
   `rev` ([ITM-1]).
-- **[FLD-7]** Clients show an item's `created` and `modified` where the item is opened, and can order the list by
-  either. Import takes both from the source where it has them ([EXP-5]); a conflict copy keeps the losing version's.
+- **[FLD-7]** Clients show an item's `created` and `modified` where the item is opened. Import takes both from the source where it has them ([EXP-5]); a conflict copy keeps the losing version's.
 
 - **[FLD-6]** A **conflict copy** ([CLI-8]) is a new item with the losing version's type and fields plus the field
   `conflict: { "of": "<id of the item it conflicted with>", "at": <the losing version's modified> }`. Clients show it

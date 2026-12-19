@@ -13,6 +13,9 @@ pub const ITEM_LIMIT: usize = 64 * 1024;
 /// The largest item record, canonical: the padded item in base64url plus the other members.
 pub const RECORD_LIMIT: usize = ITEM_LIMIT * 4 / 3 + 1024;
 
+/// The most addresses a login holds ([ITM-4]); an import keeps further ones as text.
+pub const URLS_LIMIT: usize = 32;
+
 /// The item types of format version 1 ([ITM-3]).
 pub const TYPES: &[&str] = &["login", "note", "card", "identity", "ssh_key", "pki_key", "passkey"];
 

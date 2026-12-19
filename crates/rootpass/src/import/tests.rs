@@ -159,6 +159,24 @@ fn keepass2_csv() {
 }
 
 #[test]
+fn addresses_past_the_limit_stay_text() {
+    let list: Vec<String> = (0..=crate::item::URLS_LIMIT)
+        .map(|n| format!("https://a{n}.example"))
+        .collect();
+    let csv = format!(
+        "folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n\
+         ,,login,Many,,,0,\"{}\",me,pw,\n",
+        list.join(",")
+    );
+    let i = run(&csv);
+    let a = &i.items[0];
+    assert_eq!(urls(a).len(), crate::item::URLS_LIMIT);
+    assert_eq!(urls(a)[1], "https://a1.example/");
+    let last = format!("https://a{}.example/", crate::item::URLS_LIMIT);
+    assert_eq!(custom(a), [("Address".into(), last, false)]);
+}
+
+#[test]
 fn bitwarden_csv() {
     let i = run(
         "folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n\

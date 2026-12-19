@@ -13,6 +13,13 @@ test('[ITM-4] origin match is exact on scheme, host and port', () => {
   assert.ok(!itemMatches(login('https://example.com'), 'https://example.com.evil.test/'));
 });
 
+test('[ITM-4] a login with several addresses fills on each of them', () => {
+  const both = { type: 'login', fields: { title: 't', urls: [{ url: 'https://example.com', match: 'origin' }, { url: 'https://www.example.com', match: 'origin' }] } };
+  assert.ok(itemMatches(both, 'https://example.com/a'));
+  assert.ok(itemMatches(both, 'https://www.example.com/b'));
+  assert.ok(!itemMatches(both, 'https://login.example.com/'));
+});
+
 test('[CLI-5] an http page matches only an http address', () => {
   assert.ok(!itemMatches(login('https://example.com'), 'http://example.com/'));
   assert.ok(itemMatches(login('http://192.168.1.1'), 'http://192.168.1.1/'));

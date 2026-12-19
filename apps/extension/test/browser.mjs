@@ -367,7 +367,9 @@ try {
       await evaluate(tab, "[...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === 'Imported Git').click()");
       const extra = await evaluate(tab, "[...document.querySelectorAll('#extra .extra')].map((r) => r.textContent).join(' | ')");
       check('the editor shows imported extra fields read-only',
-        extra === 'Address https://git2.example/ Copy | Folder Work Copy | pin 1234 Copy', extra);
+        extra === 'Folder Work Copy | pin 1234 Copy', extra);
+      const addrs = await evaluate(tab, "document.getElementById('editor').elements.url.value");
+      check('the editor lists every imported address', /^https:\/\/[^\n]+\nhttps:\/\/git2\.example\/$/.test(addrs), addrs);
       await evaluate(tab, "document.getElementById('cancel').click()");
       rmSync(importDir, { recursive: true, force: true });
 
@@ -410,13 +412,10 @@ try {
       check('the code view lists live codes', codes === 'With code',
         String(codes) + ' ' + await evaluate(tab, "document.getElementById('code-list').innerText"));
       await evaluate(tab, "document.getElementById('codes-toggle').click(); document.getElementById('search').value = ''");
-      // [FLD-7]: the editor shows the dates; the list orders by the newest change.
+      // [FLD-7]: the editor shows the dates.
       const dates = await evaluate(tab, `(() => { [...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === 'With code').click();
-        const d = document.getElementById('dates').textContent; document.getElementById('cancel').click();
-        const s = document.getElementById('sort'); s.value = 'modified'; s.dispatchEvent(new Event('change'));
-        const first = document.querySelector('#items li button.link').textContent; s.value = 'name'; s.dispatchEvent(new Event('change'));
-        return d + ' | ' + first; })()`);
-      check('the editor shows the dates and the list orders by change', /^Created .+ \| Server key$/.test(dates), dates);
+        const d = document.getElementById('dates').textContent; document.getElementById('cancel').click(); return d; })()`);
+      check('the editor shows the dates', /^Created .+$/.test(dates), dates);
       await evaluate(tab, `(() => { document.getElementById('new').click(); const f = document.getElementById('editor');
         f.elements.title.value = 'Bad code'; f.elements.totp.value = 'otpauth://hotp/x?secret=JBSWY3DP'; f.requestSubmit(); })()`);
       const refused = await waitFor(tab, "/One-time code/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 5000);

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildItem, checkUrl, compare, conflictCopy, extraFields, isConflict, matches } from '../src/items.js';
-import { ORDERS, datesText } from '../src/items.js';
+import { URLS_MAX, datesText, urlLines } from '../src/items.js';
 
 test('[FLD-2] a login is built from form values, empty fields omitted', () => {
   const it = buildItem('login', { title: ' Example ', username: 'astra', password: 'p w', url: 'https://example.com', note: '' }, 10);
@@ -29,7 +29,7 @@ test('[FLD-1] [FLD-5] editing keeps unknown fields, created, favorite and furthe
     v: 1, type: 'login', created: 5, modified: 6, favorite: true, folder: 'f1',
     fields: { title: 'A', future: 'x', urls: [{ url: 'https://a.example/', match: 'site' }, { url: 'https://b.example/', match: 'origin' }] },
   };
-  const it = buildItem('login', { title: 'A2', url: 'https://a.example/' }, 9, prev);
+  const it = buildItem('login', { title: 'A2', url: urlLines(prev.fields) }, 9, prev);
   assert.equal(it.created, 5);
   assert.equal(it.modified, 9);
   assert.equal(it.favorite, true);
@@ -37,7 +37,18 @@ test('[FLD-1] [FLD-5] editing keeps unknown fields, created, favorite and furthe
   assert.equal(it.fields.future, 'x');
   assert.deepEqual(it.fields.urls, prev.fields.urls);
   const changed = buildItem('login', { title: 'A2', url: 'https://c.example/' }, 9, prev);
-  assert.deepEqual(changed.fields.urls[0], { url: 'https://c.example/', match: 'origin' });
+  assert.deepEqual(changed.fields.urls, [{ url: 'https://c.example/', match: 'origin' }]);
+});
+
+test('[ITM-4] several addresses, one per line: www and the bare domain both saved', () => {
+  const prev = { v: 1, type: 'login', created: 1, modified: 1, fields: { title: 'A', urls: [{ url: 'https://example.com/', match: 'site' }] } };
+  const it = buildItem('login', { title: 'A', url: 'example.com\n\n www.example.com \nhttps://example.com/' }, 2, prev);
+  assert.deepEqual(it.fields.urls, [{ url: 'https://example.com/', match: 'site' }, { url: 'https://www.example.com/', match: 'origin' }]);
+  assert.equal(urlLines(it.fields), 'https://example.com/\nhttps://www.example.com/');
+  assert.throws(() => buildItem('login', { title: 'A', url: 'example.com\njavascript:alert(1)' }, 2), /https/);
+  const many = Array.from({ length: URLS_MAX + 1 }, (_, i) => `a${i}.example`).join('\n');
+  assert.throws(() => buildItem('login', { title: 'A', url: many }, 2), /At most/);
+  assert.equal(buildItem('login', { title: 'A', url: ' \n ' }, 2).fields.urls, undefined);
 });
 
 test('[ITM-4] addresses must be http(s) without credentials', () => {
@@ -71,7 +82,7 @@ test('[FLD-6] a conflict copy is marked, and a saved edit clears the mark', () =
   assert.ok(!isConflict(edited));
 });
 
-test('extra fields: further addresses and custom fields, read-only', () => {
+test('extra fields: custom fields, read-only; every address is in the form', () => {
   const item = {
     type: 'login',
     fields: {
@@ -82,24 +93,21 @@ test('extra fields: further addresses and custom fields, read-only', () => {
     },
   };
   assert.deepEqual(extraFields(item), [
-    { label: 'Address', value: 'https://b.example/', secret: false },
     { label: 'Folder', value: 'Work', secret: false },
     { label: 'PIN', value: '1', secret: true },
   ]);
   assert.deepEqual(extraFields(undefined), []);
   // An edit keeps them.
-  const saved = buildItem('login', { title: 'y', url: 'https://a.example/', totp: item.fields.totp }, 5, { ...item, created: 1, modified: 1, v: 1 });
+  assert.equal(urlLines(item.fields), 'https://a.example/\nhttps://b.example/');
+  const saved = buildItem('login', { title: 'y', url: urlLines(item.fields), totp: item.fields.totp }, 5, { ...item, created: 1, modified: 1, v: 1 });
   assert.deepEqual(saved.fields.custom, item.fields.custom);
   assert.equal(saved.fields.totp, item.fields.totp);
-  assert.equal(saved.fields.urls.length, 3);
+  assert.equal(saved.fields.urls.length, 2);
 });
 
-test('[FLD-7] orders by name, change or creation, and shows the dates', () => {
+test('[FLD-7] shows the dates', () => {
   const a = { fields: { title: 'b' }, created: 10, modified: 30 };
   const b = { fields: { title: 'a' }, created: 20, modified: 20 };
-  assert.deepEqual([a, b].sort(ORDERS.name), [b, a]);
-  assert.deepEqual([b, a].sort(ORDERS.modified), [a, b]);
-  assert.deepEqual([a, b].sort(ORDERS.created), [b, a]);
   assert.match(datesText(a, 'en'), /^Created .+ · Changed .+$/);
   assert.match(datesText(b, 'en'), /^Created [^·]+$/);
   assert.equal(datesText(undefined), '');
