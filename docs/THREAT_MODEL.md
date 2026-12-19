@@ -152,8 +152,12 @@ it still lacks `D` (G-P1).
   builds let others detect it, not prevent it.
 - **AR-P9: Online availability of strict mode.** Strict mode needs the home (or a local copy of the rootcard vault) at
   every unlock.
-- **AR-P10: Decrypted items are not zeroized** in the core yet ([IMP-1]): they are JSON values that are freed but not
-  overwritten. Bounded by autolock ([CLI-3]); tracked in PLAN.md "Known gaps".
+- **AR-P10: Plaintext copies outside the core's control** ([IMP-1]). The core wipes what it decrypts: the store key
+  buffer, padded plaintexts, and decrypted items, which it returns as `Plain` values that overwrite every string when
+  dropped; the WASM binding copies an item straight into a JavaScript string and wipes its own copy. What remains:
+  temporary strings inside the JSON parser and the importer, the strings a binding receives or hands over (JavaScript
+  strings in the vault page, Kotlin strings and the UniFFI buffers on Android), which no one can overwrite. Bounded by
+  autolock ([CLI-3]).
 - **AR-P11: rootpassd's own HTTP server.** The binary speaks plain HTTP/1.1 one connection at a time and relies on
   a TLS proxy in front of it; a slow client delays others. Its state file holds ciphertext, public keys and rootcard
   logs (no secrets), and a restart signs every device out.

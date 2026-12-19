@@ -187,8 +187,8 @@ impl OpenStore {
         Self::open(newer, device)
     }
 
-    /// Decrypt an item record listed in the body ([HED-11], [ITM-2]). → `bad_item`
-    pub fn read(&self, record: &ItemRecord) -> Result<Value> {
+    /// Decrypt an item record listed in the body ([HED-11], [ITM-2]); wiped when dropped ([IMP-1]). → `bad_item`
+    pub fn read(&self, record: &ItemRecord) -> Result<crate::plain::Plain> {
         let listed = self.body.items.get(&b64(&record.id)).ok_or(Error::BadItem)?;
         if record.store != self.head.store || listed.hash != record.hash() || listed.rev != record.rev {
             return Err(Error::BadItem);

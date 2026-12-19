@@ -86,5 +86,5 @@ built yet (PLAN.md).
 ## Known weaknesses
 
 Listed so nobody spends time rediscovering them: the accepted risks in THREAT_MODEL.md (AR-P1…), the known gaps in
-PLAN.md, and decrypted items that are not zeroized (AR-P10). Reports go to the owner as described in the repository's
+PLAN.md, and plaintext copies the core cannot wipe (AR-P10). Reports go to the owner as described in the repository's
 security policy.

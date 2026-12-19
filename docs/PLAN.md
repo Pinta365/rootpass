@@ -137,8 +137,8 @@ The spec comes before the code, and no real passwords go in before an external r
 
 ## Known gaps
 
-- Decrypted items are rootcard JSON `Value`s, which cannot be zeroized; they stay in memory until freed. Bindings
-  should keep their lifetime short until the core has a zeroizing representation (THREAT_MODEL.md AR-P10).
+- Decrypted items are wiped by the core when dropped; copies in the JSON parser, the importer and the bindings'
+  strings are not. Bindings should keep their lifetime short (`rootpass::plain::Plain`, THREAT_MODEL.md AR-P10).
 
 - The unpacked source directory's CSP allows `connect-src http://127.0.0.1:* http://localhost:*` for local rootcard
   and rootpassd dev hosts in tests. `apps/extension/scripts/package.sh`, which builds the CI artifact, removes it and
