@@ -105,8 +105,19 @@ class Rtc private constructor(private val web: WebView, private val port: WebMes
         main.post { port.postMessage(WebMessage(m.toString())) }
     }
 
+    /** A page event, on the main thread: an error in handling it closes that connection, never the app. */
     private fun event(m: JSONObject) {
         val cid = m.optInt("cid")
+        try {
+            handle(cid, m)
+        } catch (_: Exception) {
+            sdps.remove(cid)?.completeExceptionally(SyncError("unreachable"))
+            opened.remove(cid)?.completeExceptionally(SyncError("unreachable"))
+            pipes.remove(cid)?.let { p -> runCatching { p.onClose() } }
+        }
+    }
+
+    private fun handle(cid: Int, m: JSONObject) {
         when (m.optString("ev")) {
             "sdp" -> sdps.remove(cid)?.complete(m.getString("sdp"))
             "open" -> opened[cid]?.complete(m.optString("label"))

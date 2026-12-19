@@ -149,6 +149,19 @@ class EndToEndTest {
         field("Password").performTextReplacement("correct horse battery staple")
         rule.onAllNodes(hasText("Save") and SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsActions.OnClick)).onFirst().performClick()
         waitFor("Example")
+        // A reused password puts the filter button (folders, password health) in the search field ([FLD-9]).
+        waitFor("New") // back in the list after the save
+        button("New").performClick()
+        rule.onAllNodesWithText("Login").onLast().performClick()
+        field("Title").performTextReplacement("Reused")
+        field("Password").performTextReplacement("correct horse battery staple")
+        rule.onAllNodes(hasText("Save") and SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsActions.OnClick)).onFirst().performClick()
+        waitFor("Search")
+        waitFor("Reused")
+        rule.waitUntil(30_000) { rule.onAllNodes(androidx.compose.ui.test.hasContentDescription("Filter"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNode(androidx.compose.ui.test.hasContentDescription("Filter"), useUnmergedTree = true).performClick()
+        rule.onAllNodesWithText("Password health", substring = true).onLast().performClick()
+        waitFor("Search in Password health")
 
         // Sync with rootpassd ([SRV-3]).
         button("Settings").performClick()
@@ -158,6 +171,17 @@ class EndToEndTest {
         button("Turn on sync").performScrollTo().performClick()
         waitFor("On.", 60_000, substring = true)
         rule.onNodeWithText("Sent your changes", substring = true).assertExistsOr("Uploaded this phone's copy")
+
+        // Lock, and unlock with sync on: the app stays unlocked (it used to lock again right after the unlock).
+        button("Done").performScrollTo().performClick() // the header scrolls with the settings
+        waitFor("Lock")
+        button("Lock").performClick()
+        waitFor("Rootpass is locked")
+        button("Unlock").performClick()
+        pin()
+        waitFor("Example", 60_000)
+        Thread.sleep(10_000)
+        waitFor("Example", 1_000)
     }
 
     private fun SemanticsNodeInteraction.assertExistsOr(other: String) {

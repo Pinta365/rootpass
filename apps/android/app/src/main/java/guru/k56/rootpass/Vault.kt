@@ -129,6 +129,8 @@ object Vault {
         api = null
         if (a != null) Thread { a.logout() }.start()
         val wasUnlocked = unlocked
+        // Kept for the unlock screen, which says why the app locked (no secrets: only this message).
+        if (wasUnlocked) runCatching { db.put("meta", "lastLock", "${timeNow()}: $message") }
         main.post {
             items = emptyMap()
             devices = emptyList()
@@ -224,7 +226,9 @@ object Vault {
             }
         }
         publish()
-        runSync()
+        // The sync runs on its own: publishing switches the screen away from the unlock screen, whose coroutine (this
+        // one) then ends, and a sync awaited here was cancelled with it, which locked the app again.
+        scope.launch { runSync() }
     }
 
     /**
