@@ -232,6 +232,40 @@ fn revoke_and_rotate() {
     assert!(check_successor(&before, &e3, &records).unwrap());
 }
 
+/// [ROT-5]: a device keeps only epoch records that verify as a chain back from a verified head; junk, a forged
+/// signature, another epoch or another chain is left out, and the walk stops at a gap.
+#[test]
+fn chain_epochs_keeps_only_the_verified_chain() {
+    let mut s = setup(b"chain");
+    let mut store = OpenStore::create(&s.account, "S", &s.a, "A", false, None, NOW, &mut s.rng).unwrap();
+    let e1 = store.head().clone();
+    assert!(e1.chain_epochs(&[]).is_empty());
+    let mut heads = vec![];
+    for _ in 0..3 {
+        store.rotate(&[], &[], &mut s.rng).unwrap();
+        heads.push(store.commit(&mut s.rng).unwrap().unwrap().clone());
+    }
+    let e4 = heads[2].clone();
+    assert_eq!(e4.epoch, 4);
+    let r2 = heads[0].epoch_record().unwrap();
+    let r3 = heads[1].epoch_record().unwrap();
+    let r4 = e4.epoch_record().unwrap();
+    // Accept: the full chain, in any order and with duplicates, ends with the head's own record.
+    assert_eq!(e4.chain_epochs(&[r3, r2, r3]), vec![r2, r3, r4]);
+    // Reject: a forged signature, a record of another store's chain, and a gap.
+    let mut forged = r2;
+    forged.rotation.sig[0] ^= 1;
+    assert_eq!(e4.chain_epochs(&[forged, r3]), vec![r3, r4]);
+    let mut other = setup(b"chain-other");
+    let mut o = OpenStore::create(&other.account, "S", &other.a, "A", false, None, NOW, &mut other.rng).unwrap();
+    o.rotate(&[], &[], &mut other.rng).unwrap();
+    let foreign = o.commit(&mut other.rng).unwrap().unwrap().epoch_record().unwrap();
+    assert_eq!(e4.chain_epochs(&[foreign, r3]), vec![r3, r4]);
+    assert_eq!(e4.chain_epochs(&[r2]), vec![r4]);
+    // A device that kept the chain follows it from epoch 1.
+    assert!(check_successor(&e1, &e4, &e4.chain_epochs(&[r2, r3])).unwrap());
+}
+
 /// [KIT-1], [KIT-3], [UNL-4]: every device lost; the kit, R and a copy bring the store back.
 #[test]
 fn kit_recovery() {

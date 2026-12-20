@@ -19,7 +19,8 @@ import { TYPE_ICONS, icon } from './icons.js';
 import { totpCode } from './totp.js';
 import { health, healthLabels, inHealthFilter } from './health.js';
 import {
-  SyncError, acceptPut, finishKit, finishRevocations, markDirty, rotateStore, server, storeReply, syncStore,
+  SyncError, acceptPut, finishKit, finishRevocations, hasPending, knownEpochs, markDirty, rotateStore, server, storeReply,
+  syncStore,
 } from './sync.js';
 import { asServer, peers } from './peer.js';
 import * as db from './db.js';
@@ -1443,7 +1444,7 @@ async function serve(peer, req) {
   const head = JSON.parse(store.head());
   if (req.t === 'stores') return { stores: [{ store: storeId, epoch: head.epoch, rev: head.rev }] };
   if (req.store !== storeId) throw new SyncError('not_found');
-  if (req.t === 'get') return storeReply({ store, storeId, records });
+  if (req.t === 'get') return storeReply({ core, store, storeId, records });
   if (req.t !== 'put' && req.t !== 'pull') throw new SyncError('bad_field');
   if (syncing) throw new SyncError('busy');
   syncing = true;
@@ -1563,7 +1564,7 @@ async function directOnce(cfg) {
   }
   syncState(done.length > 0
     ? `directly with ${done.length} device${done.length === 1 ? '' : 's'} at ${t}`
-    : `directly: no other device reachable at ${t} (they sync when both are unlocked)`);
+    : `directly: no other device reachable at ${t} (they sync when both are unlocked)${away.length ? ` [${away.join(',')}]` : ''}`);
 }
 
 async function runSync() {
@@ -1868,12 +1869,19 @@ async function showBackup() {
 $('export').addEventListener('click', async () => {
   const account = JSON.parse(store.head()).account;
   const stores = [];
-  for (const head of await db.all('heads')) {
-    const h = JSON.parse(head);
-    const items = (await db.all('records')).map((r) => JSON.parse(r)).filter((r) => r.store === h.store);
-    stores.push({ head: h, epochs: (await db.get('epochs', h.store)) ?? [], items });
+  let bytes;
+  try {
+    for (const head of await db.all('heads')) {
+      const h = JSON.parse(head);
+      const items = (await db.all('records')).map((r) => JSON.parse(r)).filter((r) => r.store === h.store);
+      // Only the epoch records that verify as a chain back from the head go into the file ([ROT-5]).
+      stores.push({ head: h, epochs: await knownEpochs(core, h.store, head), items });
+    }
+    bytes = core.exportBuild(account, now(), canonicalString(stores));
+  } catch (e) {
+    status(`Could not export: ${e.message}`);
+    return;
   }
-  const bytes = core.exportBuild(account, now(), canonicalString(stores));
   const url = URL.createObjectURL(new Blob([bytes], { type: 'application/json' }));
   const a = document.createElement('a');
   a.href = url;
@@ -1971,6 +1979,8 @@ async function readExport(bytes) {
     order = e.message;
   }
   const when = new Date(file.created * 1000).toLocaleString();
+  // A newer head is not shown to extend this device's ([HED-2]): with changes here it is read as diverged ([CLI-8]).
+  if (order === 'newer' && (await hasPending(storeId, local))) order = 'fork';
   if (order === 'newer') {
     return {
       text: `The export from ${when} is newer than this device.`, go: 'Update to it',

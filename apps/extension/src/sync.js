@@ -172,19 +172,36 @@ async function saveRecords(storeId, records) {
   for (const [id, r] of records) await db.put('records', `${storeId}/${id}`, r);
 }
 
-/** The epoch records known for a store, with the head's own ([ROT-4]); kept for peers and export files ([EXP-1]). */
-export async function knownEpochs(storeId, head) {
-  const known = (await db.get('epochs', storeId)) ?? [];
-  const h = JSON.parse(head);
-  if (h.rotated && !known.some((e) => e.epoch === h.epoch)) {
-    known.push({ epoch: h.epoch, key: h.key, prev_key: h.rotated.prev_key, from: h.rotated.from, sig: h.rotated.sig });
-    known.sort((a, b) => a.epoch - b.epoch);
+/**
+ * The epoch records kept for a store, with the head's own ([ROT-4]); passed on to the server, peers and export files
+ * ([EXP-1]). Only those that verify as a chain back from `head`, a head this device has verified ([ROT-5]): the stored
+ * list is checked again here, and `extra` (records that came with `head`) can only add links to that chain.
+ */
+export async function knownEpochs(core, storeId, head, extra = []) {
+  const stored = await db.get('epochs', storeId);
+  const list = [...(Array.isArray(stored) ? stored : []), ...(Array.isArray(extra) ? extra : [])];
+  try {
+    return JSON.parse(core.chainEpochs(head, JSON.stringify(list)));
+  } catch {
+    return JSON.parse(core.chainEpochs(head, '[]'));
   }
-  return known;
 }
 
-async function agreed(storeId, head) {
-  await db.put('epochs', storeId, await knownEpochs(storeId, head));
+/**
+ * Whether this device holds changes the agreed head lacks ([CLI-8]): a head of its own, changed items, or a pending
+ * revocation or kit. Only a device with none may fast-forward to a newer head; a newer head is not shown to extend
+ * the device's own ([HED-2]).
+ */
+export async function hasPending(storeId, local) {
+  const base = await db.get('meta', `base:${storeId}`);
+  const dirty = (await db.get('meta', `dirty:${storeId}`)) ?? {};
+  const revoke = (await db.get('meta', `revoke:${storeId}`)) ?? [];
+  const kit = await db.get('meta', `kit:${storeId}`);
+  return (base !== undefined && base !== local) || Object.keys(dirty).length > 0 || revoke.length > 0 || Boolean(kit);
+}
+
+async function agreed(core, storeId, head, extra) {
+  await db.put('epochs', storeId, await knownEpochs(core, storeId, head, extra));
   await db.put('meta', `base:${storeId}`, head);
   await db.put('meta', `dirty:${storeId}`, {});
   await db.put('heads', storeId, head);
@@ -237,7 +254,7 @@ export async function syncStore(api, ctx) {
       const send = present.map((id) => JSON.parse(recs.get(id))).filter((r) => have?.get(r.id) !== `${r.epoch}/${r.rev}`);
       try {
         // The epoch records go along: a server that lacks the store needs them from epoch 2 on ([SRV-6]).
-        const epochs = await knownEpochs(storeId, head);
+        const epochs = await knownEpochs(core, storeId, head);
         await api.call('PUT', path, { head: JSON.parse(head), present, records: send, epochs });
         return true;
       } catch (e) {
@@ -248,18 +265,16 @@ export async function syncStore(api, ctx) {
     };
     if (!remote) {
       if ((await push(local, records)) !== true) continue;
-      await agreed(storeId, local);
+      await agreed(core, storeId, local);
       return { store, records, outcome: 'uploaded' };
     }
     const remoteHead = canonicalString(remote.head);
     const epochs = canonicalString(remote.epochs);
-    // Epoch records are public; keep them for export files ([EXP-1]).
-    const known = (await db.get('epochs', storeId)) ?? [];
-    if (remote.epochs.length > known.length) await db.put('epochs', storeId, remote.epochs);
+    // The server's epoch records are kept only once the head they come with is verified ([ROT-5]).
     const remoteRecords = new Map(remote.records.map((r) => [r.id, canonicalString(r)]));
     const remoteRevs = new Map(remote.records.map((r) => [r.id, `${r.epoch}/${r.rev}`]));
     if (remoteHead === local) {
-      await agreed(storeId, local);
+      await agreed(core, storeId, local, remote.epochs);
       return { store, records, outcome: 'current' };
     }
     let order;
@@ -269,9 +284,11 @@ export async function syncStore(api, ctx) {
     } catch (e) {
       order = e.message;
     }
-    if (order === 'newer') {
-      // Fast-forward: the server's head extends ours, so it holds every local change ([HED-3]). The records are
-      // checked with a separate view first: adopting consumes the open store.
+    // A newer head is not shown to extend ours ([HED-2]): the path follows from this device's own state ([CLI-8]).
+    const pending = await hasPending(storeId, local);
+    if (order === 'newer' && !pending) {
+      // Fast-forward: nothing here since the agreed head, so the server's head loses nothing ([HED-3]). The records
+      // are checked with a separate view first: adopting consumes the open store.
       const probe = core.Store.open(remoteHead, device);
       let recs;
       try {
@@ -281,7 +298,7 @@ export async function syncStore(api, ctx) {
       }
       const next = store.adopt(remoteHead, device, epochs);
       await saveRecords(storeId, recs);
-      await agreed(storeId, remoteHead);
+      await agreed(core, storeId, remoteHead, remote.epochs);
       return { store: next, records: recs, outcome: 'pulled' };
     }
     if (order === 'stale') {
@@ -290,17 +307,25 @@ export async function syncStore(api, ctx) {
       const pushed = await push(local, records, remoteRevs);
       if (pushed === false) continue;
       if (pushed === true) {
-        await agreed(storeId, local);
+        await agreed(core, storeId, local);
         return { store, records, outcome: 'pushed' };
       }
       order = 'fork';
     }
-    if (order !== 'fork') throw new SyncError(order);
+    // With changes here, a head that is newer than ours, or that does not follow from ours (a rotation made here, a
+    // fork), is checked against the agreed head instead and the changes are re-applied on top of it.
+    if (order !== 'fork' && !pending) throw new SyncError(order);
 
     // Both changed since the last agreed head: rebase the local changes onto the server's head ([CLI-8]).
-    const base = await db.get('meta', `base:${storeId}`);
-    if (!base) throw new SyncError('fork');
-    core.verifyHead(remoteHead, base, epochs, account, sid);
+    // A device that never agreed on a head (a store made before the creation head was kept as the base) rebases a
+    // newer head on its own: a conflict copy too many at worst, never a lost edit.
+    const base = (await db.get('meta', `base:${storeId}`)) ?? (order === 'newer' ? local : undefined);
+    if (!base) throw new SyncError(order);
+    try {
+      core.verifyHead(remoteHead, base, epochs, account, sid);
+    } catch (e) {
+      throw new SyncError(e.message);
+    }
     const baseStore = core.Store.open(base, device);
     const baseItems = listed(baseStore);
     baseStore.free();
@@ -326,6 +351,8 @@ export async function syncStore(api, ctx) {
           recs.set(id, fresh.putItem(unb64(id), JSON.stringify(mine), random));
           continue;
         }
+        // The same edit on both sides (an upload that was not recorded here as agreed): nothing to merge.
+        if (canonicalString(mine) === canonicalString(theirs)) continue;
         // Two edits of one item: the later `modified` wins (the server's on a tie) and the other version is kept as a
         // marked conflict copy ([CLI-8], [FLD-6]).
         const [win, lose] = mine.modified > theirs.modified ? [mine, theirs] : [theirs, mine];
@@ -357,12 +384,13 @@ export async function syncStore(api, ctx) {
     if (head !== remoteHead && (await push(head, recs, remoteRevs)) !== true) {
       // Someone wrote in between: keep the rebased state locally and go again.
       await saveRecords(storeId, recs);
+      await db.put('epochs', storeId, await knownEpochs(core, storeId, head, remote.epochs));
       await db.put('heads', storeId, head);
       await db.put('meta', `base:${storeId}`, remoteHead);
       continue;
     }
     await saveRecords(storeId, recs);
-    await agreed(storeId, head);
+    await agreed(core, storeId, head, remote.epochs);
     return { store, records, outcome: 'merged' };
   }
   throw new SyncError('busy');
@@ -373,15 +401,17 @@ export async function storeReply(ctx) {
   const head = ctx.store.head();
   return {
     head: JSON.parse(head),
-    epochs: await knownEpochs(ctx.storeId, head),
+    epochs: await knownEpochs(ctx.core, ctx.storeId, head),
     records: Object.keys(listed(ctx.store)).map((id) => JSON.parse(ctx.records.get(id))),
   };
 }
 
 /**
  * A peer's `put` ([PER-2]): checked like a server write ([SRV-6], [SRV-7]) against this device's newest head, then
- * opened and checked record by record ([HED-11]) before it is adopted ([HED-3]). Returns `{ store, records, reply }`;
- * the passed store must not be used afterwards if it changed. → SyncError `stale`, `fork` and verification codes.
+ * opened and checked record by record ([HED-11]) before it is adopted ([HED-3]). While this device has changes the
+ * agreed head lacks, a newer head that is not the direct successor of this device's is answered with `fork`, so that
+ * the peer asks for a pull and this device rebases ([CLI-8]). Returns `{ store, records, reply }`; the passed store must not be used afterwards if it changed.
+ * → SyncError `stale`, `fork` and verification codes.
  */
 export async function acceptPut(ctx, body) {
   const { core, device, account, storeId } = ctx;
@@ -389,14 +419,17 @@ export async function acceptPut(ctx, body) {
   const local = store.head();
   const head = canonicalString(body.head);
   if (head === local) return { store, records, reply: { rev: body.head.rev } };
-  const epochs = await knownEpochs(storeId, local);
-  for (const e of body.epochs ?? []) if (!epochs.some((k) => k.epoch === e.epoch)) epochs.push(e);
+  const epochs = await knownEpochs(core, storeId, local);
+  const sentEpochs = Array.isArray(body.epochs) ? body.epochs : [];
+  for (const e of sentEpochs) if (!epochs.some((k) => k.epoch === e?.epoch)) epochs.push(e);
   epochs.sort((a, b) => a.epoch - b.epoch);
   try {
     core.verifyHead(head, local, canonicalString(epochs), account, unb64(storeId));
   } catch (e) {
     throw new SyncError(e.message);
   }
+  // A direct successor ([HED-2] step 1 checked its `prev`) holds everything here; any other newer head may not.
+  if (body.head.rev !== JSON.parse(local).rev + 1 && (await hasPending(storeId, local))) throw new SyncError('fork');
   const sent = new Map((body.records ?? []).map((r) => [r.id, canonicalString(r)]));
   // Check the records with a separate view first: adopting consumes the open store.
   const probe = core.Store.open(head, device);
@@ -407,8 +440,7 @@ export async function acceptPut(ctx, body) {
     probe.free();
   }
   const next = store.adopt(head, device, canonicalString(epochs));
-  await db.put('epochs', storeId, epochs);
   await saveRecords(storeId, recs);
-  await agreed(storeId, head);
+  await agreed(core, storeId, head, epochs);
   return { store: next, records: recs, reply: { rev: body.head.rev } };
 }
