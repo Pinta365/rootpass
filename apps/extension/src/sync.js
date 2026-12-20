@@ -174,6 +174,21 @@ function readOr(store, rec) {
 }
 
 /**
+ * The record of every item `store` lists ([HED-11], [SRV-7]): the one that was sent, or else the one held here,
+ * whichever the store's head accepts. So a sender can neither replace a good record with a damaged one nor make the
+ * device drop one by leaving it out. → `incomplete`
+ */
+function listedRecords(store, sent, held) {
+  const recs = new Map();
+  for (const id of Object.keys(listed(store))) {
+    const r = [sent.get(id), held.get(id)].find((x) => x !== undefined && readOr(store, x) !== undefined);
+    if (r === undefined) throw new SyncError('incomplete');
+    recs.set(id, r);
+  }
+  return recs;
+}
+
+/**
  * Sync one open store. `ctx` is `{ core, device, account, store, storeId, records }` with `records` a Map of item id
  * to record JSON. Returns `{ store, records, outcome }`; the passed store must not be used afterwards if it changed.
  */
@@ -230,14 +245,16 @@ export async function syncStore(api, ctx) {
       order = e.message;
     }
     if (order === 'newer') {
-      // Fast-forward: the server's head extends ours, so it holds every local change ([HED-3]).
-      const next = store.adopt(remoteHead, device, epochs);
-      const recs = new Map();
-      for (const id of Object.keys(listed(next))) {
-        const r = remoteRecords.get(id) ?? records.get(id);
-        if (!r || readOr(next, r) === undefined) throw new SyncError('incomplete'); // [SRV-7]
-        recs.set(id, r);
+      // Fast-forward: the server's head extends ours, so it holds every local change ([HED-3]). The records are
+      // checked with a separate view first: adopting consumes the open store.
+      const probe = core.Store.open(remoteHead, device);
+      let recs;
+      try {
+        recs = listedRecords(probe, remoteRecords, records);
+      } finally {
+        probe.free();
       }
+      const next = store.adopt(remoteHead, device, epochs);
       await saveRecords(storeId, recs);
       await agreed(storeId, remoteHead);
       return { store: next, records: recs, outcome: 'pulled' };
@@ -266,7 +283,14 @@ export async function syncStore(api, ctx) {
     const fresh = core.Store.open(remoteHead, device);
     const remoteItems = listed(fresh);
     const localItems = listed(store);
-    const recs = new Map(remoteRecords);
+    // Nothing the server sent is kept unchecked, and nothing held here is dropped for it ([HED-11]).
+    let recs;
+    try {
+      recs = listedRecords(fresh, remoteRecords, records);
+    } catch (e) {
+      fresh.free();
+      throw e;
+    }
     for (const id of Object.keys(dirty)) {
       const remoteChanged = remoteItems[id]?.rev !== baseItems[id]?.rev;
       if (localItems[id]) {
@@ -351,13 +375,9 @@ export async function acceptPut(ctx, body) {
   const sent = new Map((body.records ?? []).map((r) => [r.id, canonicalString(r)]));
   // Check the records with a separate view first: adopting consumes the open store.
   const probe = core.Store.open(head, device);
-  const recs = new Map();
+  let recs;
   try {
-    for (const id of Object.keys(listed(probe))) {
-      const r = sent.get(id) ?? records.get(id);
-      if (!r || readOr(probe, r) === undefined) throw new SyncError('incomplete'); // [HED-11]
-      recs.set(id, r);
-    }
+    recs = listedRecords(probe, sent, records);
   } finally {
     probe.free();
   }

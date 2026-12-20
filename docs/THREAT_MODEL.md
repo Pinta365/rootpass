@@ -187,7 +187,9 @@ it still lacks `D` (G-P1).
   itself, and the fetch tells each site the app names that this phone has the app and uses rootpass.
 - **AR-P16: The trusted browser list is shipped with the app.** Browsers are pinned to the certificate digests of
   Google's privileged-browser list, copied into the app ([CLI-9]); a browser that rotates its key, or one that is not
-  listed, fills only through the picker until an app update. The list itself is trusted as published.
+  listed, fills only through the picker until an app update. The list itself is trusted as published, but only its
+  `release` entries are copied: its `userdebug` entries are keys of development builds, among them AOSP's published
+  test keys, and a test keeps them out.
 - **AR-P17: The UniFFI binding allows `unsafe_code`.** UniFFI's generated scaffolding exports C functions, so
   `crates/rootpass-ffi` cannot forbid the lint like the rest of the workspace; CI checks that its own sources have no
   `unsafe`. The generated Kotlin calls the library through JNA.
@@ -250,3 +252,28 @@ it still lacks `D` (G-P1).
 - Nothing that crosses B2 contains a box key, `R`, `D`, `K` or plaintext.
 - Every threat that is not fully mitigated has an accepted risk.
 - Nothing stored in the clear or sent depends on a master password or its `R` alone ([PW-4]).
+
+---
+
+## 9. Open review findings
+
+The [security review of 2026-12-20](reviews/2026-12-20-security-review.md) found places where the code does less than
+this document says. Two of them were fixed with the review (its SY1 and A1). Until each of the others is fixed (and
+removed here) or accepted (and moved to section 7), read the rows above with these exceptions:
+
+| Stated here | What the review found | Finding |
+|---|---|---|
+| G-P6, T-P21: on Android a login is offered and filled only for the page's origin | The origin is taken from the first node of the page that has one, not from the fields that are filled, so a frame of another origin can receive it | A3 |
+| G-P3, T-P5: a device keeps what it has when the server misbehaves; [CLI-8]: no edit is lost | A newer head replaces local changes that were not uploaded; a pending revocation can fail to reach the server; a merge drops store-level changes; an interrupted write can leave a store that does not unlock | SY2, SY4, SY5 |
+| AR-P20, [EXP-2]: the export file is the backup when there is no server copy, or when the server fails | A server can make the encrypted export fail by sending bad epoch records once; it can move an identity from direct mode back to copy mode | SY3, E5 |
+| T-P15: the clipboard is cleared after 30 s | Not when the client is out of focus, which is the usual case, in either client | E1, A2 |
+| T-P18: an attacker with many addresses can slow sign-ins down | One address that knows the account id can stop new sign-ins for an identity; a session token can remove every device of a password identity | S1, S2 |
+| T-P8: the enrollment code defends against the server | It is also, for ten minutes, a second half: whoever holds the first half and sees the code can enroll a device of their own | C2 |
+| G-P7, T-P10, AR-P2: a revoked device can race the rotation at the server | With the server's help it can also keep a device that has not seen the rotation writing under a key it reads, until that device meets the real head | C1 |
+| T-P9, T-P20: only visible fields, only the top frame, cards and identities only on https | The extension's visibility test and origin test have gaps, and it falls back to same-origin frames; the Android app offers cards and identities to any app and on http | E3, E4, A4 |
+| T-P25: a captured login is held for at most five minutes | It stays in session storage until an unlocked vault page reads it | E6 |
+| [CLI-3]: keys are in memory only while unlocked; the client locks with the screen | An open vault page in the extension does not lock with the screen; on Android a lock can race a sync, and the timers need a running process | E2, A8 |
+| AR-P8: a compromised developer or store account | The Android signing key is also readable by every CI run of a branch in the repository | CI1 |
+
+The findings that touch no statement here (limits, hardening of `rootpassd`, the bindings' random source, spec
+wording) are in the review only. The issues that track the hardening work are #63 to #67.

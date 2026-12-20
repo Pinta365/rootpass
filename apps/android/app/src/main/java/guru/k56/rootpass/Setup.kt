@@ -436,7 +436,7 @@ class Setup(private val db: Kv) {
                 continue // not enrolled in this store (yet)
             }
             val keep = mutableMapOf<String, String>()
-            try {
+            val complete = try {
                 val listed = JSONObject(store.body()).getJSONObject("items")
                 val recs = remote.getJSONArray("records")
                 for (j in 0 until recs.length()) {
@@ -446,10 +446,14 @@ class Setup(private val db: Kv) {
                     store.read(c) // [HED-11]: only records the head lists, with its hash
                     keep[rec.getString("id")] = c
                 }
+                keep.size == listed.length()
+            } catch (_: CoreException) {
+                false
             } finally {
                 store.erase()
                 store.destroy()
             }
+            if (!complete) continue // a damaged or missing record: not adopted ([HED-11], [SRV-7])
             for ((id, c) in keep) db.put("records", "$sid/$id", c)
             db.put("heads", sid, head)
             db.put("epochs", sid, epochs)
