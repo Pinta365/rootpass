@@ -98,7 +98,12 @@ pub fn route(server: &mut Server, req: &Request, now: i64, random: Random) -> Re
     let open = match (method, parts.as_slice()) {
         ("POST", ["challenge"]) => Some((body().and_then(|b| server.challenge(&b, now, random)), false)),
         ("POST", ["register"]) => Some((body().and_then(|b| server.register(&b, now, random)), true)),
-        ("POST", ["login"]) => Some((body().and_then(|b| server.login(&b, now, random)), false)),
+        ("POST", ["login"]) => {
+            let r = body().and_then(|b| server.login(&b, now, random));
+            // A sign-in changes durable state only when it moves the device's last sign-in to a new hour ([SRV-24]).
+            let changes = r.is_ok() && server.has_touched();
+            Some((r, changes))
+        }
         ("PUT", ["accounts", a, "mailbox", n]) => {
             Some((body().and_then(|b| server.put_mailbox_open(a, n, &b, now)), false))
         }

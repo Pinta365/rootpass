@@ -338,19 +338,40 @@ impl Server {
                 devices: BTreeMap::new(),
                 stores: BTreeMap::new(),
                 mode: Mode::Copy,
+                seen: BTreeMap::new(),
             });
         id.log = newest;
         if id.instance != instance {
             // [SRV-4]: a newer rootcard instance ends every registration and session of the identity.
             id.instance = instance;
             id.devices.clear();
+            id.seen.clear();
             self.state.sessions.retain(|_, s| s.account != account);
             self.state.signals.retain(|(a, _), _| *a != account);
         }
         Ok(account)
     }
 
+    /// Note a device's sign-in ([SRV-24]), rounded down to the hour so that the identity is written at most once an
+    /// hour for it.
+    fn mark_seen(&mut self, account: &str, device: [u8; 16], now: i64) {
+        let hour = now - now.rem_euclid(3600);
+        if let Some(id) = self.state.identities.get_mut(account)
+            && id.devices.contains_key(&device)
+            && id.seen.get(&device) != Some(&hour)
+        {
+            id.seen.insert(device, hour);
+            self.touched.insert(account.to_string());
+        }
+    }
+
+    /// Whether a durable change is waiting to be stored ([`Server::take_touched`]).
+    pub fn has_touched(&self) -> bool {
+        !self.touched.is_empty()
+    }
+
     fn open_session(&mut self, account: &str, device: [u8; 16], now: i64, random: Random) -> Value {
+        self.mark_seen(account, device, now);
         let mut token = [0u8; 32];
         random(&mut token);
         let expires = now + SESSION_SECONDS;
@@ -411,6 +432,7 @@ impl Server {
                 stores: Default::default(),
                 mode: Default::default(),
                 kit: None,
+                seen: BTreeMap::new(),
             });
         if id.devices.len() >= MAX_DEVICES && !id.devices.contains_key(&device) {
             return Err(ApiError::new(507, "quota"));
@@ -562,17 +584,20 @@ impl Server {
         self.state.identities.get_mut(&auth.account).ok_or(UNAUTHORIZED)
     }
 
-    /// `GET /v0/devices`.
+    /// `GET /v0/devices`, with each device's last sign-in where known ([SRV-24]).
     pub fn devices(&mut self, auth: &Auth) -> ApiResult<Value> {
         let id = self.identity(auth)?;
         let list: Vec<Value> = id
             .devices
             .iter()
             .map(|(d, k)| {
-                Map::new()
+                let mut m = Map::new()
                     .with("id", b64(d))
-                    .with("auth", format_key(KeyType::Ed25519, k))
-                    .into()
+                    .with("auth", format_key(KeyType::Ed25519, k));
+                if let Some(t) = id.seen.get(d) {
+                    m.insert("seen", (*t).into());
+                }
+                m.into()
             })
             .collect();
         Ok(Map::new().with("devices", list).into())
@@ -597,6 +622,7 @@ impl Server {
         }
         let id = self.identity(auth)?;
         id.devices.remove(&device).ok_or(NOT_FOUND)?;
+        id.seen.remove(&device);
         let account = auth.account.clone();
         self.state
             .sessions

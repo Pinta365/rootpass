@@ -1391,7 +1391,8 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(d.label + (if (d.self) " · this phone" else ""), fontWeight = FontWeight.Medium)
-                        Text("added ${java.text.DateFormat.getDateInstance().format(java.util.Date(d.added * 1000))}" + (if (d.weak) " · weaker (no user verification)" else ""), style = MaterialTheme.typography.bodySmall)
+                        val last = Vault.seen[d.id]?.takeIf { !d.self }?.let { " · last seen ${ago(it)}" } ?: ""
+                        Text("added ${java.text.DateFormat.getDateInstance().format(java.util.Date(d.added * 1000))}" + last + (if (d.weak) " · weaker (no user verification)" else ""), style = MaterialTheme.typography.bodySmall)
                     }
                     if (!d.self) {
                         TextButton(onClick = {

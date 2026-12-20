@@ -626,6 +626,12 @@ THREAT_MODEL.md AR-P2.
   through another device or the kit ([SRV-22], [SRV-21]), so a stolen session token must not be enough to remove
   them. A client signs every removal; for a rootcard identity the server also accepts `{}`, since its devices register
   again with a rootcard proof ([SRV-3]), but checks a signature that is sent.
+- **[SRV-24]** **Last sign-in.** The server keeps, per registered device, the time of its last registration or
+  sign-in, rounded down to the hour (so a sign-in makes a durable write at most once an hour), and returns it as `seen`
+  (seconds since 1970) in `GET /v0/devices`; it drops it with the device. A client shows it next to the device to help
+  find a lost or unused one, as information from the server, not as proof: a server can report any time, and it
+  learns nothing it did not already see. A device that only syncs directly ([SRV-16]) is seen when it signs in for
+  signals.
 
 ### 11.3 Storage
 
@@ -686,7 +692,7 @@ THREAT_MODEL.md AR-P2.
 | `PUT /v0/accounts/<account>/mailbox/<name>` | `{msg}` | `{}`: an enrollment request without a session ([SRV-22]) |
 | `POST /v0/login` | `{account, device, nonce, sig}` | `{token, expires}` ([SRV-5]) |
 | `POST /v0/logout` S | `{}` | `{}` |
-| `GET /v0/devices` S | | `{devices: [{id, auth}]}` |
+| `GET /v0/devices` S | | `{devices: [{id, auth, seen?}]}` ([SRV-24]) |
 | `POST /v0/devices/<id>/remove` S | `{nonce, sig}` | `{}`; ends that device's sessions ([SRV-23]) |
 | `GET /v0/stores` S | | `{stores: [{store, epoch, rev}]}` |
 | `GET /v0/stores/<store>` S | | `{head, epochs, records}` |
@@ -709,7 +715,7 @@ THREAT_MODEL.md AR-P2.
   401 `unauthorized`, 403 `not_allowed` ([SRV-20], [SRV-22]), 404 `not_found`, 409 `stale` and `fork`, 409 `direct` (a head write in direct mode) and
   `not_empty` ([SRV-16]), 413 `too_large`, 429 `rate_limited`, 507 `quota` (more than the server's per-identity limit of
   stores or bytes).
-- **[SRV-19]** **Durable state.** The server keeps each identity's log, devices, kit `auth` key, mode, stores, epochs and records durably
+- **[SRV-19]** **Durable state.** The server keeps each identity's log, devices (with their last sign-in, [SRV-24]), kit `auth` key, mode, stores, epochs and records durably
   and makes a change durable before it answers; sessions, challenges, mailboxes and signals may live in memory only. A
   server that serves many identities keeps them apart, so that a change rewrites only the identity it touched and
   forgetting ([SRV-9]) removes that identity's data. If a change cannot be made durable the server stops instead of

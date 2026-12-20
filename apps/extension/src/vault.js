@@ -47,6 +47,7 @@ let idle;
 let clipboardTimer;
 let syncing;
 let api; // the sync server session, kept while unlocked and ended on lock
+let seen = {}; // device id → its last sign-in at the sync server, seconds ([SRV-24]); cleared on lock
 let syncTimer;
 let totpTimer;
 let codesTimer;
@@ -94,6 +95,7 @@ function lock(why) {
   stopDirect();
   api?.logout();
   api = undefined;
+  seen = {};
 }
 
 // [CLI-11]: a login the popup read from a page waits in session storage; the editor opens with it for the user to
@@ -295,6 +297,28 @@ async function changeFolders(change, done) {
   }
 }
 
+/** "within the hour", "5 hours ago", "3 days ago" for a time in seconds rounded to the hour ([SRV-24]). */
+function ago(t) {
+  const hours = Math.floor((Date.now() / 1000 - t) / 3600);
+  if (hours < 1) return 'within the hour';
+  if (hours < 48) return hours === 1 ? '1 hour ago' : `${hours} hours ago`;
+  return `${Math.floor(hours / 24)} days ago`;
+}
+
+/**
+ * [SRV-24]: when each device last signed in at the sync server, for the Devices list. Information from the server,
+ * not proof; a failure leaves the list as it was.
+ */
+async function refreshSeen(s) {
+  try {
+    const { devices } = await s.call('GET', '/devices');
+    seen = Object.fromEntries(devices.filter((d) => Number.isInteger(d.seen)).map((d) => [d.id, d.seen]));
+    if (store) renderDevices();
+  } catch {
+    // shown again after the next sync
+  }
+}
+
 function renderDevices() {
   const list = $('device-list');
   list.replaceChildren();
@@ -306,7 +330,8 @@ function renderDevices() {
     name.textContent = d.label;
     const sub = document.createElement('span');
     sub.className = 'sub';
-    sub.textContent = ` added ${new Date(d.added * 1000).toLocaleDateString()}${id === self ? ' · this device' : ''}`;
+    const last = id === self ? ' · this device' : seen[id] ? ` · last seen ${ago(seen[id])}` : '';
+    sub.textContent = ` added ${new Date(d.added * 1000).toLocaleDateString()}${last}`;
     li.append(name, sub);
     if (id !== self) {
       // Two clicks instead of a modal dialog.
@@ -1577,6 +1602,7 @@ async function directOnce(cfg) {
     account: JSON.parse(store.head()).account, device, origin: new URL(cfg.url).origin,
   });
   if (done.length > 0 && away.length === 0) await finishKit(storeId);
+  await refreshSeen({ call: (...args) => call(cfg, ...args) });
   const t = new Date().toLocaleTimeString();
   // [PER-4]: changes that no device took yet are offered again while unlocked.
   const dirty = Object.keys((await db.get('meta', `dirty:${storeId}`)) ?? {}).length > 0;
@@ -1615,6 +1641,7 @@ async function runSync() {
     const { s, r } = res;
     took(r);
     await finishRevocations(s, storeId, { account: meta.account, device, origin: s.origin });
+    await refreshSeen(s);
     await finishKit(storeId);
     syncState(`with ${cfg.url}: ${r.outcome} at ${new Date().toLocaleTimeString()}`);
   } catch (e) {
