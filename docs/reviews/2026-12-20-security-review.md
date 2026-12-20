@@ -6,7 +6,7 @@
 | Subject | The whole repository at commit `1fe640b` (version 0.3.1): the core, the bindings, `rootpassd`, the extension, the Android app, CI and release workflows |
 | Read against | [SPEC.md](../../spec/SPEC.md), [THREAT_MODEL.md](../THREAT_MODEL.md), [DECISIONS.md](../DECISIONS.md), [ARCHITECTURE.md](../ARCHITECTURE.md) and [REVIEW.md](../REVIEW.md) at the same commit; the `rootcard` crate 0.3.6 as vendored by Cargo |
 | Reviewer | **Claude Fable 5.2**, an AI model by Anthropic, asked by the owner. This is an AI review: every part of it (plan, reading, tests, this text) was done by the model, and no human has checked the findings |
-| Status | SY1 and A1 are fixed in the change that adds this report, at the owner's request; each says how. Fixed since: A2, A3, A5, A6 (Android), A7, E1, E2, E3, E4, E5 (extension), E6, SY2, SY3. Everything else is open. File and line references are to `1fe640b` |
+| Status | SY1 and A1 are fixed in the change that adds this report, at the owner's request; each says how. Fixed since: A2, A3, A5, A6 (Android), A7, E1, E2, E3, E4, E5, E6, SY2, SY3. Everything else is open. File and line references are to `1fe640b` |
 | Kind | Internal code and design review. It does not replace the external review ([#4](https://github.com/rootcard/rootpass/issues/4)), and it is not evidence that rootpass is safe to use |
 
 ## Verdict
@@ -94,7 +94,7 @@ Severity is judged against the threat model, not against a generic scale:
 | E2 | low | extension | An open vault page does not lock with the screen | fixed ([#66](https://github.com/rootcard/rootpass/issues/66)) |
 | E3 | low | extension | The origin check passes sandboxed documents, and fills are not limited to the top frame | fixed ([#66](https://github.com/rootcard/rootpass/issues/66)) |
 | E4 | low | extension | "Visible" looks at the field's own style only | fixed ([#66](https://github.com/rootcard/rootpass/issues/66)) |
-| E5 | low | extension | The server can move an identity from direct mode back to copy mode unnoticed | fixed ([#66](https://github.com/rootcard/rootpass/issues/66)); Android [#79](https://github.com/rootcard/rootpass/issues/79) |
+| E5 | low | extension | The server can move an identity from direct mode back to copy mode unnoticed | fixed ([#66](https://github.com/rootcard/rootpass/issues/66), Android [#79](https://github.com/rootcard/rootpass/issues/79)) |
 | E6 | low | extension | A captured login waits in session storage with no deadline of its own | fixed ([#66](https://github.com/rootcard/rootpass/issues/66)) |
 | A4 | low | Android | Cards and identities are offered to any app and on http pages | partly fixed ([#67](https://github.com/rootcard/rootpass/issues/67)) |
 | A5 | low | Android | The confirmation screens have no protection against overlays | fixed ([#67](https://github.com/rootcard/rootpass/issues/67)) |
@@ -530,8 +530,9 @@ broken, but AR-P20's point (the server holds no copy) is lost without the user c
 
 *Recommendation:* treat direct → copy as a decision the user makes on that device.
 
-*Status: fixed in the extension* ([#66](https://github.com/rootcard/rootpass/issues/66)); Android has the same
-behaviour (`Vault.kt`, `refreshMode`) and is tracked in [#79](https://github.com/rootcard/rootpass/issues/79).
+*Status: fixed* in the extension ([#66](https://github.com/rootcard/rootpass/issues/66)) and on Android
+([#79](https://github.com/rootcard/rootpass/issues/79): `adoptMode`, `ModeTest`; Sync settings shows the offer and a
+"Keep no copy on the server" button).
 `refreshMode` takes a switch to direct at once but only offers a switch back to copy: the device stays direct,
 uploads nothing and shows a notice under Sync until the user chooses copy there. [SRV-16] now says so. Regression
 test in `test/browser.mjs` (password identity against rootpassd): B switches back to copy, A keeps direct with the

@@ -63,7 +63,12 @@ class EndToEndTest {
                 .flatMap { it.config.getOrNull(SemanticsProperties.Text)?.map { t -> t.text } ?: emptyList() }
                 .filter { it.isNotBlank() }.distinct().joinToString(" | ")
         }.getOrDefault("?")
-        return "$texts (foreground: ${device.currentPackageName})"
+        // Disabled controls: a click on one does nothing, which the texts alone do not show.
+        val disabled = runCatching {
+            rule.onAllNodes(androidx.compose.ui.test.isNotEnabled()).fetchSemanticsNodes()
+                .flatMap { it.config.getOrNull(SemanticsProperties.Text)?.map { t -> t.text } ?: listOf("?") }.joinToString(" | ")
+        }.getOrDefault("?")
+        return "$texts (disabled: $disabled) (foreground: ${device.currentPackageName})"
     }
 
     private fun waitFor(text: String, ms: Long = 30_000, substring: Boolean = false) {
