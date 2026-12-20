@@ -810,7 +810,11 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
 - **[CLI-5]** **Autofill** fills only after a user action (a click in the client's own UI or a keyboard shortcut), only in
   the top-level frame or a frame of the same origin as the item's address ([ITM-4]) whose ancestor frames are all of
   that origin (never a frame inside another site's frame), only into visible fields, and never on a page whose origin
-  does not match. It never fills a page loaded over http unless the item's address is http.
+  does not match. It never fills a page loaded over http unless the item's address is http. The origin is the
+  document's own: a sandboxed document, whose origin is opaque, is never filled although its URL is the site's. A field
+  is visible when it and every ancestor are rendered (not `display: none`, `visibility: hidden` or `opacity: 0`), it
+  is at least 4 by 4 CSS pixels, its centre lies in the viewport (after scrolling it into view) and the field or its
+  label is the topmost element there.
 - **[CLI-6]** The extension requests the fewest permissions that autofill needs and declares a strict content security
   policy without remote code.
 - **[CLI-7]** Every comparison of secrets is constant-time (rootcard [IMP-4]). Nothing that failed verification is used,

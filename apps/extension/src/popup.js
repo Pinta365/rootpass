@@ -54,11 +54,12 @@ try {
     const origin = originOf(tab?.url ?? '');
     const found = origin ? await ask({ kind: 'matches', url: tab.url }) : undefined;
     // [CLI-5]: the top frame first; if it has no field, the frames of the same origin (the functions refuse others,
-    // and activeTab reaches only the tab's own origin). The first frame that filled wins.
+    // and activeTab reaches only the tab's own origin). The first frame that filled wins. Saving a login and filling
+    // cards and identities stay in the top frame ([CLI-10], [CLI-11]).
     const done = (r) => r === 'ok' || (typeof r === 'object' && r !== null) || (typeof r === 'number' && r > 0);
-    const run = async (func, args) => {
+    const run = async (func, args, { topOnly = false } = {}) => {
       const [top] = await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [0] }, func, args });
-      if (done(top?.result) || top?.result === 'origin') return top?.result;
+      if (topOnly || done(top?.result) || top?.result === 'origin') return top?.result;
       const all = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func, args })
         .catch(() => []);
       return all.find((f) => f.frameId !== 0 && done(f.result))?.result ?? top?.result;
@@ -66,7 +67,7 @@ try {
     if (origin) {
       // [CLI-11]: read the login typed on this page once, and confirm it in the vault's editor.
       addButton('Save login from this page', async () => {
-        const got = await run(capturePage, [origin]).catch(() => 'origin');
+        const got = await run(capturePage, [origin], { topOnly: true }).catch(() => 'origin');
         if (typeof got !== 'object') {
           status.textContent = got === 'no_field' ? 'Type the password on the page first, then save.' : 'The page changed. Try again.';
           return;
@@ -125,7 +126,7 @@ try {
           entry(others, o.title, o.type === 'card' ? 'card' : 'identity', async () => {
             const values = await ask({ kind: 'fields', id: o.id, url: tab.url });
             if (!values) { status.textContent = 'rootpass is locked.'; return; }
-            const r = await run(fillFields, [origin, values]);
+            const r = await run(fillFields, [origin, values], { topOnly: true });
             if (typeof r === 'number' && r > 0) window.close();
             else status.textContent = r === 'origin' ? 'The page changed. Try again.' : 'No matching fields on this page. Payment forms in a frame of another site cannot be filled.';
           });

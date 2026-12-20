@@ -6,7 +6,7 @@
 | Subject | The whole repository at commit `1fe640b` (version 0.3.1): the core, the bindings, `rootpassd`, the extension, the Android app, CI and release workflows |
 | Read against | [SPEC.md](../../spec/SPEC.md), [THREAT_MODEL.md](../THREAT_MODEL.md), [DECISIONS.md](../DECISIONS.md), [ARCHITECTURE.md](../ARCHITECTURE.md) and [REVIEW.md](../REVIEW.md) at the same commit; the `rootcard` crate 0.3.6 as vendored by Cargo |
 | Reviewer | **Claude Fable 5.2**, an AI model by Anthropic, asked by the owner. This is an AI review: every part of it (plan, reading, tests, this text) was done by the model, and no human has checked the findings |
-| Status | SY1 and A1 are fixed in the change that adds this report, at the owner's request; each says how. Fixed since: A2, E1. Everything else is open. File and line references are to `1fe640b` |
+| Status | SY1 and A1 are fixed in the change that adds this report, at the owner's request; each says how. Fixed since: A2, E1, E2, E3, E4. Everything else is open. File and line references are to `1fe640b` |
 | Kind | Internal code and design review. It does not replace the external review ([#4](https://github.com/rootcard/rootpass/issues/4)), and it is not evidence that rootpass is safe to use |
 
 ## Verdict
@@ -92,8 +92,8 @@ Severity is judged against the threat model, not against a generic scale:
 | SY4 | low | extension, Android | Store-level changes are lost in a merge; a manual key rotation is undone | open |
 | SY5 | low | extension, Android | Local writes are not atomic, and one unreadable record blocks unlock | open |
 | E2 | low | extension | An open vault page does not lock with the screen | fixed ([#66](https://github.com/rootcard/rootpass/issues/66)) |
-| E3 | low | extension | The origin check passes sandboxed documents, and fills are not limited to the top frame | open |
-| E4 | low | extension | "Visible" looks at the field's own style only | open |
+| E3 | low | extension | The origin check passes sandboxed documents, and fills are not limited to the top frame | fixed ([#66](https://github.com/rootcard/rootpass/issues/66)) |
+| E4 | low | extension | "Visible" looks at the field's own style only | fixed ([#66](https://github.com/rootcard/rootpass/issues/66)) |
 | E5 | low | extension | The server can move an identity from direct mode back to copy mode unnoticed | open |
 | E6 | low | extension | A captured login waits in session storage with no deadline of its own | open |
 | A4 | low | Android | Cards and identities are offered to any app and on http pages | open |
@@ -484,6 +484,12 @@ from the top frame to same-origin frames for capturing a login and for cards and
 *Recommendation:* compare `self.origin` and refuse `"null"`; run the card, identity and capture functions in frame 0
 only.
 
+*Status: fixed* ([#66](https://github.com/rootcard/rootpass/issues/66)). Every page function compares `self.origin`
+as well as the URL's origin, so an opaque origin never matches. `capturePage` and `fillFields` refuse any frame but
+the top one, and the popup runs them in frame 0 only. [CLI-5] now says that the origin is the document's own.
+Regression tests in `test/browser.mjs`, on pages served from 127.0.0.1 in isolated worlds: a document sandboxed by its
+policy, a sandboxed frame of the same site, and cards and Save login in a same-origin frame.
+
 #### E4. "Visible" looks at the field's own style only (low)
 
 `autofill.js:34–39`: a field counts as visible if its own box is non-empty and its own `visibility`, `display` and
@@ -493,6 +499,12 @@ card ([CLI-10], T-P20) any https page on which the user fills one visible field 
 
 *Recommendation:* `el.checkVisibility({ opacityProperty: true, visibilityProperty: true })`, a rectangle that
 intersects the viewport with a minimum size, and a hit test with `elementFromPoint`.
+
+*Status: fixed* ([#66](https://github.com/rootcard/rootpass/issues/66)). The test in every page function is now the
+recommended one: `checkVisibility` with opacity and visibility, at least 4 by 4 pixels, the centre in the viewport
+after scrolling the field into view, and the field or its label on top there. [CLI-5] defines it. Regression tests in
+`test/browser.mjs`: a login form under `opacity: 0`, off screen, clipped, covered and tiny is not filled, a card field
+under `opacity: 0` gets nothing, and a form below the fold still fills.
 
 #### E5. The server can move an identity from direct mode back to copy mode unnoticed (low)
 

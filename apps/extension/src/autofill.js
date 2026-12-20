@@ -1,6 +1,8 @@
 // Autofill ([CLI-5], [ITM-4]). The extension has no standing content script and no host permissions: a fill runs only
 // after the user picks an item in the popup (or opens it with the keyboard shortcut), through activeTab, in the top
-// frame, and only if the page's origin still matches the item's address.
+// frame (a login or code also in a frame of the same origin), and only if the page's origin still matches the item's
+// address. The origin is the document's own (`self.origin`), so a sandboxed document, whose origin is opaque, is never
+// filled although its URL is the site's.
 
 /** The origin of an http(s) URL, or undefined. */
 export function originOf(url) {
@@ -30,11 +32,23 @@ export function itemMatches(item, pageUrl) {
  * same-origin frame in it, never a frame inside another site's frame ([CLI-5]).
  */
 export function fillPage(expectedOrigin, username, password) {
-  if (location.origin !== expectedOrigin || [...location.ancestorOrigins].some((o) => o !== expectedOrigin)) return 'origin';
+  if (self.origin !== expectedOrigin || location.origin !== expectedOrigin || [...location.ancestorOrigins].some((o) => o !== expectedOrigin)) return 'origin';
+  // Visible ([CLI-5]): rendered with its ancestors (no display none, visibility hidden or opacity 0 on the way up), at
+  // least 4 by 4 pixels, inside the viewport once scrolled into view, and on top at its centre (not clipped away or
+  // covered). The same test is in every page function, since each must be self-contained.
   const visible = (el) => {
-    const r = el.getBoundingClientRect();
-    const cs = getComputedStyle(el);
-    return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' && Number(cs.opacity) > 0
+    if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })) return false;
+    let r = el.getBoundingClientRect();
+    if (r.width < 4 || r.height < 4) return false;
+    if (r.bottom <= 0 || r.right <= 0 || r.top >= innerHeight || r.left >= innerWidth) {
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      r = el.getBoundingClientRect();
+    }
+    const x = r.left + r.width / 2;
+    const y = r.top + r.height / 2;
+    if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return false;
+    const hit = document.elementFromPoint(x, y);
+    return !!hit && (hit === el || el.contains(hit) || [...(el.labels ?? [])].some((l) => l.contains(hit)))
       && !el.disabled && !el.readOnly;
   };
   const pw = [...document.querySelectorAll('input[type=password]')].filter(visible)[0];
@@ -61,11 +75,23 @@ export function fillPage(expectedOrigin, username, password) {
  * frame of `expectedOrigin` only. Returns `{ username, password }`, 'origin' or 'no_field'.
  */
 export function capturePage(expectedOrigin) {
-  if (location.origin !== expectedOrigin || [...location.ancestorOrigins].some((o) => o !== expectedOrigin)) return 'origin';
+  if (self.origin !== expectedOrigin || location.origin !== expectedOrigin || location.ancestorOrigins.length > 0) return 'origin';
+  // Visible ([CLI-5]): rendered with its ancestors (no display none, visibility hidden or opacity 0 on the way up), at
+  // least 4 by 4 pixels, inside the viewport once scrolled into view, and on top at its centre (not clipped away or
+  // covered). The same test is in every page function, since each must be self-contained.
   const visible = (el) => {
-    const r = el.getBoundingClientRect();
-    const cs = getComputedStyle(el);
-    return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' && Number(cs.opacity) > 0;
+    if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })) return false;
+    let r = el.getBoundingClientRect();
+    if (r.width < 4 || r.height < 4) return false;
+    if (r.bottom <= 0 || r.right <= 0 || r.top >= innerHeight || r.left >= innerWidth) {
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      r = el.getBoundingClientRect();
+    }
+    const x = r.left + r.width / 2;
+    const y = r.top + r.height / 2;
+    if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return false;
+    const hit = document.elementFromPoint(x, y);
+    return !!hit && (hit === el || el.contains(hit) || [...(el.labels ?? [])].some((l) => l.contains(hit)));
   };
   const pw = [...document.querySelectorAll('input[type=password]')].filter(visible).find((el) => el.value);
   if (!pw) return 'no_field';
@@ -130,11 +156,23 @@ export function fieldValues(item) {
  * one-character fields. Self-contained. Returns 'ok', 'origin' or 'no_field'.
  */
 export function fillCode(expectedOrigin, code) {
-  if (location.origin !== expectedOrigin || [...location.ancestorOrigins].some((o) => o !== expectedOrigin)) return 'origin';
+  if (self.origin !== expectedOrigin || location.origin !== expectedOrigin || [...location.ancestorOrigins].some((o) => o !== expectedOrigin)) return 'origin';
+  // Visible ([CLI-5]): rendered with its ancestors (no display none, visibility hidden or opacity 0 on the way up), at
+  // least 4 by 4 pixels, inside the viewport once scrolled into view, and on top at its centre (not clipped away or
+  // covered). The same test is in every page function, since each must be self-contained.
   const visible = (el) => {
-    const r = el.getBoundingClientRect();
-    const cs = getComputedStyle(el);
-    return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' && Number(cs.opacity) > 0
+    if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })) return false;
+    let r = el.getBoundingClientRect();
+    if (r.width < 4 || r.height < 4) return false;
+    if (r.bottom <= 0 || r.right <= 0 || r.top >= innerHeight || r.left >= innerWidth) {
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      r = el.getBoundingClientRect();
+    }
+    const x = r.left + r.width / 2;
+    const y = r.top + r.height / 2;
+    if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return false;
+    const hit = document.elementFromPoint(x, y);
+    return !!hit && (hit === el || el.contains(hit) || [...(el.labels ?? [])].some((l) => l.contains(hit)))
       && !el.disabled && !el.readOnly;
   };
   const set = (el, v) => {
@@ -168,11 +206,23 @@ export function fillCode(expectedOrigin, code) {
  * fields filled, or 'origin'.
  */
 export function fillFields(expectedOrigin, values) {
-  if (location.origin !== expectedOrigin || [...location.ancestorOrigins].some((o) => o !== expectedOrigin) || location.protocol !== 'https:') return 'origin';
+  if (self.origin !== expectedOrigin || location.origin !== expectedOrigin || location.ancestorOrigins.length > 0 || location.protocol !== 'https:') return 'origin';
+  // Visible ([CLI-5]): rendered with its ancestors (no display none, visibility hidden or opacity 0 on the way up), at
+  // least 4 by 4 pixels, inside the viewport once scrolled into view, and on top at its centre (not clipped away or
+  // covered). The same test is in every page function, since each must be self-contained.
   const visible = (el) => {
-    const r = el.getBoundingClientRect();
-    const cs = getComputedStyle(el);
-    return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' && Number(cs.opacity) > 0
+    if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })) return false;
+    let r = el.getBoundingClientRect();
+    if (r.width < 4 || r.height < 4) return false;
+    if (r.bottom <= 0 || r.right <= 0 || r.top >= innerHeight || r.left >= innerWidth) {
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      r = el.getBoundingClientRect();
+    }
+    const x = r.left + r.width / 2;
+    const y = r.top + r.height / 2;
+    if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return false;
+    const hit = document.elementFromPoint(x, y);
+    return !!hit && (hit === el || el.contains(hit) || [...(el.labels ?? [])].some((l) => l.contains(hit)))
       && !el.disabled && !el.readOnly;
   };
   const NAMES = [
