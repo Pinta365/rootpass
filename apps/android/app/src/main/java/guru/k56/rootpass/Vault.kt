@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -68,6 +69,16 @@ object Vault {
     private val main = Handler(Looper.getMainLooper())
     private val idle = Runnable { lock("Locked after inactivity.") }
 
+    /**
+     * Counts locks (review A8). Sync runs under [mutex] but [lock] does not wait for it, so a sync that started before a
+     * lock takes nothing it opened after it: [adopt] and [publish] check that no lock came between.
+     */
+    private val epoch = java.util.concurrent.atomic.AtomicLong()
+
+    /** When rootpass's screens were last used, by the clock that runs in sleep ([lockIfIdle]). */
+    @Volatile
+    private var lastTouch = 0L
+
     private var device: Device? = null
     private var store: Store? = null
     var storeId: String? = null
@@ -115,12 +126,31 @@ object Vault {
 
     /** Reset the idle timer ([CLI-3]); called on every interaction with rootpass's screens. */
     fun touch() {
+        lastTouch = SystemClock.elapsedRealtime()
         main.removeCallbacks(idle)
         if (unlocked) main.postDelayed(idle, IDLE_MS)
     }
 
+    /**
+     * Lock if the idle time passed while the timer could not run (review A8): a frozen or cached process runs no
+     * Handler, so every screen and fill request checks the clock first ([CLI-3]).
+     */
+    fun lockIfIdle() {
+        if (unlocked && idleExpired(lastTouch, SystemClock.elapsedRealtime(), IDLE_MS)) lock("Locked after inactivity.")
+    }
+
+    /** Takes a store a sync opened, unless a lock came since `gen`; then it is erased and the sync stops. */
+    private fun adopt(gen: Long, fresh: Store) {
+        if (epoch.get() != gen) {
+            runCatching { fresh.erase(); fresh.destroy() }
+            throw IllegalStateException("Locked.")
+        }
+        store = fresh
+    }
+
     /** Erase the store key, the device keys and every decrypted item ([CLI-3]). */
     fun lock(message: String = "Locked.") {
+        epoch.incrementAndGet()
         main.removeCallbacks(idle)
         stopDirect()
         store?.erase()
@@ -148,6 +178,7 @@ object Vault {
     }
 
     private suspend fun publish() {
+        val gen = epoch.get()
         val s = store ?: return
         val body = JSONObject(s.body())
         val decrypted = mutableMapOf<String, JSONObject>()
@@ -174,6 +205,8 @@ object Vault {
         val fo = body.optJSONObject("folders") ?: JSONObject()
         val folderList = fo.keyList().map { it to (fo.optJSONObject(it)?.optString("name") ?: "") }.sortedBy { it.second.lowercase() }
         withContext(Dispatchers.Main) {
+            // A lock since this began has cleared the screen: do not show the items again (review A8).
+            if (epoch.get() != gen) return@withContext
             if (unreadable > 0) {
                 status = (if (unreadable == 1) "1 item" else "$unreadable items") +
                     " could not be read on this phone. Sync to restore them from your other copies."
@@ -417,6 +450,11 @@ object Vault {
             return null
         }
         store?.let { runCatching { it.erase(); it.destroy() } } // may already be closed by the failed sync
+        if (device !== dev) {
+            // Locked while this ran (review A8): keep nothing open.
+            runCatching { fresh.erase(); fresh.destroy() }
+            return null
+        }
         store = fresh
         records = sync.recordsOf(sid)
         return "Sync failed ($code). Your items on this phone are unchanged; will try again later."
@@ -887,11 +925,12 @@ object Vault {
         val outcome = withContext(Dispatchers.IO) {
             mutex.withLock {
                 try {
+                    val gen = epoch.get()
                     val (s, d, sid) = requireOpen()
                     val account = account() ?: throw IllegalStateException("not_set_up")
                     fun once(fresh: Boolean): Pair<SyncServer, Sync.Result> {
                         val a = session(cfg, fresh)
-                        return a to sync.syncStore(a, d, account, sid, s, records) { store = it }
+                        return a to sync.syncStore(a, d, account, sid, s, records) { adopt(gen, it) }
                     }
                     val (a, res) = try {
                         once(false)
@@ -1013,6 +1052,7 @@ object Vault {
         if (!mutex.tryLock()) throw SyncError("busy")
         var changed = false
         val reply = try {
+            val gen = epoch.get()
             val (s, d, sid) = try {
                 requireOpen()
             } catch (_: IllegalStateException) {
@@ -1038,7 +1078,7 @@ object Vault {
                         }
                         "pull" -> {
                             val l = links[peer]?.takeUnless { it.closed } ?: throw SyncError("closed")
-                            val res = sync.syncStore(l, d, account, sid, s, records) { store = it }
+                            val res = sync.syncStore(l, d, account, sid, s, records) { adopt(gen, it) }
                             records = res.records
                             changed = true
                             JSONObject().put("outcome", res.outcome)
@@ -1178,10 +1218,11 @@ object Vault {
         val stores = l.ask(JSONObject().put("t", "stores")).optJSONArray("stores") ?: JSONArray()
         if ((0 until stores.length()).none { stores.getJSONObject(it).optString("store") == sid }) return@withContext "not shared"
         val outcome = mutex.withLock {
+            val gen = epoch.get()
             val (s, d, _) = requireOpen()
             val account = account() ?: throw SyncError("locked")
             try {
-                val res = sync.syncStore(l, d, account, sid, s, records) { store = it }
+                val res = sync.syncStore(l, d, account, sid, s, records) { adopt(gen, it) }
                 records = res.records
                 res.outcome
             } catch (e: Exception) {
@@ -1444,6 +1485,9 @@ object Vault {
         main.post { setUpVersion++ }
     }
 }
+
+/** Whether the idle time has passed since `lastTouch` (both from `SystemClock.elapsedRealtime`) ([CLI-3], review A8). */
+internal fun idleExpired(lastTouch: Long, now: Long, idleMs: Long): Boolean = lastTouch > 0 && now - lastTouch >= idleMs
 
 /**
  * The mode a phone in `local` mode takes when the server reports `server` ([SRV-16], [CLI-13], review E5), and whether a

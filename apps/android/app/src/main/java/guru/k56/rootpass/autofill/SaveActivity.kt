@@ -57,6 +57,7 @@ class SaveActivity : ComponentActivity() {
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         Overlays.guard(this)
         Vault.init(this)
+        Vault.lockIfIdle()
         val c = Save.take(intent.getStringExtra(EXTRA_TOKEN)) ?: return finish()
         captured = c
         val appLabel = try {

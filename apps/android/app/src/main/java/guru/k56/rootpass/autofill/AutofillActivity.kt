@@ -102,6 +102,7 @@ class AutofillActivity : ComponentActivity() {
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         Overlays.guard(this)
         Vault.init(this)
+        Vault.lockIfIdle()
         val pkg = intent.getStringExtra(EXTRA_TARGET_PACKAGE) ?: return finish()
         val origin = intent.getStringExtra(EXTRA_ORIGIN)
         val browser = intent.getBooleanExtra(EXTRA_BROWSER, false)

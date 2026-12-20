@@ -87,6 +87,12 @@ class MainActivity : ComponentActivity() {
         setContent { Theme { Root(this) } }
     }
 
+    override fun onResume() {
+        super.onResume()
+        // The idle timer may not have run while the process was frozen (review A8).
+        Vault.lockIfIdle()
+    }
+
     override fun onStart() {
         super.onStart()
         // Coming back to the app asks for the fingerprint at once, unless the user just pressed Lock here.
