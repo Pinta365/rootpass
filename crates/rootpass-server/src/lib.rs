@@ -827,6 +827,17 @@ impl Server {
         if msg.is_empty() || msg.len() > MAILBOX_LIMIT {
             return Err(ApiError::new(413, "too_large"));
         }
+        // [SRV-8] (review C2): the first message stays until it is read or expires; another one under the same name is
+        // refused, so someone who sees the enrollment code after the applicant posted cannot replace its request. The
+        // same message again (a retry) is accepted.
+        if let Some(held) = self.state.mailboxes.get(&key)
+            && held.expires > now
+        {
+            if held.msg == msg {
+                return Ok(Map::new().into());
+            }
+            return Err(ApiError::new(409, "taken"));
+        }
         if !open && !self.state.mailboxes.get(&key).is_some_and(|x| !x.open) {
             let held = self
                 .state

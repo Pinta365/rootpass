@@ -361,6 +361,26 @@ fn folders() {
     assert!(full.set_folder(Some(work), "renamed at the limit", &mut s.rng).is_ok());
 }
 
+/// [LIM-1]: a store lists at most 10 000 items; the full body still commits and opens, an old item still saves.
+#[test]
+fn item_limit() {
+    let mut s = setup(b"item-limit");
+    let mut store = OpenStore::create(&s.account, "S", &s.a, "A", false, None, NOW, &mut s.rng).unwrap();
+    let item = login("x");
+    let first = store.put_item(None, &item, &mut s.rng).unwrap();
+    for _ in 1..rootpass::store::ITEMS_MAX {
+        store.put_item(None, &item, &mut s.rng).unwrap();
+    }
+    assert_eq!(
+        store.put_item(None, &item, &mut s.rng).err(),
+        Some(Error::Rootcard(rootcard::Error::TooLarge))
+    );
+    assert!(store.put_item(Some(first.id), &login("y"), &mut s.rng).is_ok());
+    let head = store.commit(&mut s.rng).unwrap().unwrap().clone();
+    let again = OpenStore::open(reparse(&head), &s.a).unwrap();
+    assert_eq!(again.body().items.len(), rootpass::store::ITEMS_MAX);
+}
+
 /// [EXP-1], [SRV-5], [SRV-9]
 #[test]
 fn export_and_server_messages() {

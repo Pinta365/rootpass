@@ -109,7 +109,7 @@ format, and an export file is a third (§12). The head chain (`rev`, `prev`) and
   byte is retried by the rule that defines it (§4.2 and §6.3 state how).
 - **[CRY-3]** No AES-256-GCM key is used for more than 2³² encryptions. Item keys are per item and epoch (§7.2); the body
   key is per epoch and the head `rev` bounds its use ([HED-4]).
-- **[DS-1]** Every hash, signature, key derivation and authenticated-data input is framed as in rootcard [DS-1] with a
+- **[DS-1]** Every hash (except the item record hash of [ITM-1]), signature, key derivation and authenticated-data input is framed as in rootcard [DS-1] with a
   label of the form `rootpass/<purpose>/v<n>`. rootpass never uses a `rootcard/` label, and rootcard never uses a
   `rootpass/` label, so no signature or ciphertext of one can be taken for the other.
 - **[DS-2]** The labels of format version 1 are exactly these. `LABELS` in `crates/rootpass` lists the same set, and the
@@ -275,8 +275,9 @@ enrolled.
 ### 5.1 Written form
 
 - **[KIT-1]** The kit code `K` is 32 bytes from a secure random generator. It is written like a rootcard recovery key
-  (rootcard §6.1): Crockford base32 of `K ‖ check`, where `check` is the first 2 bytes of
-  `SHA-256(frame("rootpass/kit/check/v1", K))`, in groups of four separated by `-`, prefixed `RP1-`. A client accepts it
+  (rootcard §6.1): the 52 characters of Crockford base32 of `K`, then `check`, the first 4 characters of Crockford base32
+  of `SHA-256(frame("rootpass/kit/check/v1", K))`; these 56 characters in 14 groups of four separated by `-`, prefixed
+  `RP1-`. A client accepts it
   case-insensitively with the substitutions of rootcard §3.2 and rejects a bad checksum → `bad_kit`.
 - **[KIT-2]** The kit is created at setup, shown once as printable text and a file, and confirmed by retyping two groups
   chosen at random, numbered as the kit is written (`RP1` is group 1 and never asked). In a password identity the kit also states the account id ([PW-1]), and the user confirms that
@@ -438,7 +439,10 @@ ItemRecord { "v": 1, "store": "<store id>", "epoch": e, "id": "<b64u 16 random b
 ```
 
 - **[ITM-1]** An item's `rev` starts at 1 and increases with every change of the item. The record's hash, listed in the
-  body ([HED-6]), is `SHA-256(canonical(record))`.
+  body ([HED-6]), is `SHA-256(canonical(record))`. This hash is the one input not framed as [DS-1] says: changing it
+  would change every stored body. It needs no label, because it is only ever compared with a hash listed in a body that
+  the head signature covers, the record it hashes is a fixed JSON object (`v`, `store`, `epoch`, `id`, `rev`, `nonce`,
+  `ct`) that nothing else in rootpass or rootcard hashes, and a collision would need SHA-256 broken.
 
 ### 7.2 Encryption
 
@@ -652,7 +656,9 @@ THREAT_MODEL.md AR-P2.
   their own copy.
 - **[SRV-8]** **Mailbox.** A session may post an enrollment request (opaque bytes, at most 4 KiB) to a mailbox named by
   `SHA-256(frame("rootpass/enroll/mailbox/v1", t))`; the other device fetches it by the same name. A mailbox holds one
-  message and expires after 10 minutes. An identity's sessions hold at most 8 mailboxes at once → 429 `rate_limited`;
+  message and expires after 10 minutes. The first message stays: another one posted under the same name before it
+  expires → 409 `taken`, and the same message again is accepted (a retry). The applicant posts before it shows the
+  code, so whoever sees the code later cannot replace the request with their own. An identity's sessions hold at most 8 mailboxes at once → 429 `rate_limited`;
   one posted without a session ([SRV-22]) does not count against that, and is bounded by the address limit of
   [SRV-10] instead, so that a stranger cannot fill it.
 - **[SRV-9]** **Deleting a store** needs a session and `Ed25519.sign(head key, frame("rootpass/server/delete/v1",
@@ -712,7 +718,7 @@ THREAT_MODEL.md AR-P2.
   since its last upload. A head write that loses to a newer stored head is answered with status 409, `code: "stale"`,
   and the stored `head` and `epochs`, so the device can adopt and retry ([HED-3]).
 - **[SRV-15]** Errors are `{code}` with a status: 400 for a malformed request and rootcard or rootpass verification codes,
-  401 `unauthorized`, 403 `not_allowed` ([SRV-20], [SRV-22]), 404 `not_found`, 409 `stale` and `fork`, 409 `direct` (a head write in direct mode) and
+  401 `unauthorized`, 403 `not_allowed` ([SRV-20], [SRV-22]), 404 `not_found`, 409 `stale` and `fork`, 409 `direct` (a head write in direct mode), 409 `taken` (a mailbox already holds another message, [SRV-8]) and
   `not_empty` ([SRV-16]), 413 `too_large`, 429 `rate_limited`, 507 `quota` (more than the server's per-identity limit of
   stores or bytes).
 - **[SRV-19]** **Durable state.** The server keeps each identity's log, devices (with their last sign-in, [SRV-24]), kit `auth` key, mode, stores, epochs and records durably
@@ -799,7 +805,10 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
 - **[EXP-7]** **Plaintext formats.** The core writes Bitwarden's unencrypted JSON export (every item type; a `pki_key`
   becomes a secure note, and values without a place, such as a card's PIN, become custom fields) and Bitwarden's CSV
   export (logins and notes only; other items are left out and counted). Folders keep their names, and `created` and
-  `modified` become ISO 8601 times. rootpass's own import ([EXP-4]) reads both back.
+  `modified` become ISO 8601 times. In the CSV, a value that starts with `=`, `+`, `-`, `@`, a tab or a carriage
+  return gets a leading `'`, so that a spreadsheet does not run it as a formula; the password and the TOTP secret are
+  left exact, since a changed one no longer signs in. rootpass's own import ([EXP-4]) reads both back and takes that
+  `'` off again.
 - **[EXP-4]** **Import** reads the unencrypted export of another password manager and creates new items: Bitwarden
   (JSON and CSV), Proton Pass (the JSON `data.json` of its export, and CSV), KeePassXC and KeePass 2 (CSV), Chrome and
   Edge (CSV) and Firefox (CSV). The format is recognised from the file: JSON by its top-level members (`vaults` for
@@ -1071,3 +1080,11 @@ the file alone. A second implementation passes both files.
    the encrypted export file ([EXP-1]) stays the manual backup and the way back with the kit ([UNL-4]). A folder would
    add a sync path without a server that refuses bad writes ([SRV-6]), file handling in both clients and new merge
    cases, for little over what direct mode gives. KeePass's KDBX stays out ([EXP-4]). #53 keeps the evaluation.
+10. **A revoked device and the server against a device that missed the rotation.** An epoch record is signed with the
+   previous head key ([ROT-2]), which a revoked device holds, so with the server's help it can give a device that has
+   not yet seen the real rotation an epoch of its own, whose key it reads. *Decided (2026-12-20, #65, review C1):*
+   accepted next to AR-P2. Signing the rotation with something the revoked device lacks would need a key outside the
+   store, which the design does not have, and the attack needs the server and a device the owner has already revoked.
+   The misled device writes under the false key only until it meets the real head: it then sees `fork` ([HED-2]) and the
+   owner moves the items from a trusted device, as for AR-P2. A device that is lost or stolen is revoked from another
+   device at once ([ROT-1], [SRV-23]), and the device list shows when each device last signed in ([SRV-24]).

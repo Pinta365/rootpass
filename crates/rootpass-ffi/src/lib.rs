@@ -62,10 +62,13 @@ fn bad_field() -> CoreError {
 struct OsRandom;
 
 impl rootpass::Random for OsRandom {
+    /// Every draw is checked (review B1): a failure stops the operation at that draw, before the bytes are used for a
+    /// key or a nonce. `fill` cannot return an error, so it panics; UniFFI turns the panic into an exception in
+    /// Kotlin and nothing the call would have produced exists.
     fn fill(&mut self, out: &mut [u8]) {
-        // A failure leaves `out` zero; `random()` checks the source before each use.
         if getrandom::fill(out).is_err() {
             out.fill(0);
+            panic!("bad_random: the system random source failed during an operation");
         }
     }
 }
@@ -73,8 +76,7 @@ impl rootpass::Random for OsRandom {
 /// The random source after a probe: fails rather than use zero keys ([CLI-7]).
 fn random() -> R<OsRandom> {
     let mut probe = [0u8; 32];
-    rootpass::Random::fill(&mut OsRandom, &mut probe);
-    if probe.iter().all(|b| *b == 0) {
+    if getrandom::fill(&mut probe).is_err() || probe.iter().all(|b| *b == 0) {
         return Err(fail("bad_random"));
     }
     Ok(OsRandom)
@@ -151,7 +153,8 @@ impl Device {
     /// Set up a new device: draws its id ([DEV-5]).
     #[uniffi::constructor]
     pub fn create(r: Vec<u8>, d: Vec<u8>, account: String) -> R<Device> {
-        let k = DeviceKeys::new_device(&*secret32(&r)?, &*secret32(&d)?, &account, &mut random()?).map_err(err);
+        // Every early return happens inside the closure, so `r` and `d` are wiped on every path.
+        let k = (|| DeviceKeys::new_device(&*secret32(&r)?, &*secret32(&d)?, &account, &mut random()?).map_err(err))();
         wipe(r, d);
         Ok(Device(Mutex::new(Some(k?))))
     }
@@ -159,7 +162,7 @@ impl Device {
     /// Derive the keys of an existing device.
     #[uniffi::constructor]
     pub fn derive(r: Vec<u8>, d: Vec<u8>, account: String, id: Vec<u8>) -> R<Device> {
-        let k = DeviceKeys::derive(&*secret32(&r)?, &*secret32(&d)?, &account, arr(&id)?).map_err(err);
+        let k = (|| DeviceKeys::derive(&*secret32(&r)?, &*secret32(&d)?, &account, arr(&id)?).map_err(err))();
         wipe(r, d);
         Ok(Device(Mutex::new(Some(k?))))
     }
@@ -345,10 +348,9 @@ impl Store {
     /// Open a head with the kit ([UNL-4]): `kit` is the typed code, `r` the rootcard half.
     #[uniffi::constructor]
     pub fn open_with_kit(head: String, kit: String, r: Vec<u8>, account: String) -> R<Store> {
+        let (kit, r) = (Zeroizing::new(kit), Zeroizing::new(r));
         let k = rootpass::kit::parse(&kit).map_err(err)?;
         let secret = rootpass::kit::kit_secret(&k, &*secret32(&r)?, &account);
-        let mut r = r;
-        r.zeroize();
         OpenStore::open_with_kit(head_from(&head)?, &secret)
             .map(Store::new)
             .map_err(err)
@@ -377,8 +379,11 @@ impl Store {
 
     /// Add or replace an item (`id` empty for a new one). Returns the record, canonical JSON.
     pub fn put_item(&self, id: Vec<u8>, item: String) -> R<String> {
+        let mut item = item;
+        let v = json(&item).map(rootpass::plain::Plain::new);
+        item.zeroize();
+        let v = v?;
         let id = if id.is_empty() { None } else { Some(arr::<16>(&id)?) };
-        let v = json(&item)?;
         self.with(|s| {
             let rec = s.put_item(id, &v, &mut random()?).map_err(err)?;
             Ok(map_string(&rec.to_map()))
@@ -546,6 +551,7 @@ pub fn kit_generate() -> R<String> {
 /// The kit box key for a typed kit code ([KIT-3]). Confidential ([HED-12]).
 #[uniffi::export]
 pub fn kit_box(kit: String, r: Vec<u8>, account: String) -> R<Vec<u8>> {
+    let (kit, r) = (Zeroizing::new(kit), Zeroizing::new(r));
     let k = rootpass::kit::parse(&kit).map_err(err)?;
     Ok(rootpass::kit::kit_box(&k, &*secret32(&r)?, &account).to_vec())
 }
@@ -553,6 +559,7 @@ pub fn kit_box(kit: String, r: Vec<u8>, account: String) -> R<Vec<u8>> {
 /// The kit `auth` public key of a password identity for a typed kit code ([KIT-5]). → `bad_key`: draw a new kit.
 #[uniffi::export]
 pub fn kit_auth(kit: String, r: Vec<u8>, account: String) -> R<Vec<u8>> {
+    let (kit, r) = (Zeroizing::new(kit), Zeroizing::new(r));
     let k = rootpass::kit::parse(&kit).map_err(err)?;
     Ok(rootpass::kit::kit_auth(&k, &*secret32(&r)?, &account)
         .map_err(err)?
@@ -570,6 +577,7 @@ pub fn kit_sign_register(
     nonce: Vec<u8>,
     url: String,
 ) -> R<Vec<u8>> {
+    let (kit, r) = (Zeroizing::new(kit), Zeroizing::new(r));
     let k = rootpass::kit::parse(&kit).map_err(err)?;
     let m = rootpass::server::register_input(
         rootpass::server::Registrar::Kit,
@@ -626,6 +634,7 @@ pub fn seed_generate() -> R<Vec<u8>> {
 /// The private data value for `R` ([RC-1]), canonical JSON.
 #[uniffi::export]
 pub fn seed_to_value(r: Vec<u8>) -> R<String> {
+    let r = Zeroizing::new(r);
     Ok(to_string(&rootpass::seed::to_value(&*secret32(&r)?)))
 }
 
@@ -639,12 +648,14 @@ pub fn seed_from_value(value: String) -> R<Vec<u8>> {
 /// `pin(R)` ([RC-4]).
 #[uniffi::export]
 pub fn seed_pin(r: Vec<u8>) -> R<Vec<u8>> {
+    let r = Zeroizing::new(r);
     Ok(rootpass::seed::pin(&*secret32(&r)?).to_vec())
 }
 
 /// Check `R` against a pin ([RC-4]). → `seed_changed`
 #[uniffi::export]
 pub fn seed_check_pin(r: Vec<u8>, pin: Vec<u8>) -> R<()> {
+    let r = Zeroizing::new(r);
     rootpass::seed::check_pin(&*secret32(&r)?, &arr(&pin)?).map_err(err)
 }
 
@@ -652,6 +663,7 @@ pub fn seed_check_pin(r: Vec<u8>, pin: Vec<u8>) -> R<()> {
 /// `nonce ‖ ct`.
 #[uniffi::export]
 pub fn seed_cache_seal(d: Vec<u8>, account: String, device: Vec<u8>, r: Vec<u8>) -> R<Vec<u8>> {
+    let (d, r) = (Zeroizing::new(d), Zeroizing::new(r));
     let key = rootpass::device::cache_key(&*secret32(&d)?, &account, &arr(&device)?);
     let r = secret32(&r)?;
     let mut nonce = [0u8; 12];
@@ -665,6 +677,7 @@ pub fn seed_cache_seal(d: Vec<u8>, account: String, device: Vec<u8>, r: Vec<u8>)
 /// Decrypt the cached `R` ([UNL-1] step 2). → `bad_key` or rootcard's decryption error for another `D`
 #[uniffi::export]
 pub fn seed_cache_open(d: Vec<u8>, account: String, device: Vec<u8>, sealed: Vec<u8>) -> R<Vec<u8>> {
+    let d = Zeroizing::new(d);
     if sealed.len() < 12 {
         return Err(bad_field());
     }
