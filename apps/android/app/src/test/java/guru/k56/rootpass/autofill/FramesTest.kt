@@ -97,4 +97,15 @@ class FramesTest {
         val page = N("page", a, false, true, false, N("pass", field = true))
         assertEquals(a to listOf("pass"), fill(N("root", null, false, true, false, ui, page)))
     }
+
+    /** Cards and identities only on a known https page in a browser (review A4). */
+    @Test
+    fun cardsAndIdentitiesOnlyOnHttps() {
+        val fields = linkedMapOf(Kind.USERNAME to 1, Kind.PASSWORD to 2, Kind.CC_NUMBER to 3, Kind.EMAIL to 4)
+        assertEquals(fields, browserKinds(fields, "https://a.example"))
+        val loginsOnly = mapOf(Kind.USERNAME to 1, Kind.PASSWORD to 2)
+        assertEquals(loginsOnly, browserKinds(fields, "http://a.example"))
+        assertEquals(loginsOnly, browserKinds(fields, null))
+        assertEquals(emptyMap<Kind, Int>(), browserKinds(mapOf(Kind.CC_NUMBER to 3), "http://a.example"))
+    }
 }

@@ -41,7 +41,8 @@ class RootpassAutofillService : AutofillService() {
         // page is the only address it fills.
         val appOrigins = if (target.webOrigin != null || target.browser) emptyList() else AssetLinks.cached(Vault.db, this, target.packageName) ?: run {
             val pkg = target.packageName
-            Thread { AssetLinks.verify(Vault.db, applicationContext, pkg) }.start()
+            // A failure here must not end the process (that locks the vault): the next request tries again.
+            Thread { runCatching { AssetLinks.verify(Vault.db, applicationContext, pkg) } }.start()
             emptyList()
         }
         // A screen whose only login field is a one-time code is offered logins with a TOTP key, labelled as a code
@@ -121,6 +122,7 @@ class RootpassAutofillService : AutofillService() {
             val intent = Intent(context, AutofillActivity::class.java)
                 .putExtra(AutofillActivity.EXTRA_TARGET_PACKAGE, target.packageName)
                 .putExtra(AutofillActivity.EXTRA_ORIGIN, target.webOrigin)
+                .putExtra(AutofillActivity.EXTRA_BROWSER, target.browser)
                 .putExtra(AutofillActivity.EXTRA_KINDS, target.fields.keys.map { it.name }.toTypedArray())
                 .putParcelableArrayListExtra(AutofillActivity.EXTRA_IDS, ArrayList(target.fields.values))
                 .putExtra(AutofillActivity.EXTRA_ITEM, item)

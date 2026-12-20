@@ -40,6 +40,8 @@ class RootcardSession private constructor(
             val rc = Rootcard(realm)
             try {
                 val state = JSONObject(rc.verify(canon(log), now()))
+                // The log must be the account the lookup named, as fetchLog checks (review A9).
+                if (rc.account() != account) throw HttpError("account_mismatch", 0)
                 val instance = state.optJSONObject("instance")?.optString("hash").orEmpty()
                 if (instance.isEmpty()) throw HttpError("no_instance", 0)
                 val home = rc.home()
