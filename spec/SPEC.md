@@ -801,7 +801,10 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   and an offscreen document (the keeper) that the vault page hands `R` and `D` at unlock so that autofill works after
   the page closes. The keeper derives the device keys, erases the halves it received, answers only the extension's own
   popup, locks after the same idle time without use, and locks with the vault page's Lock and with the screen.
-- **[CLI-4]** Copied secrets are cleared from the clipboard after 30 seconds by default. The Android app sets
+- **[CLI-4]** Copied secrets are cleared from the clipboard after 30 seconds by default, also when the client is not in
+  front and, on Android, when the app's process has ended (an alarm backs the timer). A client that cannot read the
+  clipboard (Android 10 and later hide it from an app that is not in front) MUST clear it then; it MUST NOT clear a
+  clip it can read that is not its own. The Android app sets
   `FLAG_SECURE` on every screen that shows a secret. The user MAY allow screenshots for the app's own screens under
   Advanced settings (off by default, with a warning while on); the autofill screens always keep `FLAG_SECURE`.
 - **[CLI-5]** **Autofill** fills only after a user action (a click in the client's own UI or a keyboard shortcut), only in
