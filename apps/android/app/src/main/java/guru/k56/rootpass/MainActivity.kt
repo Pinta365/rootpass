@@ -67,6 +67,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import guru.k56.rootpass.core.totpGenerate
@@ -582,8 +583,10 @@ private fun ItemList(onOpen: (String) -> Unit, onNew: (String) -> Unit, onSettin
                     }
                 },
                 onDone = { endSelection() },
-            ) else Header(Vault.storeName.ifEmpty { "Rootpass" }) {
-                if (Vault.items.isNotEmpty()) TextButton(onClick = { selecting = true }) { Text("Select") }
+            ) else Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                // The logo, not the store name ("Personal" for every store so far): it leaves room for the actions.
+                BrandMark(36.dp)
+                Spacer(Modifier.weight(1f))
                 if (Vault.items.values.any { it.optString("type") == "login" && Items.fields(it).optString("totp").isNotEmpty() }) {
                     TextButton(onClick = onCodes) { Text("OTP") }
                 }
@@ -624,7 +627,14 @@ private fun ItemList(onOpen: (String) -> Unit, onNew: (String) -> Unit, onSettin
                 FilterChip(type == null, { type = null }, label = { Text("All") })
                 for ((t, def) in Items.TYPES) FilterChip(type == t, { type = if (type == t) null else t }, label = { Text(def.label) })
             }
-            StatusText(Vault.status)
+            // The list's notice goes when tapped or after ten seconds; a new notice starts the clock again.
+            LaunchedEffect(Vault.status) {
+                if (Vault.status.isNotEmpty()) {
+                    delay(STATUS_MS)
+                    Vault.status = ""
+                }
+            }
+            Banner(Vault.status, dismiss = { Vault.status = "" })
             LazyColumn(Modifier.fillMaxWidth()) {
                 if (shown.isEmpty()) {
                     item {
@@ -644,7 +654,7 @@ private fun ItemList(onOpen: (String) -> Unit, onNew: (String) -> Unit, onSettin
                             .background(if (isSelected) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
                             .combinedClickable(
                                 onClick = { if (selecting) toggle(id) else onOpen(id) },
-                                // [FLD-10]: a long press starts selecting with this item.
+                                // [FLD-10]: a long press starts selecting with this item; there is no separate Select button.
                                 onLongClick = { if (!selecting) { selecting = true; selected = setOf(id) } else toggle(id) },
                             )
                             .padding(vertical = 8.dp, horizontal = 4.dp),
@@ -709,6 +719,9 @@ private fun ItemList(onOpen: (String) -> Unit, onNew: (String) -> Unit, onSettin
         }
     }
 }
+
+/** How long a notice stays above the item list. */
+private const val STATUS_MS = 10_000L
 
 /** [FLD-10]: the list's header while items are selected: how many, select all shown, move, delete and done. */
 @Composable

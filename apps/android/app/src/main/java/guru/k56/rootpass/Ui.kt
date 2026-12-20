@@ -2,6 +2,7 @@ package guru.k56.rootpass
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -96,9 +97,12 @@ fun BrandMark(size: Dp = 72.dp) {
 
 enum class Tone { INFO, ERROR, WARNING }
 
-/** A message in a tinted box. Errors and warnings stand out; nothing is shown for an empty text. */
+/**
+ * A message in a tinted box. Errors and warnings stand out; nothing is shown for an empty text. With `dismiss`, a tap on
+ * the box calls it.
+ */
 @Composable
-fun Banner(text: String, tone: Tone = Tone.INFO, modifier: Modifier = Modifier) {
+fun Banner(text: String, tone: Tone = Tone.INFO, modifier: Modifier = Modifier, dismiss: (() -> Unit)? = null) {
     if (text.isEmpty()) return
     val c = MaterialTheme.colorScheme
     val (bg, fg) = when (tone) {
@@ -106,7 +110,9 @@ fun Banner(text: String, tone: Tone = Tone.INFO, modifier: Modifier = Modifier) 
         Tone.ERROR -> c.errorContainer to c.onErrorContainer
         Tone.WARNING -> c.tertiaryContainer to c.onTertiaryContainer
     }
-    Surface(color = bg, contentColor = fg, shape = RoundedCornerShape(12.dp), modifier = modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+    val shape = RoundedCornerShape(12.dp)
+    val tap = if (dismiss != null) Modifier.clip(shape).clickable(onClickLabel = "Dismiss") { dismiss() } else Modifier
+    Surface(color = bg, contentColor = fg, shape = shape, modifier = modifier.fillMaxWidth().padding(vertical = 6.dp).then(tap)) {
         Text(text, Modifier.padding(horizontal = 14.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyMedium)
     }
 }
