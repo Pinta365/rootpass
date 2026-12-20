@@ -30,6 +30,7 @@ import guru.k56.rootpass.Banner
 import guru.k56.rootpass.Field
 import guru.k56.rootpass.Header
 import guru.k56.rootpass.Items
+import guru.k56.rootpass.Overlays
 import guru.k56.rootpass.PrimaryButton
 import guru.k56.rootpass.SectionCard
 import guru.k56.rootpass.Theme
@@ -54,6 +55,7 @@ class SaveActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        Overlays.guard(this)
         Vault.init(this)
         val c = Save.take(intent.getStringExtra(EXTRA_TOKEN)) ?: return finish()
         captured = c

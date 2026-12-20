@@ -6,7 +6,7 @@
 | Subject | The whole repository at commit `1fe640b` (version 0.3.1): the core, the bindings, `rootpassd`, the extension, the Android app, CI and release workflows |
 | Read against | [SPEC.md](../../spec/SPEC.md), [THREAT_MODEL.md](../THREAT_MODEL.md), [DECISIONS.md](../DECISIONS.md), [ARCHITECTURE.md](../ARCHITECTURE.md) and [REVIEW.md](../REVIEW.md) at the same commit; the `rootcard` crate 0.3.6 as vendored by Cargo |
 | Reviewer | **Claude Fable 5.2**, an AI model by Anthropic, asked by the owner. This is an AI review: every part of it (plan, reading, tests, this text) was done by the model, and no human has checked the findings |
-| Status | SY1 and A1 are fixed in the change that adds this report, at the owner's request; each says how. Fixed since: A2, A3, A6 (Android), A7. Everything else is open. File and line references are to `1fe640b` |
+| Status | SY1 and A1 are fixed in the change that adds this report, at the owner's request; each says how. Fixed since: A2, A3, A5, A6 (Android), A7. Everything else is open. File and line references are to `1fe640b` |
 | Kind | Internal code and design review. It does not replace the external review ([#4](https://github.com/rootcard/rootpass/issues/4)), and it is not evidence that rootpass is safe to use |
 
 ## Verdict
@@ -97,7 +97,7 @@ Severity is judged against the threat model, not against a generic scale:
 | E5 | low | extension | The server can move an identity from direct mode back to copy mode unnoticed | open |
 | E6 | low | extension | A captured login waits in session storage with no deadline of its own | open |
 | A4 | low | Android | Cards and identities are offered to any app and on http pages | open |
-| A5 | low | Android | The confirmation screens have no protection against overlays | open |
+| A5 | low | Android | The confirmation screens have no protection against overlays | fixed ([#67](https://github.com/rootcard/rootpass/issues/67)) |
 | A6 | low | Android | Responses from the server and the home have no size limit | fixed ([#67](https://github.com/rootcard/rootpass/issues/67)) |
 | A7 | low | Android | An asset-links cache key can exceed the file-name limit and end the process | fixed ([#67](https://github.com/rootcard/rootpass/issues/67)) |
 | A8 | low | Android | Locking is not serialised with sync, and the timers need a running process | open |
@@ -609,6 +609,11 @@ over the buttons of the save screen and of enrollment approval and revocation (`
 
 *Recommendation:* `setHideOverlayWindows(true)` from API 31, `filterTouchesWhenObscured` on the confirming buttons
 below it.
+
+*Status: fixed* ([#67](https://github.com/rootcard/rootpass/issues/67)). Every screen (`MainActivity`,
+`AutofillActivity`, `SaveActivity`) calls `Overlays.guard`: `setHideOverlayWindows(true)` from API 31 (with the
+`HIDE_OVERLAY_WINDOWS` permission) and `filterTouchesWhenObscured` on the whole window below it. `OverlayTest` checks
+the main screen on the emulator.
 
 #### A6. Responses from the server and the home have no size limit (low)
 

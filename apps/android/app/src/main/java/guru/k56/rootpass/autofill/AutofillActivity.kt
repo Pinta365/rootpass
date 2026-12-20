@@ -39,6 +39,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import androidx.compose.ui.platform.LocalContext
 import guru.k56.rootpass.Clip
+import guru.k56.rootpass.Overlays
 import guru.k56.rootpass.Field
 import guru.k56.rootpass.Items
 import guru.k56.rootpass.R
@@ -98,6 +99,7 @@ class AutofillActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        Overlays.guard(this)
         Vault.init(this)
         val pkg = intent.getStringExtra(EXTRA_TARGET_PACKAGE) ?: return finish()
         val origin = intent.getStringExtra(EXTRA_ORIGIN)
