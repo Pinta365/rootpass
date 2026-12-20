@@ -74,7 +74,10 @@ pub const LABELS: &[(&str, &str)] = &[
         "rootpass/server/remove/v1",
         "A signed request to remove a device at the server",
     ),
-    ("rootpass/export/v1", "Authenticated data of an encrypted export file"),
+    (
+        "rootpass/export/v1",
+        "Reserved and unused: there is no password-protected export (§17 question 6)",
+    ),
     ("rootpass/peer/signal/v1", "A device's signal for direct sync"),
 ];
 
