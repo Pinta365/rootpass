@@ -58,6 +58,9 @@ data class DeviceEntry(val id: String, val label: String, val added: Long, val w
  */
 object Vault {
     const val IDLE_MS = 5 * 60 * 1000L
+
+    /** At most this many stores per identity ([LIM-1]). */
+    const val MAX_STORES = 64
     private const val CHECK_MS = 4_000L
     const val DEFAULT_SERVER = "https://pass.56k.guru"
 
@@ -81,8 +84,6 @@ object Vault {
     private var lastTouch = 0L
 
     private var device: Device? = null
-    private var store: Store? = null
-
     // A master password change (SPEC §3.2), while unlocked: this phone's keys from the change record's other half, the
     // record itself (halves erased on lock), this phone's R, and the keys it signed in with at the sync server (during
     // a change perhaps the old ones, [PW-12]).
@@ -99,14 +100,26 @@ object Vault {
     /** The master password was changed on another device: the screen asks for the new one ([PW-11]). */
     var rekeyAsked by mutableStateOf(false)
         private set
+
+    /** An open store and the records this phone holds for it. */
+    private class Open(var store: Store, var records: MutableMap<String, String>)
+
+    /** Every store this phone holds, opened at unlock ([CLI-15] 1), by id. */
+    private val open = ConcurrentHashMap<String, Open>()
+
+    /** The store shown and changed by the screens ([CLI-15] 2). */
+    @Volatile
     var storeId: String? = null
         private set
-    private var records: MutableMap<String, String> = mutableMapOf()
+    private val store: Store? get() = storeId?.let { open[it]?.store }
+    private val records: MutableMap<String, String>
+        get() = storeId?.let { open[it]?.records } ?: mutableMapOf()
+
     @Volatile
     private var api: SyncServer? = null
     private lateinit var appContext: Context
 
-    /** Decrypted items by id, for the UI. Replaced whole on every change. */
+    /** Decrypted items of the selected store by id, for the UI. Replaced whole on every change. */
     var items by mutableStateOf<Map<String, JSONObject>>(emptyMap())
         private set
 
@@ -127,8 +140,27 @@ object Vault {
         return found.size to found.values.count { it > 0 }
     }
 
+    /** Decrypted items of every open store by [ref], for autofill ([CLI-15] 1). */
+    var allItems by mutableStateOf<Map<String, JSONObject>>(emptyMap())
+        private set
     var storeName by mutableStateOf("")
         private set
+
+    /** Every open store, id → name, sorted by name ([CLI-15] 2). */
+    var stores by mutableStateOf<List<Pair<String, String>>>(emptyList())
+        private set
+
+    /** A store found by sync that this phone has not held, shown for the user to accept ([CLI-15] 5). */
+    class Offer(val store: String, val name: String, val creator: String?)
+
+    var offers by mutableStateOf<List<Offer>>(emptyList())
+        private set
+
+    /** The checked copies behind [offers]; nothing of them is kept before the user accepts. */
+    private val offered = ConcurrentHashMap<String, Copy>()
+
+    /** Stores the user declined until the next unlock. */
+    private val dismissed = ConcurrentHashMap.newKeySet<String>()
     var devices by mutableStateOf<List<DeviceEntry>>(emptyList())
         private set
 
@@ -180,12 +212,59 @@ object Vault {
     }
 
     /** Takes a store a sync opened, unless a lock came since `gen`; then it is erased and the sync stops. */
-    private fun adopt(gen: Long, fresh: Store) {
-        if (epoch.get() != gen) {
+    private fun adopt(gen: Long, sid: String, fresh: Store) {
+        val o = open[sid]
+        if (epoch.get() != gen || o == null) {
             runCatching { fresh.erase(); fresh.destroy() }
             throw IllegalStateException("Locked.")
         }
-        store = fresh
+        o.store = fresh
+    }
+
+    /**
+     * Puts a store made under [mutex] among the open ones, and shows it if `show`, unless a lock came since `gen`; then
+     * it is erased (review A8, [CLI-3]). [lock] does not wait for the mutex: it counts first and closes what is open
+     * after, so a store put here either sees the count and erases itself or is closed by that lock.
+     */
+    private fun keepOpen(gen: Long, sid: String, o: Open, show: Boolean = false) {
+        open[sid] = o
+        if (show) storeId = sid
+        if (epoch.get() == gen) return
+        // Erased here whether or not that lock's closeAll saw it: a second erase only throws, inside runCatching.
+        open.remove(sid, o)
+        runCatching { o.store.erase(); o.store.destroy() }
+        if (show && storeId == sid) storeId = null
+        throw IllegalStateException("Locked.")
+    }
+
+    /**
+     * [CLI-15] 4: make a device change for every store that did not reach store `sid` ([Sync.catchUp]). Holds [mutex],
+     * or runs at unlock before anything else can.
+     */
+    private fun catchUp(sid: String) {
+        val o = open[sid] ?: return
+        val from = { id: String ->
+            openIds().firstNotNullOfOrNull { other ->
+                open[other]?.store?.takeIf { other != sid && JSONObject(it.body()).getJSONObject("devices").has(id) }
+            }
+        }
+        sync.catchUp(sid, o.store, o.records, from) { open[it]?.store }?.let { o.records = it }
+    }
+
+    /** The open store `sid`, or the selected one. */
+    private fun opened(sid: String? = storeId): Open = sid?.let { open[it] } ?: throw IllegalStateException("Locked.")
+
+    /** The ids of the open stores, the selected one first. */
+    private fun openIds(): List<String> {
+        val sel = storeId
+        return listOfNotNull(sel?.takeIf { open.containsKey(it) }) + open.keys.filter { it != sel }.sorted()
+    }
+
+    /** Close every open store and every offer. */
+    private fun closeAll() {
+        for (o in open.values) runCatching { o.store.erase(); o.store.destroy() }
+        open.clear()
+        offered.clear()
     }
 
     /** Erase the store key, the device keys and every decrypted item ([CLI-3]). */
@@ -193,8 +272,8 @@ object Vault {
         epoch.incrementAndGet()
         main.removeCallbacks(idle)
         stopDirect()
-        store?.erase()
-        store?.destroy()
+        closeAll()
+        dismissed.clear()
         device?.erase()
         device?.destroy()
         for (o in others) runCatching { o.erase(); o.destroy() }
@@ -204,10 +283,8 @@ object Vault {
         heldR?.wipe()
         heldR = null
         serverKey = null
-        store = null
         device = null
         storeId = null
-        records = mutableMapOf()
         val a = api
         api = null
         if (a != null) Thread { a.logout() }.start()
@@ -217,6 +294,9 @@ object Vault {
         main.post {
             items = emptyMap()
             breaches = emptyMap()
+            allItems = emptyMap()
+            stores = emptyList()
+            offers = emptyList()
             devices = emptyList()
             seen = emptyMap()
             folders = emptyList()
@@ -227,30 +307,54 @@ object Vault {
         }
     }
 
-    private suspend fun publish() {
-        val gen = epoch.get()
-        val s = store ?: return
-        val body = JSONObject(s.body())
+    /** The items of an open store, and how many of its records did not read. */
+    private fun readItems(o: Open): Pair<Map<String, JSONObject>, Int> {
+        val body = JSONObject(o.store.body())
         val decrypted = mutableMapOf<String, JSONObject>()
         // A record that does not read under the head (an interrupted write, a damaged disk) does not block unlock
         // (SY5): it is left out here, and the next sync takes it from the server or a peer where they hold it.
         var unreadable = 0
         for (id in body.getJSONObject("items").keyList()) {
-            val rec = records[id] ?: continue
+            val rec = o.records[id] ?: continue
             try {
-                decrypted[id] = JSONObject(s.read(rec))
+                decrypted[id] = JSONObject(o.store.read(rec))
             } catch (_: CoreException) {
-                records.remove(id)
+                o.records.remove(id)
                 unreadable++
             }
         }
+        return decrypted to unreadable
+    }
+
+    private suspend fun publish() {
+        val gen = epoch.get()
+        val sel = storeId ?: return
+        val s = open[sel]?.store ?: return
+        var unreadable = 0
+        val every = mutableMapOf<String, JSONObject>()
+        var decrypted: Map<String, JSONObject> = emptyMap()
+        val names = mutableListOf<Pair<String, String>>()
+        // Devices are the identity's: the same in every store ([CLI-15] 4), so the union shows them all.
+        val devs = linkedMapOf<String, DeviceEntry>()
         val self = device?.id()?.let(::b64)
-        val devs = mutableListOf<DeviceEntry>()
-        val d = body.getJSONObject("devices")
-        for (id in d.keyList()) {
-            val e = d.getJSONObject(id)
-            devs.add(DeviceEntry(id, e.optString("label"), e.optLong("added"), e.optBoolean("weak"), id == self))
+        for ((sid, o) in open.entries.toList()) {
+            val (its, bad) = try {
+                readItems(o)
+            } catch (_: Exception) {
+                continue // closed by a lock or a failed sync since
+            }
+            unreadable += bad
+            if (sid == sel) decrypted = its
+            for ((id, item) in its) every[ref(sid, id)] = item
+            val body = JSONObject(o.store.body())
+            names.add(sid to body.optString("name"))
+            val d = body.getJSONObject("devices")
+            for (id in d.keyList()) {
+                val e = d.getJSONObject(id)
+                devs.getOrPut(id) { DeviceEntry(id, e.optString("label"), e.optLong("added"), e.optBoolean("weak"), id == self) }
+            }
         }
+        val body = JSONObject(s.body())
         val name = body.optString("name")
         val fo = body.optJSONObject("folders") ?: JSONObject()
         val folderList = fo.keyList().map { it to (fo.optJSONObject(it)?.optString("name") ?: "") }.sortedBy { it.second.lowercase() }
@@ -262,12 +366,28 @@ object Vault {
                     " could not be read on this phone. Sync to restore them from your other copies."
             }
             items = decrypted
-            devices = devs
+            allItems = every
+            stores = names.sortedBy { it.second.lowercase() }
+            devices = devs.values.toList()
             folders = folderList
             storeName = name
+            offers = offered.values.sortedBy { it.name.lowercase() }.map { Offer(it.store, it.name, it.creator) }
             unlocked = true
             touch()
         }
+    }
+
+    /** Show another open store ([CLI-15] 2); new items, folders and imports go to it. */
+    suspend fun select(sid: String) {
+        if (!open.containsKey(sid) || sid == storeId) return
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                if (!open.containsKey(sid)) return@withLock
+                storeId = sid
+                db.put("meta", "selected", sid)
+            }
+        }
+        publish()
     }
 
     /**
@@ -500,26 +620,45 @@ object Vault {
         return RootcardSession.signIn(identity.getString("home"), identity.getString("handle"), password)
     }
 
-    /** Open the store with `dev` or, during a master password change, with this phone's keys of the other half ([PW-9]). */
+    /**
+     * Open every store this phone holds ([UNL-1] step 4, [CLI-15] 1) with `dev` or, during a master password change, with
+     * this phone's keys of the other half ([PW-9]), and select the one shown last.
+     */
     private fun openStore(dev: Device, more: List<Device> = emptyList()) {
         val heads = db.all("heads")
-        val (sid, head) = heads.entries.firstOrNull() ?: throw IllegalStateException("no store")
-        val (s, opener) = try {
-            Keys(dev, more).open(head) // [UNL-1] step 4
-        } catch (e: Exception) {
-            for (k in listOf(dev) + more) {
-                k.erase()
-                k.destroy()
+        if (heads.isEmpty()) {
+            for (k in listOf(dev) + more) runCatching { k.erase(); k.destroy() }
+            throw IllegalStateException("no store")
+        }
+        device = dev
+        others = more
+        try {
+            for ((sid, head) in heads) {
+                val (s, opener) = Keys(device ?: dev, others).open(head)
+                open[sid] = Open(s, sync.recordsOf(sid))
+                useKeys(opener)
             }
+        } catch (e: Exception) {
+            closeAll()
+            for (k in listOfNotNull(device) + others) runCatching { k.erase(); k.destroy() }
+            device = null
+            others = emptyList()
             throw e
         }
-        device = opener
-        others = (listOf(dev) + more).filter { it !== opener }
-        store = s
-        storeId = sid
-        records = sync.recordsOf(sid)
-        // Earlier versions kept a pending kit's box here in the clear; the mark is enough ([HED-12], #82).
-        if (db.get("meta", "kit:$sid")?.let { it != "1" } == true) db.put("meta", "kit:$sid", "1")
+        storeId = db.get("meta", "selected")?.takeIf { open.containsKey(it) } ?: heads.keys.sorted().first()
+        for (sid in heads.keys) {
+            // Earlier versions kept a pending kit's box here in the clear; the mark is enough ([HED-12], #82).
+            if (db.get("meta", "kit:$sid")?.let { it != "1" } == true) db.put("meta", "kit:$sid", "1")
+        }
+        // A device change that ended half-way is finished here, also without sync.
+        for (sid in open.keys.toList()) {
+            try {
+                catchUp(sid)
+            } catch (e: Exception) {
+                // Tried again at the next sync, from what this phone saved; a store that does not reopen locks.
+                reopenSaved(e.code(), listOf(sid))
+            }
+        }
     }
 
     /**
@@ -527,57 +666,61 @@ object Vault {
      * once it has succeeded; nothing saved here is lost and the next sync tries again. Locks only if even that fails.
      * Call with the mutex held. Returns the sync state to show, or null after locking.
      */
-    private fun reopenSaved(code: String): String? {
+    private fun reopenSaved(code: String, sids: Collection<String> = open.keys.toList()): String? {
         val dev = device
-        val sid = storeId
-        val head = sid?.let { db.get("heads", it) }
-        if (dev == null || sid == null || head == null) {
-            main.post { lock("Sync failed ($code), so Rootpass locked to be safe. Unlock to try again.") }
-            return null
+        for (sid in sids) {
+            val o = open[sid] ?: continue
+            val head = db.get("heads", sid)
+            val (fresh, opener) = try {
+                if (dev == null || head == null) throw IllegalStateException("Locked.")
+                Keys(dev, others).open(head) // the keys of either half during a change ([PW-9])
+            } catch (e: Exception) {
+                main.post { lock("Sync failed ($code), so Rootpass locked to be safe. Unlock to try again.") }
+                return null
+            }
+            runCatching { o.store.erase(); o.store.destroy() } // may already be closed by the failed sync
+            if (device !== dev || open[sid] !== o) {
+                // Locked while this ran (review A8): keep nothing open.
+                runCatching { fresh.erase(); fresh.destroy() }
+                return null
+            }
+            o.store = fresh
+            o.records = sync.recordsOf(sid)
+            useKeys(opener)
         }
-        val fresh = try {
-            Keys(dev, others).open(head)
-        } catch (e: Exception) {
-            main.post { lock("Sync failed ($code), so Rootpass locked to be safe. Unlock to try again.") }
-            return null
-        }
-        store?.let { runCatching { it.erase(); it.destroy() } } // may already be closed by the failed sync
-        if (device !== dev) {
-            // Locked while this ran (review A8): keep nothing open.
-            runCatching { fresh.first.erase(); fresh.first.destroy() }
-            return null
-        }
-        store = fresh.first
-        useKeys(fresh.second)
-        records = sync.recordsOf(sid)
         return "Sync failed ($code). Your items on this phone are unchanged; will try again later."
     }
 
+    /** The selected store, the device and the store's id. */
     private fun requireOpen(): Triple<Store, Device, String> {
-        val s = store ?: throw IllegalStateException("Locked.")
+        val sid = storeId ?: throw IllegalStateException("Locked.")
+        val s = open[sid]?.store ?: throw IllegalStateException("Locked.")
         val d = device ?: throw IllegalStateException("Locked.")
-        return Triple(s, d, storeId ?: throw IllegalStateException("Locked."))
+        return Triple(s, d, sid)
     }
 
     /**
-     * Commit the open store and keep the new head together with the item records it changed (`id → record`, or null
-     * for a removed item) and their changed-item marks, in one batch (SY5, [CLI-8]).
+     * Commit an open store (the selected one by default) and keep the new head together with the item records it
+     * changed (`id → record`, or null for a removed item) and their changed-item marks, in one batch (SY5, [CLI-8]).
      */
-    private fun commitHead(changed: Map<String, String?> = emptyMap()) {
-        val (s, _, sid) = requireOpen()
-        val head = s.commit()
-        if (head != null || changed.isNotEmpty()) sync.saveChange(sid, head, changed)
+    private fun commitHead(changed: Map<String, String?> = emptyMap(), sid: String? = storeId) {
+        val id = sid ?: throw IllegalStateException("Locked.")
+        val head = opened(id).store.commit()
+        if (head != null || changed.isNotEmpty()) sync.saveChange(id, head, changed)
     }
 
-    /** Save an item (`id` null for a new one) ([FLD-5]). Returns its id. */
-    suspend fun put(id: String?, item: JSONObject): String {
+    /**
+     * Save an item (`id` null for a new one) ([FLD-5]) in the store `sid`: the selected one unless an existing item of
+     * another store is updated ([CLI-15] 2). Returns its id.
+     */
+    suspend fun put(id: String?, item: JSONObject, sid: String? = null): String {
         val newId = withContext(Dispatchers.IO) {
             mutex.withLock {
-                val (s, _, _) = requireOpen()
-                val rec = s.putItem(id?.let(::unb64) ?: ByteArray(0), item.toString())
+                val o = opened(sid ?: storeId)
+                val rec = o.store.putItem(id?.let(::unb64) ?: ByteArray(0), item.toString())
                 val rid = JSONObject(rec).getString("id")
-                commitHead(mapOf(rid to rec))
-                records[rid] = rec
+                commitHead(mapOf(rid to rec), sid ?: storeId)
+                o.records[rid] = rec
                 rid
             }
         }
@@ -595,10 +738,15 @@ object Vault {
     suspend fun exportPlain(password: String, format: String): guru.k56.rootpass.core.PlainExport = withContext(Dispatchers.IO) {
         secretR(password).wipe()
         mutex.withLock {
-            val (st, _, _) = requireOpen()
+            requireOpen()
+            // [CLI-15] 2: every open store. Folder ids are random, so the stores' folders do not collide.
             val list = JSONArray()
-            for (item in items.values) list.put(item)
-            val folders = JSONObject(st.body()).optJSONObject("folders") ?: JSONObject()
+            for (item in allItems.values) list.put(item)
+            val folders = JSONObject()
+            for (o in open.values) {
+                val fo = JSONObject(o.store.body()).optJSONObject("folders") ?: continue
+                for (k in fo.keyList()) folders.put(k, fo.get(k))
+            }
             exportPlain(list.toString(), folders.toString(), format)
         }
     }
@@ -626,7 +774,7 @@ object Vault {
             val stores = file.getJSONArray("stores")
             val entry = (0 until stores.length()).map { stores.getJSONObject(it) }
                 .firstOrNull { it.getJSONObject("head").optString("store") == sid }
-                ?: return@withLock ExportPlan("This export holds no copy of the open store.")
+                ?: return@withLock ExportPlan("This export holds no copy of the selected store.")
             val head = canon(entry.getJSONObject("head"))
             val epochs = canon(entry.getJSONArray("epochs"))
             val local = s.head()
@@ -646,8 +794,8 @@ object Vault {
                 return@withLock ExportPlan("The export from $whenMade is newer than this phone.", "Update to it") {
                     withContext(Dispatchers.IO) {
                         mutex.withLock {
-                            val (st, _, id) = requireOpen()
-                            records = sync.acceptPut(keys(), account, id, st, records, body).first
+                            val o = opened(sid)
+                            o.records = sync.acceptPut(keys(), account, sid, o.store, o.records, body).first
                         }
                     }
                     publish()
@@ -684,7 +832,7 @@ object Vault {
             ) {
                 val list = JSONArray()
                 for (it in missing) list.put(it)
-                importItems(ImportPlan("rootpass-export", list, 0))
+                importItems(ImportPlan("rootpass-export", list, 0), sid)
             }
         }
     }
@@ -742,23 +890,23 @@ object Vault {
         }
     }
 
-    /** Add the parsed items as new items in one commit. Returns how many were added. */
-    suspend fun importItems(plan: ImportPlan): Int {
+    /** Add the parsed items as new items of the selected store (or `sid`) in one commit. Returns how many were added. */
+    suspend fun importItems(plan: ImportPlan, sid: String? = null): Int {
         val added = withContext(Dispatchers.IO) {
             mutex.withLock {
-                val (s, _, _) = requireOpen()
+                val o = opened(sid ?: storeId)
                 var n = 0
                 val changed = mutableMapOf<String, String?>()
                 try {
                     for (i in 0 until plan.items.length()) {
-                        val rec = s.putItem(ByteArray(0), plan.items.getJSONObject(i).toString())
+                        val rec = o.store.putItem(ByteArray(0), plan.items.getJSONObject(i).toString())
                         val rid = JSONObject(rec).getString("id")
                         changed[rid] = rec
-                        records[rid] = rec
+                        o.records[rid] = rec
                         n++
                     }
                 } finally {
-                    if (n > 0) commitHead(changed)
+                    if (n > 0) commitHead(changed, sid ?: storeId)
                 }
                 n
             }
@@ -846,12 +994,12 @@ object Vault {
     suspend fun revoke(deviceId: String) {
         withContext(Dispatchers.IO) {
             mutex.withLock {
-                val (s, _, sid) = requireOpen()
-                sync.addRevocation(sid, deviceId)
-                val rotated = sync.rotate(s, listOf(deviceId), records)
-                val head = s.commit() ?: s.head()
-                sync.saveRecords(sid, rotated, head) // the new head with every re-encrypted record, at once (SY5)
-                records = rotated
+                requireOpen()
+                // [CLI-15] 4: from every store that lists the device. Every store is marked first, so a removal that
+                // ends half-way is made in the rest at the next unlock or sync ([catchUp]).
+                val sids = openIds().filter { JSONObject(opened(it).store.body()).getJSONObject("devices").has(deviceId) }
+                for (sid in sids) sync.addRevocation(sid, deviceId)
+                for (sid in sids) rotateHere(sid, listOf(deviceId), null)
             }
         }
         publish()
@@ -901,8 +1049,14 @@ object Vault {
         try {
             withContext(Dispatchers.IO) {
                 mutex.withLock {
-                    val (_, _, sid) = requireOpen()
-                    rotateHere(k.box)
+                    requireOpen()
+                    // [CLI-15] 4: the kit opens every store. The first gets the new box; each other store carries it
+                    // from the first and is marked for that with the first one's head, so a kit that ends half-way is
+                    // carried into the rest at the next unlock or sync ([catchUp]).
+                    val sids = openIds()
+                    val first = sids.first()
+                    rotateHere(first, emptyList(), k.box, ops = sync.kitFromOps(sids.drop(1), first))
+                    for (sid in sids.drop(1)) rotateHere(sid, emptyList(), kitFrom = opened(first).store)
                     // Sent to the server at the next sign-in ([SRV-22]).
                     if (k.auth != null) db.put("meta", "kitauth", JSONObject().put("key", k.auth).toString())
                 }
@@ -914,22 +1068,34 @@ object Vault {
         runSync()
     }
 
-    /** A new store key on request ([ROT-3]). */
+    /** A new store key on request ([ROT-3]), for the selected store ([CLI-15] 4). */
     suspend fun newStoreKey() {
-        withContext(Dispatchers.IO) { mutex.withLock { rotateHere(null) } }
+        withContext(Dispatchers.IO) { mutex.withLock { rotateHere(requireOpen().third, emptyList(), null) } }
         publish()
         runSync()
     }
 
-    /** Rotate the store key here ([ROT-1]), with a new kit if `kitBox` is set, and keep the result. Holds [mutex]. */
-    private fun rotateHere(kitBox: ByteArray?) {
-        val (s, _, sid) = requireOpen()
-        val rotated = sync.rotate(s, emptyList(), records)
-        if (kitBox != null) s.setKit(kitBox, now())
-        val head = s.commit() ?: s.head()
+    /**
+     * Rotate the key of the store `sid` here ([ROT-1]) without the devices `revoke`, with a new kit if `kitBox` is set or
+     * the kit of `kitFrom` carried over ([CLI-15] 4), and keep the result with `ops`. Holds [mutex].
+     */
+    private fun rotateHere(
+        sid: String,
+        revoke: List<String>,
+        kitBox: ByteArray? = null,
+        kitFrom: Store? = null,
+        ops: List<Kv.Op> = emptyList(),
+    ) {
+        val o = opened(sid)
+        val rotated = sync.rotate(o.store, revoke, o.records)
+        if (kitBox != null) o.store.setKit(kitBox, now())
+        if (kitFrom != null) o.store.carryKit(kitFrom)
+        val head = o.store.commit() ?: o.store.head()
+        val kit = kitBox != null || kitFrom != null
+        val done = if (kitFrom != null) listOf(Kv.Op("meta", "kitfrom:$sid", null)) else emptyList()
         // The new head with every re-encrypted record, and the pending kit mark, at once (SY5).
-        sync.saveRecords(sid, rotated, head, kit = kitBox != null)
-        records = rotated
+        sync.keep(sid, rotated, head, kit = kit, ops = ops + done)
+        o.records = rotated
     }
 
     // -- Changing the master password (SPEC §3.2) ----------------------------------------------------------------------
@@ -1038,14 +1204,17 @@ object Vault {
 
     /** Holds [mutex]. Returns what [settle] does next: `none`, `ask`, `sync` (a head was written), `again` or `done`. */
     private fun settleStep(): String {
-        val (s, d, _) = try {
-            requireOpen()
+        val s = try {
+            requireOpen().first
         } catch (_: IllegalStateException) {
             return "none"
         }
-        val seed = JSONObject(s.body()).optString("seed").ifEmpty { return "none" }.let(::unb64)
+        seedOf(s) ?: return "none" // not a password identity
         val c = change
-        return when (Change.nextStep(seed, d.seedPin(), c?.pins())) {
+        // [CLI-15] 4: over every open store.
+        val steps = openIds().map { sid -> opened(sid).store.let { Change.nextStep(seedOf(it), keysIn(it).seedPin(), c?.pins()) } }
+        val step = Change.storesStep(steps)
+        return when (step) {
             "change" -> {
                 passwordHead()
                 "sync"
@@ -1056,7 +1225,7 @@ object Vault {
             }
             "finish" -> if (finishChange()) "done" else "none"
             "lost", "drop" -> {
-                if (c?.kitBox != null && !Change.equal(seed, c.pins().old)) {
+                if (c?.kitBox != null && step == "lost") {
                     main.post {
                         status = "The master password was changed on another device at the same time, and that change was " +
                             "kept. The kit this phone showed for your change does not work: destroy it."
@@ -1082,31 +1251,58 @@ object Vault {
         }
     }
 
-    /** [PW-10]: rotate the store key with this phone's new keys, the new kit and the new `seed`. Holds [mutex]. */
+    /** A store's `seed`, or null outside a password identity. */
+    private fun seedOf(s: Store): ByteArray? = JSONObject(s.body()).optString("seed").ifEmpty { null }?.let(::unb64)
+
+    /** Whether store `s` lists this phone under `keys`. */
+    private fun lists(s: Store, keys: Device): Boolean =
+        JSONObject(s.body()).getJSONObject("devices").optJSONObject(b64(keys.id()))?.optString("auth") == "ed25519:${b64(keys.authPublic())}"
+
+    /** This phone's keys that store `s` lists, of those held now. */
+    private fun keysIn(s: Store): Device {
+        val d = device ?: throw IllegalStateException("Locked.")
+        return (listOf(d) + others).firstOrNull { lists(s, it) } ?: d
+    }
+
+    /**
+     * [PW-10], [CLI-15] 4: in every store still at the old password, rotate the store key with this phone's new keys,
+     * the new kit and the new `seed`. Each store is kept on its own, so a change that ends half-way goes on with the
+     * rest. Holds [mutex].
+     */
     private fun passwordHead() {
         val c = change ?: return
         val newKeys = keysOf(c.new) ?: throw IllegalStateException("not_enrolled")
-        val (s, d, sid) = requireOpen()
-        if (Change.equal(d.seedPin(), newKeys.seedPin())) return // made meanwhile
-        val all = JSONArray()
-        for (id in JSONObject(s.body()).getJSONObject("items").keyList()) all.put(JSONObject(records[id] ?: throw SyncError("incomplete")))
-        val out = JSONArray(s.changePassword(d, newKeys, c.kitBox ?: throw IllegalStateException("bad_field"), now(), canon(all)))
-        val recs = mutableMapOf<String, String>()
-        for (i in 0 until out.length()) recs[out.getJSONObject(i).getString("id")] = canon(out.getJSONObject(i))
-        val head = s.commit() ?: s.head()
-        sync.saveRecords(sid, recs, head) // the new head with every re-encrypted record, at once (SY5)
-        records = recs
+        val oldKeys = keysOf(c.old) ?: throw IllegalStateException("not_enrolled")
+        val pin = c.pins().old
+        for (sid in openIds()) {
+            val o = opened(sid)
+            val seed = seedOf(o.store) ?: continue
+            if (!Change.equal(seed, pin) || !lists(o.store, oldKeys)) continue // made meanwhile, or not for this change
+            val all = JSONArray()
+            for (id in JSONObject(o.store.body()).getJSONObject("items").keyList()) {
+                all.put(JSONObject(o.records[id] ?: throw SyncError("incomplete")))
+            }
+            val out = JSONArray(o.store.changePassword(oldKeys, newKeys, c.kitBox ?: throw IllegalStateException("bad_field"), now(), canon(all)))
+            val recs = mutableMapOf<String, String>()
+            for (i in 0 until out.length()) recs[out.getJSONObject(i).getString("id")] = canon(out.getJSONObject(i))
+            sync.saveRecords(sid, recs, o.store.commit() ?: o.store.head()) // the new head with every re-encrypted record, at once (SY5)
+            o.records = recs
+        }
         useKeys(newKeys)
     }
 
-    /** [PW-11]: move this phone's entry to its keys from the new password. Holds [mutex]. */
+    /** [PW-11], [CLI-15] 4: move this phone's entry to its keys from the new password, in every store at that password. Holds [mutex]. */
     private fun rekeyHead() {
         val c = change ?: return
         val newKeys = keysOf(c.new) ?: throw IllegalStateException("not_enrolled")
-        val (s, d, sid) = requireOpen()
-        if (Change.equal(d.seedPin(), newKeys.seedPin())) return // made meanwhile
-        s.rekey(d, newKeys)
-        sync.saveChange(sid, s.commit(), emptyMap())
+        val pin = c.pins().new
+        for (sid in openIds()) {
+            val s = opened(sid).store
+            val seed = seedOf(s) ?: continue
+            if (!Change.equal(seed, pin) || lists(s, newKeys)) continue // not there yet, or made meanwhile
+            s.rekey(keysIn(s), newKeys)
+            sync.saveChange(sid, s.commit(), emptyMap())
+        }
         useKeys(newKeys)
     }
 
@@ -1117,10 +1313,15 @@ object Vault {
      */
     private fun finishChange(): Boolean {
         val c = change ?: return false
-        val (s, _, sid) = requireOpen()
+        requireOpen()
         val cfg = syncConfig()
         val registered = cfg?.optBoolean("registered") == true
-        if (registered && cfg?.optString("mode", "copy") != "direct" && db.get("meta", "base:$sid") != s.head()) return false
+        // [CLI-15] 4: once the server agrees on every store's head.
+        if (registered && cfg?.optString("mode", "copy") != "direct" &&
+            openIds().any { db.get("meta", "base:$it") != opened(it).store.head() }
+        ) {
+            return false
+        }
         val meta = meta() ?: return false
         val strict = meta.optBoolean("strict")
         meta.put("id", c.newId)
@@ -1247,7 +1448,8 @@ object Vault {
                 if (change?.let { it.done == 0L } == true) {
                     throw IllegalStateException("An earlier change is still being finished. Sync and try again.")
                 }
-                if (!Change.equal(d.seedPin(), unb64(JSONObject(s.body()).getString("seed")))) {
+                // [CLI-15] 4: in every store.
+                if (openIds().any { sid -> seedOf(opened(sid).store)?.let { !Change.equal(d.seedPin(), it) } != false }) {
                     throw IllegalStateException("This phone does not use the current master password yet. Enter the new one first.")
                 }
                 val r = S1.typedR(current, account, s) // [PW-4]: checked against `seed`
@@ -1378,6 +1580,10 @@ object Vault {
         db.put("meta", "kitauth", JSONObject().put("key", ka.getString("key")).put("sent", a.origin).toString())
     }
 
+    /** [SRV-10]: the server holds no more for this identity; the stores it refused were not synced. */
+    private fun quotaNote(n: Int) = (if (n == 1) "1 store was" else "$n stores were") +
+        " not synced: the server keeps no more for this identity (quota). Will try again later."
+
     private fun syncFailed(code: String) = when (code) {
         "fetch_failed" -> "Could not reach the server. Will try again later."
         "busy" -> "The server was busy. Will try again later."
@@ -1418,31 +1624,64 @@ object Vault {
             mutex.withLock {
                 try {
                     val gen = epoch.get()
-                    val (s, d, sid) = requireOpen()
+                    val d = device ?: throw IllegalStateException("Locked.")
                     val account = account() ?: throw IllegalStateException("not_set_up")
-                    fun once(fresh: Boolean): Pair<SyncServer, Sync.Result> {
-                        val a = session(cfg, fresh)
-                        return a to sync.syncStore(a, keys(), account, sid, s, records) { adopt(gen, it) }
+                    val done = mutableListOf<String>()
+                    var seenAt: SyncServer? = null
+                    var failed: String? = null
+                    // [CLI-15] 1: every open store, each on its own; a core error in one leaves the others, and so does
+                    // a store the server refuses over its quota.
+                    val refused = eachStore(openIds()) { sid ->
+                        val o = open[sid] ?: return@eachStore
+                        fun once(fresh: Boolean): Pair<SyncServer, Sync.Result> {
+                            val a = session(cfg, fresh)
+                            return a to sync.syncStore(a, keys(), account, sid, o.store, o.records) { adopt(gen, sid, it) }
+                        }
+                        try {
+                            catchUp(sid)
+                            val (a, res) = try {
+                                once(false)
+                            } catch (e: HttpError) {
+                                // The session may have ended at the server (restart, expiry): sign in again once.
+                                if (e.code != "unauthorized") throw e
+                                once(true)
+                            }
+                            o.records = res.records
+                            sync.finishRevocations(a, sid, serverKey ?: d, account, a.origin)
+                            seenAt = a
+                            sync.finishKit(sid)
+                            done += res.outcome
+                        } catch (e: CoreException) {
+                            if (e.code() == "not_enrolled") throw e
+                            // A core error in the middle of a sync can leave the store unusable: go back to what this
+                            // phone saved. Locking instead would lock again after every unlock while the error lasts.
+                            failed = reopenSaved(e.code(), listOf(sid)) ?: return@withLock null
+                        }
                     }
-                    val (a, res) = try {
-                        once(false)
-                    } catch (e: HttpError) {
-                        // The session may have ended at the server (restart, expiry): sign in again once.
-                        if (e.code != "unauthorized") throw e
-                        once(true)
+                    if (refused.isNotEmpty()) failed = failed ?: quotaNote(refused.size)
+                    // [CLI-15] 5: a store the server holds and this phone does not is offered, never kept unasked.
+                    try {
+                        val listed = serverApi(cfg).call("GET", "/stores").getJSONArray("stores")
+                        for (i in 0 until listed.length()) {
+                            val sid = listed.getJSONObject(i).getString("store")
+                            if (wanted(sid)) offer(gen, serverApi(cfg).call("GET", "/stores/$sid"), d, account)
+                        }
+                    } catch (_: Exception) {
+                        // Best effort: a store that cannot be offered now is tried again at the next sync.
                     }
-                    records = res.records
-                    sync.finishRevocations(a, sid, serverKey ?: d, account, a.origin)
-                    refreshSeen(a, gen)
-                    sync.finishKit(sid)
-                    val what = when (res.outcome) {
-                        "uploaded" -> "Uploaded this phone's copy"
-                        "pushed" -> "Sent your changes"
-                        "pulled" -> "Got changes from your other devices"
-                        "merged" -> "Merged changes from your other devices"
-                        else -> "Up to date"
+                    seenAt?.let { refreshSeen(it, gen) }
+                    failed ?: run {
+                        val what = done.distinct().filter { it != "current" }.map {
+                            when (it) {
+                                "uploaded" -> "Uploaded this phone's copy"
+                                "pushed" -> "Sent your changes"
+                                "pulled" -> "Got changes from your other devices"
+                                "merged" -> "Merged changes from your other devices"
+                                else -> "Up to date"
+                            }
+                        }.ifEmpty { listOf("Up to date") }.joinToString("; ")
+                        "$what at ${java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date())}."
                     }
-                    "$what at ${java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date())}."
                 } catch (e: HttpError) {
                     if (e.code == "unauthorized") {
                         api = null
@@ -1467,8 +1706,6 @@ object Vault {
                         lock("This phone was removed from Rootpass on another device.")
                         null
                     } else {
-                        // A core error in the middle of a sync can leave the open store unusable: go back to what
-                        // this phone saved. Locking instead would lock again after every unlock while the error lasts.
                         reopenSaved(e.code())
                     }
                 }
@@ -1478,6 +1715,121 @@ object Vault {
             publish()
             setSyncState(outcome)
         }
+    }
+
+    // -- Several stores ([CLI-15]) -------------------------------------------------------------------------------------
+
+    /** Whether a store found by sync is one to check and offer: not held, offered or declined since unlock. */
+    private fun wanted(sid: String) = !open.containsKey(sid) && !offered.containsKey(sid) && sid !in dismissed &&
+        db.get("heads", sid) == null
+
+    /**
+     * [CLI-15] 5, [HED-12]: a copy of a store this phone has not held, from the server or a peer. It is verified as a
+     * first contact ([HED-2]) and checked record by record ([HED-11]); nothing is kept until the user accepts it. A
+     * store this phone is not enrolled in, or an incomplete copy, is not offered.
+     */
+    private fun offer(gen: Long, remote: JSONObject, d: Device, account: String) {
+        val c = checkCopy(remote, Keys(d, others), account) ?: return
+        if (epoch.get() != gen || !wanted(c.store)) return
+        offered[c.store] = c
+    }
+
+    /** Keep an offered store and open it ([CLI-15] 5). Returns its name. */
+    suspend fun acceptOffer(sid: String): String {
+        val name = withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val gen = epoch.get()
+                val d = device ?: throw IllegalStateException("Locked.")
+                val c = offered.remove(sid) ?: throw IllegalStateException("The store is no longer offered.")
+                if (open.size >= MAX_STORES) throw IllegalStateException("An identity holds at most $MAX_STORES stores.")
+                val s = Store.open(c.head, d)
+                try {
+                    keepCopy(db, c)
+                } catch (e: Exception) {
+                    s.erase()
+                    s.destroy()
+                    throw e
+                }
+                keepOpen(gen, sid, Open(s, c.records.toMutableMap()))
+                c.name
+            }
+        }
+        publish()
+        scheduleSync()
+        return name
+    }
+
+    /** Not now: the store is not kept, and offered again after the next unlock. */
+    suspend fun dismissOffer(sid: String) {
+        offered.remove(sid)
+        dismissed.add(sid)
+        publish()
+    }
+
+    /** Rename the selected store ([CLI-15] 2). → `bad_field` outside 1–64 characters */
+    suspend fun rename(name: String) {
+        val n = name.trim()
+        if (n.isEmpty() || n.length > Items.FOLDER_NAME_MAX) throw Items.Invalid("A store name has 1–${Items.FOLDER_NAME_MAX} characters.")
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                requireOpen().first.rename(n)
+                commitHead()
+            }
+        }
+        publish()
+        scheduleSync()
+    }
+
+    /**
+     * Add a store ([CLI-15] 3): a new id and key, this phone's own device entry, every other device that the open
+     * stores list carried over unchanged, and the kit. Its first head is the base of its first sync ([CLI-8]). It is
+     * shown once made.
+     */
+    suspend fun addStore(name: String) {
+        val n = name.trim()
+        if (n.isEmpty() || n.length > Items.FOLDER_NAME_MAX) throw Items.Invalid("A store name has 1–${Items.FOLDER_NAME_MAX} characters.")
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val gen = epoch.get()
+                val (s, d, _) = requireOpen()
+                if (open.size >= MAX_STORES) throw IllegalStateException("An identity holds at most $MAX_STORES stores.")
+                val account = account() ?: throw IllegalStateException("not_set_up")
+                val body = JSONObject(s.body())
+                val me = b64(d.id())
+                val self = body.getJSONObject("devices").getJSONObject(me)
+                val kit = body.optJSONObject("kit")?.optString("box")?.takeIf { it.isNotEmpty() }?.let { unb64(it.substringAfter(':')) }
+                    ?: ByteArray(0)
+                val made = Store.create(account, n, d, self.optString("label"), self.optBoolean("weak"), kit, now())
+                try {
+                    // [CLI-15] 3: every device that the open stores list, each carried from a store that lists it.
+                    val carried = mutableSetOf(me)
+                    for (sid in openIds()) {
+                        val from = opened(sid).store
+                        for (id in JSONObject(from.body()).getJSONObject("devices").keyList()) {
+                            if (carried.add(id)) made.carryDevice(from, id)
+                        }
+                    }
+                    val head = made.commit() ?: made.head()
+                    val sid = JSONObject(head).getString("store")
+                    db.batch(
+                        listOf(
+                            Kv.Op("heads", sid, head),
+                            Kv.Op("meta", "base:$sid", head),
+                            Kv.Op("meta", "dirty:$sid", "{}"),
+                            Kv.Op("meta", "selected", sid),
+                        ),
+                    )
+                    keepOpen(gen, sid, Open(made, mutableMapOf()), show = true)
+                } catch (e: Exception) {
+                    runCatching { made.erase(); made.destroy() } // keepOpen may have erased it already
+                    throw e
+                } finally {
+                    kit.wipe()
+                }
+            }
+        }
+        publish()
+        scheduleSync()
     }
 
     // -- Direct sync (SPEC §11.5, [PER-1]–[PER-4]) ----------------------------------------------------------------------
@@ -1542,16 +1894,17 @@ object Vault {
         }
     }
 
-    /** [PER-3]: the peers this device trusts are the other devices of its store, with their auth keys. */
+    /** [PER-3]: the peers this device trusts are the other devices of its stores, with their auth keys. */
     private fun trusted(): Map<String, String> = try {
-        val s = store
         val me = device?.id()?.let(::b64)
-        if (s == null || me == null) {
-            emptyMap()
-        } else {
-            val devs = JSONObject(s.body()).getJSONObject("devices")
-            devs.keyList().filter { it != me }.associateWith { devs.getJSONObject(it).getString("auth") }
+        val out = mutableMapOf<String, String>()
+        if (me != null) {
+            for (o in open.values.toList()) {
+                val devs = JSONObject(o.store.body()).getJSONObject("devices")
+                for (id in devs.keyList()) if (id != me) out.getOrPut(id) { devs.getJSONObject(id).getString("auth") }
+            }
         }
+        out
     } catch (_: Exception) {
         emptyMap()
     }
@@ -1562,33 +1915,39 @@ object Vault {
         var changed = false
         val reply = try {
             val gen = epoch.get()
-            val (s, d, sid) = try {
-                requireOpen()
-            } catch (_: IllegalStateException) {
-                throw SyncError("locked")
-            }
-            if (!JSONObject(s.body()).getJSONObject("devices").has(peer)) throw SyncError("not_enrolled")
+            val d = device ?: throw SyncError("locked")
+            if (open.isEmpty()) throw SyncError("locked")
+            val lists = { o: Open -> JSONObject(o.store.body()).getJSONObject("devices").has(peer) }
             val t = req.optString("t")
             if (t == "stores") {
-                val head = JSONObject(s.head())
-                val entry = JSONObject().put("store", sid).put("epoch", head.get("epoch")).put("rev", head.get("rev"))
-                JSONObject().put("stores", JSONArray().put(entry))
+                // [CLI-15] 1: every store the peer is a device of.
+                val list = JSONArray()
+                for (sid in openIds()) {
+                    val o = open[sid] ?: continue
+                    if (!lists(o)) continue
+                    val head = JSONObject(o.store.head())
+                    list.put(JSONObject().put("store", sid).put("epoch", head.get("epoch")).put("rev", head.get("rev")))
+                }
+                if (list.length() == 0) throw SyncError("not_enrolled")
+                JSONObject().put("stores", list)
             } else {
-                if (req.optString("store") != sid) throw SyncError("not_found")
+                val sid = req.optString("store")
+                val o = open[sid] ?: throw SyncError("not_found")
+                if (!lists(o)) throw SyncError("not_enrolled")
                 val account = account() ?: throw SyncError("locked")
                 try {
                     when (t) {
-                        "get" -> sync.storeReply(s, sid, records)
+                        "get" -> sync.storeReply(o.store, sid, o.records)
                         "put" -> {
-                            val (recs, r) = sync.acceptPut(keys(), account, sid, s, records, req)
-                            changed = recs !== records
-                            records = recs
+                            val (recs, r) = sync.acceptPut(keys(), account, sid, o.store, o.records, req)
+                            changed = recs !== o.records
+                            o.records = recs
                             r
                         }
                         "pull" -> {
                             val l = links[peer]?.takeUnless { it.closed } ?: throw SyncError("closed")
-                            val res = sync.syncStore(l, keys(), account, sid, s, records) { adopt(gen, it) }
-                            records = res.records
+                            val res = sync.syncStore(l, keys(), account, sid, o.store, o.records) { adopt(gen, sid, it) }
+                            o.records = res.records
                             changed = true
                             JSONObject().put("outcome", res.outcome)
                         }
@@ -1596,7 +1955,7 @@ object Vault {
                     }
                 } catch (e: CoreException) {
                     // A core error after the store was handed over leaves it unusable: go back to what this phone saved.
-                    val msg = reopenSaved(e.code())
+                    val msg = reopenSaved(e.code(), listOf(sid))
                     if (msg != null) scope.launch { publish(); setSyncState(msg) }
                     throw e
                 }
@@ -1702,20 +2061,23 @@ object Vault {
                 if (l != null) links.remove(peer, l)
             }
         }
-        val sid = storeId ?: return
+        if (storeId == null) return
+        val sids = openIds()
         withContext(Dispatchers.IO) {
-            try {
-                val d = device ?: throw IllegalStateException("locked")
-                val account = account() ?: throw IllegalStateException("not_set_up")
-                val origin = Http.origin(cfg.getString("url")) ?: throw SyncError("bad_url")
-                sync.finishRevocations(serverApi(cfg), sid, serverKey ?: d, account, origin)
-            } catch (_: Exception) {
+            for (sid in sids) {
+                try {
+                    val d = device ?: throw IllegalStateException("locked")
+                    val account = account() ?: throw IllegalStateException("not_set_up")
+                    val origin = Http.origin(cfg.getString("url")) ?: throw SyncError("bad_url")
+                    sync.finishRevocations(serverApi(cfg), sid, serverKey ?: d, account, origin)
+                } catch (_: Exception) {
+                }
+                if (done.isNotEmpty() && away.isEmpty()) sync.finishKit(sid)
             }
             refreshSeen(serverApi(cfg), epoch.get())
-            if (done.isNotEmpty() && away.isEmpty()) sync.finishKit(sid)
         }
         // [PER-4]: changes that no device took yet are offered again while unlocked.
-        val dirty = (db.get("meta", "dirty:$sid")?.let(::JSONObject)?.length() ?: 0) > 0
+        val dirty = sids.any { (db.get("meta", "dirty:$it")?.let(::JSONObject)?.length() ?: 0) > 0 }
         if (away.isNotEmpty() && dirty) scheduleSync(30_000)
         publish()
         setSyncState(
@@ -1727,28 +2089,47 @@ object Vault {
         )
     }
 
-    /** Sync with one peer over an open link: as with a server, and on a fork let the peer merge onto ours ([PER-2]). */
+    /**
+     * Sync with one peer over an open link: each store both hold, as with a server, and on a fork let the peer merge
+     * onto ours ([PER-2]). A store the peer holds and this phone does not is offered ([CLI-15] 5).
+     */
     private suspend fun syncWithPeer(l: Link): String = withContext(Dispatchers.IO) {
-        val sid = storeId ?: throw SyncError("locked")
         val stores = l.ask(JSONObject().put("t", "stores")).optJSONArray("stores") ?: JSONArray()
-        if ((0 until stores.length()).none { stores.getJSONObject(it).optString("store") == sid }) return@withContext "not shared"
-        val outcome = mutex.withLock {
-            val gen = epoch.get()
-            val (s, d, _) = requireOpen()
-            val account = account() ?: throw SyncError("locked")
-            try {
-                val res = sync.syncStore(l, keys(), account, sid, s, records) { adopt(gen, it) }
-                records = res.records
-                res.outcome
-            } catch (e: Exception) {
-                val code = if (e is HttpError) e.code else e.code()
-                if (code != "stale" && code != "fork") throw e
-                null
+        val theirs = (0 until stores.length()).map { stores.getJSONObject(it).optString("store") }
+        val outcomes = mutableListOf<String>()
+        for (sid in openIds().filter { it in theirs }) {
+            val outcome = mutex.withLock {
+                val gen = epoch.get()
+                val o = open[sid] ?: throw SyncError("locked")
+                val d = device ?: throw SyncError("locked")
+                val account = account() ?: throw SyncError("locked")
+                try {
+                    val res = sync.syncStore(l, keys(), account, sid, o.store, o.records) { adopt(gen, sid, it) }
+                    o.records = res.records
+                    res.outcome
+                } catch (e: Exception) {
+                    val code = if (e is HttpError) e.code else e.code()
+                    if (code != "stale" && code != "fork") throw e
+                    null
+                }
+            }
+            if (outcome != null) {
+                outcomes += outcome
+            } else {
+                l.ask(JSONObject().put("t", "pull").put("store", sid))
+                outcomes += "merged there"
             }
         }
-        if (outcome != null) return@withContext outcome
-        l.ask(JSONObject().put("t", "pull").put("store", sid))
-        "merged there"
+        for (sid in theirs) {
+            if (!wanted(sid)) continue
+            runCatching {
+                val remote = l.ask(JSONObject().put("t", "get").put("store", sid))
+                val gen = epoch.get()
+                val d = device ?: return@runCatching
+                offer(gen, remote, d, account() ?: return@runCatching)
+            }
+        }
+        outcomes.distinct().joinToString(", ").ifEmpty { "not shared" }
     }
 
     /** Turning sync on found a server that does not know this phone, and registering needs the rootcard password ([SRV-3]). */
@@ -1851,10 +2232,21 @@ object Vault {
         val old = withContext(Dispatchers.IO) {
             mutex.withLock {
                 val gen = epoch.get()
-                val (s, d, sid) = requireOpen()
+                val d = requireOpen().second
                 val account = account() ?: throw IllegalStateException("not_set_up")
-                if (mode != "direct" && canon(serverApi(cfg).call("GET", "/stores/$sid").getJSONObject("head")) != s.head()) {
-                    throw SyncError("stale")
+                // [CLI-15] 1: every store. The old server's copy is deleted only if it holds no store this phone lacks.
+                if (mode != "direct") {
+                    for (sid in openIds()) {
+                        val held = opened(sid).store.head()
+                        if (canon(serverApi(cfg).call("GET", "/stores/$sid").getJSONObject("head")) != held) throw SyncError("stale")
+                    }
+                    if (last) {
+                        val listed = serverApi(cfg).call("GET", "/stores").getJSONArray("stores")
+                        val missing = (0 until listed.length()).map { listed.getJSONObject(it).getString("store") }.filter { !open.containsKey(it) }
+                        if (missing.isNotEmpty()) {
+                            throw IllegalStateException("The old server holds a store this phone does not have yet. Add it first, or move without deleting.")
+                        }
+                    }
                 }
                 // 2. Join the new server; 3. a new identity there gets this phone's mode first (review E5 otherwise).
                 oldKey = serverKey ?: d // the key the old server knows ([PW-12])
@@ -1868,9 +2260,11 @@ object Vault {
                 }
                 // 4. With a copy, the new server must hold the head this phone holds.
                 if (newMode == "copy") {
-                    records = sync.syncStore(reg, keys(), account, sid, s, records) { adopt(gen, it) }.records
-                    val held = requireOpen().first.head()
-                    if (canon(reg.call("GET", "/stores/$sid").getJSONObject("head")) != held) throw SyncError("stale")
+                    for (sid in openIds()) {
+                        val o = opened(sid)
+                        o.records = sync.syncStore(reg, keys(), account, sid, o.store, o.records) { adopt(gen, sid, it) }.records
+                        if (canon(reg.call("GET", "/stores/$sid").getJSONObject("head")) != opened(sid).store.head()) throw SyncError("stale")
+                    }
                 }
                 // 5. Switch.
                 val prev = api
@@ -1970,13 +2364,15 @@ object Vault {
         if (mode == "direct") syncOnce() // a failure here stops the switch: the server's copy may hold what this phone lacks
         withContext(Dispatchers.IO) {
             mutex.withLock {
-                val (s, _, sid) = requireOpen()
+                requireOpen()
                 val a = serverApi(cfg)
                 if (mode == "direct") {
                     val stores = a.call("GET", "/stores").getJSONArray("stores")
-                    for (i in 0 until stores.length()) {
-                        val id = stores.getJSONObject(i).getString("store")
-                        if (id != sid) throw SyncError("not_empty")
+                    val ids = (0 until stores.length()).map { stores.getJSONObject(it).getString("store") }
+                    // [CLI-15] 4: every store this phone holds; one it does not hold may hold what no device has.
+                    if (ids.any { !open.containsKey(it) }) throw SyncError("not_empty")
+                    for (id in ids) {
+                        val s = opened(id).store
                         // Only a copy this phone fully holds is deleted: the sync above must have agreed on this head.
                         if (canon(a.call("GET", "/stores/$id").getJSONObject("head")) != s.head()) throw SyncError("stale")
                         val body = JSONObject().put("rev", JSONObject(s.head()).get("rev")).put("sig", b64(s.deleteRequest()))
@@ -2016,8 +2412,9 @@ object Vault {
         val label = withContext(Dispatchers.IO) {
             mutex.withLock {
                 try {
-                    val (s, d, _) = requireOpen()
+                    val (s, d, sel) = requireOpen()
                     val before = JSONObject(s.body()).getJSONObject("devices").keyList().toSet()
+                    // [ENR-4]: the new device is approved in the selected store.
                     val label = try {
                         s.addDevice(p.t, p.request, d.id(), now())
                     } catch (e: CoreException) {
@@ -2027,12 +2424,16 @@ object Vault {
                         }
                         throw e
                     }
-                    commitHead()
+                    val devices = JSONObject(s.body()).getJSONObject("devices")
+                    val id = devices.keyList().first { it !in before }
+                    // [CLI-15] 4: and carried into every other store. The others are marked with the head, so an
+                    // approval that ends half-way is carried into the rest at the next unlock or sync ([catchUp]).
+                    val rest = openIds().filter { it != sel }
+                    db.batch(listOfNotNull(s.commit()?.let { Kv.Op("heads", sel, it) }) + sync.carryOps(rest, id))
+                    for (sid in rest) catchUp(sid)
                     val account = account()
                     if (account != null && S1.isPassword(account)) {
                         // [SRV-22]: a password identity's new device has no proof of its own; this device registers it, signed.
-                        val devices = JSONObject(s.body()).getJSONObject("devices")
-                        val id = devices.keyList().first { it !in before }
                         // Queued first, so that a failure here is made good at the next sync.
                         val queue = db.get("meta", "register")?.let(::JSONArray) ?: JSONArray()
                         queue.put(JSONObject().put("id", id).put("auth", devices.getJSONObject(id).getString("auth").substringAfter(':')))
@@ -2098,6 +2499,12 @@ object Vault {
         main.post { setUpVersion++ }
     }
 }
+
+/** An item of an open store, by store id and item id ([CLI-15] 1): the key of [Vault.allItems]. */
+fun ref(store: String, id: String) = "$store/$id"
+
+/** The store id and item id of a [ref]. */
+fun unref(r: String): Pair<String, String> = r.substringBefore('/') to r.substringAfter('/')
 
 /** Whether the idle time has passed since `lastTouch` (both from `SystemClock.elapsedRealtime`) ([CLI-3], review A8). */
 internal fun idleExpired(lastTouch: Long, now: Long, idleMs: Long): Boolean = lastTouch > 0 && now - lastTouch >= idleMs

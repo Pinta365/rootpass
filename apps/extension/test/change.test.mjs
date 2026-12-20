@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { equal, nextStep } from '../src/change.js';
+import { equal, nextStep, storesStep } from '../src/change.js';
 
 const p = (n) => new Uint8Array(32).fill(n);
 
@@ -32,4 +32,16 @@ test('[CLI-7]: equal compares bytes', () => {
   assert.ok(!equal(p(1), p(2)));
   assert.ok(!equal(p(1), new Uint8Array(31)));
   assert.ok(!equal(undefined, p(1)));
+});
+
+test('[CLI-15] the step over several stores: work first, finish and drop only when every store agrees', () => {
+  assert.equal(storesStep(['finish', 'change']), 'change');
+  assert.equal(storesStep(['finish', 'rekey']), 'rekey');
+  assert.equal(storesStep(['rekey', 'lost']), 'lost');
+  assert.equal(storesStep(['finish', 'finish']), 'finish');
+  assert.equal(storesStep(['finish', 'drop']), 'none');
+  assert.equal(storesStep(['drop', 'drop']), 'drop');
+  assert.equal(storesStep(['none', 'ask']), 'ask');
+  assert.equal(storesStep(['none', 'none']), 'none');
+  assert.equal(storesStep([]), 'none');
 });

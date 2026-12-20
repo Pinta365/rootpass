@@ -421,6 +421,11 @@ impl Store {
         })
     }
 
+    /// Rename the store ([CLI-15] 2). → `bad_field` for a name outside 1–64 characters
+    pub fn rename(&self, name: String) -> R<()> {
+        self.with(|s| s.rename(&name).map_err(err))
+    }
+
     /// Add a folder (`id` empty) or rename one ([FLD-8]). Returns its id. → `bad_field` for a name outside 1–64
     /// characters, `too_large` past the folder limit
     pub fn set_folder(&self, id: Vec<u8>, name: String) -> R<Vec<u8>> {
@@ -428,7 +433,8 @@ impl Store {
         self.with(|s| Ok(s.set_folder(id, &name, &mut random()?).map_err(err)?.to_vec()))
     }
 
-    /// Carry the device `id` over from `from`, another view of this store, as it was added there ([CLI-8]).
+    /// Carry the device `id` over from `from`, another view of this store, as it was added there ([CLI-8]), or another
+    /// store of the identity into a new store ([CLI-15] 3).
     pub fn carry_device(&self, from: &Store, id: String) -> R<()> {
         let body = from.with(|s| Ok(s.body().clone()))?;
         self.with(|s| s.carry_device(&id, &body, &mut random()?).map_err(err))

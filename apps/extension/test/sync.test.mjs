@@ -51,7 +51,10 @@ globalThis.indexedDB = {
 const { default: init, ...rp } = await import('../src/wasm/rootpass_wasm.js');
 await init({ module_or_path: readFileSync(new URL('../src/wasm/rootpass_wasm_bg.wasm', import.meta.url)) });
 const db = await import('../src/db.js');
-const { SyncError, syncStore, markDirty, acceptPut, keep, knownEpochs, rotateStore, hasPending } = await import('../src/sync.js');
+const {
+  SyncError, syncStore, markDirty, acceptPut, keep, knownEpochs, rotateStore, hasPending, carryOps, catchUp, eachStore,
+  kitFromOps,
+} = await import('../src/sync.js');
 const { canonicalString } = await import('../src/vendor/rootcard/src/index.js');
 
 const random = (buf) => webcrypto.getRandomValues(buf);
@@ -456,4 +459,109 @@ test('[HED-3] a refused adopt leaves the open store usable (#83)', async () => {
   const next = { ...ctx, store: res.store, records: res.records };
   await save(next, undefined, item('later', 'pw-later'));
   assert.equal((await syncStore(honest, next)).outcome, 'pushed');
+});
+
+/** [CLI-15]: one identity with two stores; `phone` is approved in the first only, as an approval that ended half-way. */
+async function twoStores() {
+  for (const t of tables.values()) t.clear();
+  const account = Array.from({ length: 52 }, (_, i) => (i === 51 ? '0' : b32[rand(1)[0] % 32])).join('');
+  const r = rp.seedGenerate(random);
+  const device = rp.Device.create(r, rand(32), account, random);
+  const phone = rp.Device.create(rp.seedGenerate(random), rand(32), account, random);
+  const first = rp.Store.create(account, 'Personal', device, 'Laptop', false, new Uint8Array(), now, random);
+  const t = rp.enrollmentCode(random);
+  first.addDevice(t, phone.enrollmentRequest(t, account, 'Phone', false, random), device.id, now, random);
+  first.commit(random);
+  const second = rp.Store.create(account, 'Work', device, 'Laptop', false, new Uint8Array(), now, random);
+  const storeId = JSON.parse(second.head()).store;
+  await db.put('heads', storeId, second.head());
+  const ctx = { store: second, storeId, records: new Map() };
+  await save({ ...ctx, core: rp, device, account }, undefined, item('work', 'pw-work'));
+  return { account, r, device, phone, first, ctx, phoneId: b64(phone.id) };
+}
+
+const devicesOf = (s) => Object.keys(JSON.parse(s.body()).devices);
+
+test('[CLI-15] an approval that ended half-way is carried into the other store, and only once', async () => {
+  const { device, phone, first, ctx, phoneId } = await twoStores();
+  assert.equal(await catchUp(ctx, { listing: () => first }, now), undefined, 'nothing is pending');
+  await db.batch(await carryOps([ctx.storeId], phoneId));
+  const recs = await catchUp(ctx, { listing: (id) => (devicesOf(first).includes(id) ? first : undefined) }, now);
+  assert.equal(recs, ctx.records);
+  assert.ok(devicesOf(ctx.store).includes(phoneId));
+  assert.equal(await db.get('meta', `carry:${ctx.storeId}`), undefined);
+  // Kept: the phone opens the saved head and reads the item.
+  const onPhone = rp.Store.open(await db.get('heads', ctx.storeId), phone);
+  onPhone.free();
+  assert.deepEqual(passwords(await unlock(device)), ['pw-work']);
+  assert.equal(await catchUp(ctx, { listing: () => first }, now), undefined, 'the mark is gone');
+});
+
+test('[CLI-15] a device no open store lists yet stays marked until it can be carried', async () => {
+  const { ctx, phoneId } = await twoStores();
+  await db.batch(await carryOps([ctx.storeId], phoneId));
+  assert.equal(await catchUp(ctx, { listing: () => undefined }, now), undefined);
+  assert.deepEqual(await db.get('meta', `carry:${ctx.storeId}`), [phoneId]);
+});
+
+test('[CLI-15] a device removed meanwhile is not carried into the other store', async () => {
+  const { first, ctx, phoneId } = await twoStores();
+  await db.batch(await carryOps([ctx.storeId], phoneId));
+  await db.put('meta', `revoke:${ctx.storeId}`, [phoneId]);
+  assert.equal(await catchUp(ctx, { listing: () => first }, now), undefined);
+  assert.ok(!devicesOf(ctx.store).includes(phoneId));
+  assert.equal(await db.get('meta', `carry:${ctx.storeId}`), undefined);
+});
+
+test('[CLI-15] a removal that ended half-way rotates the other store, and only once', async () => {
+  const { device, first, ctx, phoneId } = await twoStores();
+  ctx.store.carryDevice(first, phoneId, random);
+  await db.put('heads', ctx.storeId, ctx.store.commit(random));
+  await db.put('meta', `revoke:${ctx.storeId}`, [phoneId]);
+  const recs = await catchUp(ctx, { listing: () => undefined }, now);
+  assert.equal(recs.size, 1);
+  assert.ok(!devicesOf(ctx.store).includes(phoneId));
+  assert.equal(JSON.parse(await db.get('heads', ctx.storeId)).epoch, 2);
+  assert.deepEqual(passwords(await unlock(device)), ['pw-work']);
+  assert.equal(await catchUp({ ...ctx, records: recs }, { listing: () => undefined }, now), undefined, 'no second rotation');
+});
+
+test('[CLI-15] [HED-12] a new kit that ended half-way is carried from the first store, and only once', async () => {
+  const { account, r, device, first, ctx } = await twoStores();
+  const kit = rp.kitGenerate(random);
+  first.setKit(rp.kitBox(kit, r, account), now, random);
+  first.commit(random);
+  const firstId = JSON.parse(first.head()).store;
+  await db.batch(kitFromOps([ctx.storeId], firstId));
+  const stores = { listing: () => undefined, store: (x) => (x === firstId ? first : undefined) };
+  const recs = await catchUp(ctx, stores, now);
+  assert.ok(recs);
+  assert.equal(JSON.parse(await db.get('heads', ctx.storeId)).epoch, 2);
+  const byKit = rp.Store.openWithKit(await db.get('heads', ctx.storeId), kit, r, account);
+  byKit.free();
+  // Only the marks are kept: the pending kit for the next sync, and no box in the clear.
+  assert.equal(await db.get('meta', `kitfrom:${ctx.storeId}`), undefined);
+  assert.equal(await db.get('meta', `kit:${ctx.storeId}`), true);
+  assert.deepEqual(passwords(await unlock(device)), ['pw-work']);
+  assert.equal(await catchUp({ ...ctx, records: recs }, stores, now), undefined, 'no second rotation');
+  // Reject: with the first store not open, nothing is carried and the mark goes.
+  await db.batch(kitFromOps([ctx.storeId], 'gone'));
+  assert.equal(await catchUp({ ...ctx, records: recs }, stores, now), undefined);
+  assert.equal(await db.get('meta', `kitfrom:${ctx.storeId}`), undefined);
+});
+
+test('[CLI-15] a store the server refuses over its quota does not stop the others; another error does', async () => {
+  const synced = [];
+  const refused = await eachStore(['a', 'b', 'c'], async (sid) => {
+    if (sid === 'a') throw new SyncError('quota', 507);
+    synced.push(sid);
+  });
+  assert.deepEqual(refused, ['a']);
+  assert.deepEqual(synced, ['b', 'c']);
+  const after = [];
+  await assert.rejects(eachStore(['a', 'b'], async (sid) => {
+    if (sid === 'a') throw new SyncError('busy', 503);
+    after.push(sid);
+  }), (e) => e.code === 'busy');
+  assert.deepEqual(after, []);
 });

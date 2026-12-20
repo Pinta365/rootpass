@@ -27,22 +27,26 @@ function touch() {
   idle = setTimeout(lock, IDLE_MS);
 }
 
-// The newest saved store, opened and decrypted for one answer, then freed.
+// Every saved store ([CLI-15] 1), opened and decrypted for one answer, then freed. Items are named `<store>/<item>`,
+// as on the vault page.
 async function withItems(f) {
   const heads = await db.all('heads');
   if (heads.length === 0) return undefined;
-  const store = core.Store.open(heads[0], device);
+  const items = new Map();
+  const opened = [];
   try {
-    const storeId = JSON.parse(heads[0]).store;
-    const body = JSON.parse(store.body());
-    const items = new Map();
-    for (const id of Object.keys(body.items)) {
-      const rec = await db.get('records', `${storeId}/${id}`);
-      if (rec) items.set(id, JSON.parse(store.read(rec)));
+    for (const head of heads) {
+      const store = core.Store.open(head, device);
+      opened.push(store);
+      const storeId = JSON.parse(head).store;
+      for (const id of Object.keys(JSON.parse(store.body()).items)) {
+        const rec = await db.get('records', `${storeId}/${id}`);
+        if (rec) items.set(`${storeId}/${id}`, JSON.parse(store.read(rec)));
+      }
     }
     return await f(items);
   } finally {
-    store.free();
+    for (const store of opened) store.free();
   }
 }
 

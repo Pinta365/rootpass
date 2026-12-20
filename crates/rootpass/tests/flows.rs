@@ -676,6 +676,70 @@ fn carry_device_onto_another_head() {
     assert_eq!(there.carry_device(&id, store.body(), &mut s.rng), Err(Error::BadKeys));
 }
 
+/// [CLI-15] 3, [HED-8], [KIT-3]: a second store of the identity gets every device of the first, carried over unchanged,
+/// and the kit. Each carried device opens it with its own wrap, the kit opens it, and its name can be changed. In a
+/// password identity the new store also holds `pin(R)` ([PW-5]). Reject: a name outside 1–64 characters.
+#[test]
+fn new_store_carries_the_devices() {
+    let mut s = setup(b"second store");
+    let kit_box = kit::kit_box(&[7; 32], &s.r, &s.account);
+    let mut first =
+        OpenStore::create(&s.account, "Personal", &s.a, "A", false, Some(kit_box), NOW, &mut s.rng).unwrap();
+    first
+        .add_device(&new_device(&s.b, "B"), Some(&s.a.id), NOW + 5, &mut s.rng)
+        .unwrap();
+    first.commit(&mut s.rng).unwrap();
+
+    let body = first.body().clone();
+    let mut second = OpenStore::create(
+        &s.account,
+        "Work",
+        &s.a,
+        &body.devices[&rootcard::encoding::base64url_encode(&s.a.id)].label,
+        false,
+        body.kit.map(|(k, _)| k),
+        NOW + 10,
+        &mut s.rng,
+    )
+    .unwrap();
+    let b_id = rootcard::encoding::base64url_encode(&s.b.id);
+    second.carry_device(&b_id, &body, &mut s.rng).unwrap();
+    let head = second.commit(&mut s.rng).unwrap().unwrap().clone();
+    assert_ne!(head.store, first.head().store);
+    let on_b = OpenStore::open(reparse(&head), &s.b).unwrap();
+    assert_eq!(on_b.body().devices[&b_id], body.devices[&b_id]);
+    assert_eq!(on_b.body().name, "Work");
+    OpenStore::open_with_kit(reparse(&head), &kit::kit_secret(&[7; 32], &s.r, &s.account)).unwrap();
+
+    second.rename("Work and side projects").unwrap();
+    let renamed = second.commit(&mut s.rng).unwrap().unwrap().clone();
+    assert_eq!(
+        OpenStore::open(reparse(&renamed), &s.a).unwrap().body().name,
+        "Work and side projects"
+    );
+    assert!(second.rename("").is_err());
+    assert!(second.rename(&"x".repeat(65)).is_err());
+
+    // A password identity: the carried device's `pin(R)` matches, so it is carried, and the new store holds the pin.
+    let (mut rng, account, r, a, mut store, _) = password_setup(b"second store pw", "a long master password");
+    let b = DeviceKeys::new_device(&r, &rng.bytes(), &account, &mut rng).unwrap();
+    store
+        .add_device(
+            &NewDevice::of(&b, &account, "Phone", false).unwrap(),
+            Some(&a.id),
+            NOW,
+            &mut rng,
+        )
+        .unwrap();
+    store.commit(&mut rng).unwrap();
+    let mut work = OpenStore::create(&account, "Work", &a, "Laptop", false, None, NOW, &mut rng).unwrap();
+    work.carry_device(&rootcard::encoding::base64url_encode(&b.id), store.body(), &mut rng)
+        .unwrap();
+    let head = work.commit(&mut rng).unwrap().unwrap().clone();
+    let on_b = OpenStore::open(reparse(&head), &b).unwrap();
+    assert_eq!(on_b.body().seed, Some(rootpass::seed::pin(&r)));
+}
+
 /// [PW-8]–[PW-14]: a master password change. The changing device moves its own keys and the kit to the new password and
 /// rotates the store key in one head; the other device still opens it with its old keys and then rekeys itself; the
 /// old kit and the old password open nothing written after the change, and a new device needs the new password.

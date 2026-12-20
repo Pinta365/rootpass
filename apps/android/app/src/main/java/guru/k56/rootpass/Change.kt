@@ -45,6 +45,20 @@ object Change {
     }
 
     /**
+     * [CLI-15] 4: the next step over several stores, from each store's [nextStep]. A change or rekey goes to every store
+     * that still needs it, so those come first; another change that won anywhere ends this one ([PW-13]); the change is
+     * finished only once every store lists the new keys, and a record is dropped only when no store needs it. A store
+     * that has not received the change yet (`drop` beside `finish`) waits for sync. As the extension's change.js.
+     */
+    fun storesStep(steps: List<String>): String {
+        for (s in listOf("lost", "change", "rekey")) if (s in steps) return s
+        if (steps.isNotEmpty() && steps.all { it == "finish" }) return "finish"
+        if (steps.isNotEmpty() && steps.all { it == "drop" }) return "drop"
+        if ("finish" in steps || "drop" in steps) return "none"
+        return if ("ask" in steps) "ask" else "none"
+    }
+
+    /**
      * The change record ([PW-9]) while unlocked. `old` and `new` are the two halves (erased on lock), `oldId` and
      * `newId` the device ids their keys use (different only when the new auth seed forced a new id, [DEV-5]),
      * `kitBox`/`kitAuth` the new kit on the device that made the change, `done` when the change was complete here

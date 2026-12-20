@@ -32,3 +32,17 @@ export function nextStep({ seed, mine, rec }) {
 
 /** Days a device keeps its old half after a change completed ([PW-12], the re-entry interval [UNL-3]). */
 export const KEEP_OLD_DAYS = 30;
+
+/**
+ * [CLI-15] 4: the next step over several stores, from each store's [`nextStep`]. A change or rekey goes to every store
+ * that still needs it, so those come first; another change that won anywhere ends this one ([PW-13]); the change is
+ * finished only once every store lists the new keys, and a record is dropped only when no store needs it. A store that
+ * has not received the change yet (`drop` beside `finish`) waits for sync.
+ */
+export function storesStep(steps) {
+  for (const s of ['lost', 'change', 'rekey']) if (steps.includes(s)) return s;
+  if (steps.length > 0 && steps.every((s) => s === 'finish')) return 'finish';
+  if (steps.length > 0 && steps.every((s) => s === 'drop')) return 'drop';
+  if (steps.includes('finish') || steps.includes('drop')) return 'none';
+  return steps.includes('ask') ? 'ask' : 'none';
+}

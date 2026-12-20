@@ -22,10 +22,17 @@
   </section>
   <section id="open" hidden>
     <div class="top">
+      <!-- [CLI-15] 2: the store shown; the selector appears once there is more than one. -->
       <h2 id="store-name"></h2>
+      <select id="store-select" aria-label="Store" hidden></select>
       <button type="button" id="sync-pill" class="pill" hidden></button>
-      <button type="button" id="settings-toggle" class="quiet" aria-pressed="false" aria-controls="settings">Settings</button>
-      <button id="lock" class="quiet">Lock</button>
+      <details id="menu" class="menu">
+        <summary id="menu-toggle" class="quiet" aria-label="Menu" title="Menu"></summary>
+        <div class="menu-list">
+          <button type="button" id="settings-toggle" class="quiet" aria-pressed="false" aria-controls="settings">Settings</button>
+          <button id="lock" class="quiet">Lock</button>
+        </div>
+      </details>
     </div>
     <div id="rekey" class="warn" hidden>
       <p><strong>Your master password was changed on another device.</strong> Enter the new one so that this device
@@ -36,6 +43,7 @@
         <button type="button" id="rekey-later" class="quiet">Later</button>
       </form>
     </div>
+    <div id="offers"></div>
     <div id="workspace" class="workspace">
       <div class="list-col">
         <div class="tools-bar">
@@ -119,6 +127,19 @@
       <h2 class="settings-title">Settings</h2>
       <button type="button" id="settings-close" class="quiet">Done</button>
     </div>
+    <details id="stores">
+      <summary>Stores <span id="store-count" class="sub"></span></summary>
+      <p class="sub">Each store has its own key. Autofill uses every store; the list shows the one chosen at the top, and
+        new items go there.</p>
+      <form id="store-rename">
+        <label>Name of this store <input name="name" required maxlength="64" autocomplete="off"></label>
+        <button>Rename</button>
+      </form>
+      <form id="store-new">
+        <input name="name" required maxlength="64" placeholder="New store" aria-label="New store" autocomplete="off">
+        <button>Add store</button>
+      </form>
+    </details>
     <details id="folders">
       <summary>Folders</summary>
       <ul id="folder-list"></ul>
@@ -131,7 +152,7 @@
       <summary>Devices</summary>
       <p id="devices-add" class="sub" hidden>To add another device, turn on sync under Sync first.</p>
       <ul id="device-list"></ul>
-      <p class="sub">Removing a device gives this store a new key and re-encrypts every item, so the device cannot read
+      <p class="sub">Removing a device gives every store a new key and re-encrypts every item, so the device cannot read
         anything changed from now on. It keeps what it has already seen: change the passwords that matter most.</p>
     </details>
     <details id="backup">
@@ -272,7 +293,8 @@
         </form>
       </div>
       <h3>Store key</h3>
-      <p class="sub">Give the store a new key and re-encrypt every item, for example if you think a key may have leaked.
+      <p class="sub">Give the store shown at the top a new key and re-encrypt every item, for example if you think a key
+        may have leaked.
         Every enrolled device and your kit keep working.</p>
       <button type="button" id="rotate" class="danger">New store key</button>
     </details>

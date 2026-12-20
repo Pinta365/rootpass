@@ -382,7 +382,8 @@ impl OpenStore {
 
     /// Carry the device `id` over from `from`, the body of another view of this store, as [`OpenStore::add_device`]
     /// added it there: same keys, label, approver and time ([CLI-8]). A merge uses it for a device approved on this
-    /// device since the agreed head, so that the approval is not lost. → `bad_field` if `from` does not list it, and
+    /// device since the agreed head, so that the approval is not lost. A new store takes the identity's devices from
+    /// another store this way ([CLI-15] 3). → `bad_field` if `from` does not list it, and
     /// the codes of [`OpenStore::add_device`]
     pub fn carry_device<R: crate::Random>(&mut self, id: &str, from: &Body, rng: &mut R) -> Result<()> {
         let info = from.devices.get(id).ok_or(Error::BAD_FIELD)?;

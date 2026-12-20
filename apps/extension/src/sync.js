@@ -159,6 +159,81 @@ export async function finishKit(storeId) {
   await db.del('meta', `kit:${storeId}`);
 }
 
+/** The marks that bring an approved device into each store of `storeIds` ([CLI-15] 4), as batch operations. */
+export async function carryOps(storeIds, device) {
+  const ops = [];
+  for (const sid of storeIds) {
+    const pending = (await db.get('meta', `carry:${sid}`)) ?? [];
+    ops.push(['put', 'meta', `carry:${sid}`, [...new Set([...pending, device])]]);
+  }
+  return ops;
+}
+
+/** The marks that bring a new kit from store `from` into each store of `storeIds` ([CLI-15] 4), as batch operations. */
+export function kitFromOps(storeIds, from) {
+  return storeIds.map((sid) => ['put', 'meta', `kitfrom:${sid}`, from]);
+}
+
+/**
+ * [CLI-15] 4: a device change made for every store (a device approved or removed, a new kit) that did not reach this
+ * one, because it ended half-way. It waits in `carry:`, `revoke:` or `kitfrom:<store>` and is made here: an approved
+ * device is carried over from `stores.listing(id)`, an open store that lists it; a removal rotates the key; a new kit
+ * rotates the key and is carried over from `stores.store(id)`, the store that got it first (its box is never kept in
+ * the clear, [HED-12]). Returns the store's new records, or undefined when nothing changed.
+ */
+export async function catchUp({ store, storeId, records }, stores, now) {
+  const revoke = (await db.get('meta', `revoke:${storeId}`)) ?? [];
+  const carry = (await db.get('meta', `carry:${storeId}`)) ?? [];
+  let carried = false;
+  if (carry.length > 0) {
+    const listed = JSON.parse(store.body()).devices;
+    for (const id of carry) {
+      const source = listed[id] || revoke.includes(id) ? undefined : stores.listing(id);
+      if (!source) continue;
+      store.carryDevice(source, id, random);
+      carried = true;
+    }
+    // A device no open store lists yet stays marked and is carried at a later unlock or sync.
+    const listedNow = JSON.parse(store.body()).devices;
+    const left = carry.filter((id) => !revoke.includes(id) && !listedNow[id]);
+    const head = store.commit(random);
+    await db.batch([
+      ...(head ? [['put', 'heads', storeId, head]] : []),
+      left.length > 0 ? ['put', 'meta', `carry:${storeId}`, left] : ['del', 'meta', `carry:${storeId}`],
+    ]);
+  }
+  const devices = JSON.parse(store.body()).devices;
+  const gone = revoke.filter((id) => devices[id]);
+  const kitFrom = await db.get('meta', `kitfrom:${storeId}`);
+  const kitSource = kitFrom && stores.store(kitFrom);
+  const kitHere = kitSource && JSON.parse(kitSource.body()).kit?.box !== JSON.parse(store.body()).kit?.box;
+  if (kitFrom && !kitHere) await db.del('meta', `kitfrom:${storeId}`); // in place already, or nowhere to carry it from
+  if (gone.length === 0 && !kitHere) return carried ? records : undefined;
+  const rotated = rotateStore(store, gone, records);
+  if (kitHere) store.carryKit(kitSource, random);
+  await keep(storeId, rotated, store.commit(random) ?? store.head(), {
+    kit: kitHere, ops: kitHere ? [['del', 'meta', `kitfrom:${storeId}`]] : [],
+  });
+  return rotated;
+}
+
+/**
+ * [CLI-15] 1: sync each store of `ids` in turn with `one`. A store the server refuses over its quota ([SRV-10]
+ * `quota`) does not stop the others; any other error does. Returns the stores refused.
+ */
+export async function eachStore(ids, one) {
+  const refused = [];
+  for (const sid of ids) {
+    try {
+      await one(sid);
+    } catch (e) {
+      if (e.code !== 'quota') throw e;
+      refused.push(sid);
+    }
+  }
+  return refused;
+}
+
 /** Record an item change for the next sync. */
 export async function markDirty(storeId, id) {
   const key = `dirty:${storeId}`;
@@ -172,10 +247,11 @@ const listed = (store) => JSON.parse(store.body()).items;
 /**
  * Keep a store's new state in one transaction (SY5): `records` (all the head lists, or undefined to leave them as
  * they are), the head, and the meta that goes with it (`base`, `dirty`, `epochs` where given; `kit` marks a kit
- * replaced in this head as pending, [KIT-4]). A page that ends half-way never leaves a head without its records.
+ * replaced in this head as pending, [KIT-4]; `ops`, more writes in the same transaction). A page that ends half-way
+ * never leaves a head without its records.
  */
-export async function keep(storeId, records, head, { base, dirty, epochs, kit } = {}) {
-  const ops = [];
+export async function keep(storeId, records, head, { base, dirty, epochs, kit, ops: more = [] } = {}) {
+  const ops = [...more];
   if (records) {
     for (const r of await db.all('records')) {
       const rec = JSON.parse(r);

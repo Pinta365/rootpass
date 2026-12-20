@@ -1041,6 +1041,36 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   A device whose sign-in is refused → 401 never registers again by itself: it goes to Only on this device and says
   so. *Rationale:* one model in every client, so that the owner always knows whether a server holds a copy; a
   device that silently re-registered would undo a deliberate forget.
+- **[CLI-15]** **Several stores.** An identity holds 1 to 64 stores ([LIM-1]), and a device holds every store it is
+  enrolled in. Every client does the following:
+  1. At unlock it opens every store it holds ([UNL-1] step 4). Autofill ([CLI-5], [CLI-9], [CLI-10]) answers from the
+     items of every open store, and names an item by its store id and its item id. It syncs every open store
+     ([CLI-8]); a store the server refuses over its quota (`quota`, [SRV-10]) does not stop the others, and the client
+     says how many stores were not synced. A move to another server ([CLI-14]) checks and uploads every store, and
+     deletes the old server's copy only when that server holds no store the device lacks.
+  2. It shows one store at a time, chosen in a store selector that lists every open store by name. New items, folders
+     and imports from other password managers ([EXP-4]) go to the selected store, and the selected store can be
+     renamed. A plaintext export ([EXP-3]) covers every open store; an export file ([EXP-1]) already holds every
+     store, and restoring from one ([EXP-6]) applies to the selected store.
+  3. **A new store** gets a new store id, the name the user gives it and a new `VK`, with the same entries as the
+     other stores: every device that the open stores list, each with its own wrap ([HED-8]) and its body entry carried
+     over unchanged, and the kit if they have one. Its first head is the base of its first sync ([CLI-8]).
+  4. **Changes to the identity's devices apply to every store:** an approved device is added to each ([ENR-4]), a
+     revoked device is removed from each with a rotation of each ([ROT-1]), and a new kit replaces the kit entry of each
+     ([KIT-4]). A new store key on the user's request ([ROT-3]) rotates the selected store. The client records a change
+     for every store it is for before it changes any of them, so a change that ends half-way is made in the stores it
+     did not reach at the next unlock or sync: an approved device is carried over from a store that lists it, unless
+     it is being revoked, and a new kit from the store that got it first ([HED-12]). A master password change
+     ([PW-10]) and a rekey ([PW-11]) are made in every store at the password they are for; the change is complete
+     ([PW-12]) once every store lists the device's new keys.
+  5. **A store the device has not held before** that arrives by sync, in the server's list of the identity's stores
+     (`GET /v0/stores`, [SRV-13]) or from a peer ([PER-2]), is verified as a first contact ([HED-2]), checked record by
+     record ([HED-11]) and kept only after the user confirms it. The client shows the store's name and the device that
+     created it: the device entry that names itself as its approver (`by`) and was added last ([HED-12]). Until then
+     nothing of the store is kept; a store the user declines is offered again after the next unlock.
+
+  *Rationale:* stores separate items (personal, work) and are what will be shared later (#31); a device that showed
+  or filled from only one of them would hide the others' items without saying so.
 
 - **[CLI-14]** **Move to another server.** While sync is on, every client offers *Move to another server* with the new
   address, and a checkbox *This is my last device: delete everything on the old server*. The move changes nothing on
