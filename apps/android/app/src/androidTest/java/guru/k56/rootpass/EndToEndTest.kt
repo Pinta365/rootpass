@@ -197,6 +197,23 @@ class EndToEndTest {
         waitFor("On.", 60_000, substring = true)
         rule.onNodeWithText("Sent your changes", substring = true).assertExistsOr("Uploaded this phone's copy")
 
+        // [SRV-16]: where the stores are kept, to direct and back to a copy on the server.
+        rule.onNodeWithText("Only on your devices: they sync directly with each other").performScrollTo().performClick()
+        button("Save where stores are kept").performScrollTo().performClick()
+        waitFor("On, directly between your devices", 60_000, substring = true)
+        rule.onNodeWithText("An encrypted copy on the server").performScrollTo().performClick()
+        button("Save where stores are kept").performScrollTo().performClick()
+        waitFor("The server keeps an encrypted copy again.", 60_000)
+
+        // [FLD-8]: a folder is added and renamed.
+        field("New folder").performScrollTo().performTextReplacement("Work")
+        button("Add folder").performScrollTo().performClick()
+        waitFor("Rename")
+        button("Rename").performScrollTo().performClick()
+        field("New name for Work").performScrollTo().performTextReplacement("Office")
+        button("Save name").performScrollTo().performClick()
+        waitFor("Office")
+
         // Lock, and unlock with sync on: the app stays unlocked (it used to lock again right after the unlock).
         button("Done").performScrollTo().performClick() // the header scrolls with the settings
         waitFor("Lock")

@@ -9,7 +9,7 @@ use rootcard::json::{Map, Value, canonical};
 use rootcard::testing::TestRandom;
 use rootpass::device::{DeviceKeys, cache_key, prf_input};
 use rootpass::store::{NewDevice, OpenStore};
-use rootpass::{enroll, kit, pad, seed};
+use rootpass::{enroll, kit, pad, seed, server};
 
 const NOW: i64 = 1_800_000_000;
 
@@ -73,6 +73,7 @@ fn generate() -> Value {
         auth_public: dev.auth_public,
         label: "Phone".into(),
         weak: false,
+        seed: None,
     };
     let request = enroll::seal_request(&t, &account, &applicant, &mut rng).unwrap();
 
@@ -96,7 +97,76 @@ fn generate() -> Value {
                 .with("mailbox", b64(&enroll::mailbox(&t)))
                 .with("request", String::from_utf8(request).unwrap()),
         )
+        .with("password", password())
         .into()
+}
+
+/// A password identity ([PW-1], [PW-2], [KIT-5], [HED-6], [ENR-3], [SRV-21]), from a generator of its own so that the
+/// vectors above do not move.
+fn password() -> Map {
+    let mut rng = TestRandom::new(b"rootpass vectors v1 password");
+    let account = rootpass::account::generate(&mut rng);
+    let password = "correct horse caf\u{e9} staple";
+    let r = seed::from_password(password, &account).unwrap();
+    let d: [u8; 32] = rng.bytes();
+    let k: [u8; 32] = rng.bytes();
+    let dev = DeviceKeys::new_device(&r, &d, &account, &mut rng).unwrap();
+    let store = OpenStore::create(
+        &account,
+        "Personal",
+        &dev,
+        "Laptop",
+        false,
+        Some(kit::kit_box(&k, &r, &account)),
+        1_800_000_000,
+        &mut rng,
+    )
+    .unwrap();
+    let t: [u8; 16] = rng.bytes();
+    let request = enroll::seal_request(
+        &t,
+        &account,
+        &NewDevice::of(&dev, &account, "Phone", false).unwrap(),
+        &mut rng,
+    )
+    .unwrap();
+    let nonce: [u8; 32] = rng.bytes();
+    let url = "https://sync.example";
+    let by_device = server::register_input(
+        server::Registrar::Device,
+        &account,
+        &dev.id,
+        &dev.auth_public,
+        &nonce,
+        url,
+    );
+    let by_kit = server::register_input(server::Registrar::Kit, &account, &dev.id, &dev.auth_public, &nonce, url);
+    Map::new()
+        .with("random", "TestRandom(\"rootpass vectors v1 password\")")
+        .with("account", account.as_str())
+        .with("password", password)
+        .with("r", b64(&*r))
+        .with("d", b64(&d))
+        .with("k", b64(&k))
+        .with("device", b64(&dev.id))
+        .with("device_auth", b64(&dev.auth_public))
+        .with("pin", b64(dev.seed_pin()))
+        .with("kit_auth", b64(&kit::kit_auth(&k, &r, &account).unwrap()))
+        .with("head", store.head().to_map())
+        .with("body", store.body().to_map())
+        .with("code", b64(&t))
+        .with("request", String::from_utf8(request).unwrap())
+        .with("nonce", b64(&nonce))
+        .with("url", url)
+        .with("register_sig_device", b64(&dev.sign(&by_device)))
+        .with(
+            "register_sig_kit",
+            b64(&kit::kit_sign(&k, &r, &account, &by_kit).unwrap()),
+        )
+        .with(
+            "forget_sig",
+            b64(&dev.sign(&server::forget_input(&account, &dev.id, &nonce, url))),
+        )
 }
 
 #[test]

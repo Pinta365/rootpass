@@ -7,7 +7,7 @@
   <section id="locked">
     <form id="unlock">
       <p class="sub">Your stores are locked. Unlock with the passkey of this browser.</p>
-      <label id="strict-pw" hidden>rootcard password <input name="password" type="password" autocomplete="current-password"></label>
+      <label id="strict-pw" hidden><span class="secret-name">rootcard password</span> <input name="password" type="password" autocomplete="current-password"></label>
       <button>Unlock</button>
       <p id="last-lock" class="sub" hidden></p>
     </form>
@@ -120,7 +120,7 @@
     </details>
     <details id="backup">
       <summary>Backup <span id="backup-state" class="sub"></span></summary>
-      <p class="sub">An export file holds your stores encrypted, as the server does. With it, your rootcard password and
+      <p class="sub">An export file holds your stores encrypted, as the server does. With it, your <span class="secret-name">rootcard password</span> and
         your emergency kit you can recover everything, even without a server.</p>
       <button type="button" id="export">Download export file</button>
     </details>
@@ -129,7 +129,7 @@
       <form id="connect">
         <p class="sub">A sync server stores your stores encrypted. It never sees your passwords or keys.</p>
         <label>Server <input name="url" type="url" required value="https://pass.56k.guru"></label>
-        <label>rootcard password (to register this device) <input name="password" type="password" required autocomplete="current-password"></label>
+        <label><span class="rootcard-only"><span class="secret-name">rootcard password</span> (to register this device)</span> <input class="rootcard-only" name="password" type="password" required autocomplete="current-password"></label>
         <button>Connect</button>
       </form>
       <button type="button" id="sync-now" hidden>Sync now</button>
@@ -143,6 +143,8 @@
       </form>
       <form id="enroll" hidden>
         <h3>Add a device</h3>
+        <p class="password-only sub" hidden>The new device first asks for this rootpass's account id:
+          <code id="account-id"></code></p>
         <label>Code shown on the new device <input name="code" required autocomplete="off" spellcheck="false"></label>
         <button>Find</button>
         <p id="enroll-ask" hidden>Add <strong id="enroll-label"></strong> to this rootpass? Only approve a device you are
@@ -166,23 +168,25 @@
           <option value="bitwarden-json">Bitwarden JSON (every item type)</option>
           <option value="bitwarden-csv">Bitwarden CSV (logins and notes only)</option>
         </select></label>
-        <label>rootcard password <input name="password" type="password" autocomplete="current-password" required></label>
+        <label><span class="secret-name">rootcard password</span> <input name="password" type="password" autocomplete="current-password" required></label>
         <label><input name="understood" type="checkbox" required> I understand that this file is not protected</label>
         <button class="danger">Download unencrypted file</button>
       </form>
       <h3>New emergency kit</h3>
       <p class="sub">Make a new kit if yours is lost or someone may have seen it. The store gets a new key and the old kit
-        stops working for everything from now on. You need your rootcard password.</p>
+        stops working for everything from now on. You need your <span class="secret-name">rootcard password</span>.</p>
       <form id="kit-new">
-        <label>rootcard password <input name="password" type="password" autocomplete="current-password" required></label>
+        <label><span class="secret-name">rootcard password</span> <input name="password" type="password" autocomplete="current-password" required></label>
         <button>Make a new kit</button>
       </form>
       <div id="kit-show" hidden>
-        <p>Write this down or print it, and keep it apart from your rootcard recovery card.</p>
+        <p>Write this down or print it<span class="rootcard-only">, and keep it apart from your rootcard recovery card</span>.</p>
+        <p class="password-only warn" hidden><strong>The kit and the master password together open everything.</strong> Keep
+          the kit apart from anything that holds the password, and never write the password on it.</p>
         <pre id="kit-code"></pre>
         <form id="kit-confirm">
-          <label>Type group <span id="g1"></span> <input name="a" required autocomplete="off"></label>
-          <label>Type group <span id="g2"></span> <input name="b" required autocomplete="off"></label>
+          <label class="kit-group">Type group <span id="g1"></span> <input name="a" required autocomplete="off"></label>
+          <label class="kit-group">Type group <span id="g2"></span> <input name="b" required autocomplete="off"></label>
           <button>I have saved it</button>
           <button type="button" id="kit-cancel">Cancel</button>
         </form>

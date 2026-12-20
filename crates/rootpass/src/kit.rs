@@ -1,7 +1,7 @@
 //! The emergency kit (SPEC §5).
 
 use crate::error::{Error, Result};
-use rootcard::crypto::{frame, frame_map, hkdf, sha256, x25519_public};
+use rootcard::crypto::{ed25519_public, ed25519_sign, frame, frame_map, hkdf, sha256, usable_seed, x25519_public};
 use rootcard::encoding::{B32, base32_decode, base32_encode, base32_normalize};
 use rootcard::json::Map;
 use zeroize::Zeroizing;
@@ -64,6 +64,33 @@ pub fn kit_box(k: &[u8; 32], r: &[u8; 32], account: &str) -> [u8; 32] {
     x25519_public(&kit_secret(k, r, account))
 }
 
+fn kit_auth_seed(k: &[u8; 32], r: &[u8; 32], account: &str) -> Result<Zeroizing<[u8; 32]>> {
+    let mut ikm = Zeroizing::new([0u8; 64]);
+    ikm[..32].copy_from_slice(k);
+    ikm[32..].copy_from_slice(r);
+    let seed = hkdf(
+        ikm.as_ref(),
+        b"",
+        &frame_map("rootpass/kit/auth/v1", &Map::new().with("account", account)),
+    );
+    if !usable_seed(&seed) {
+        return Err(Error::Rootcard(rootcard::Error::BadKey));
+    }
+    Ok(seed)
+}
+
+/// The kit `auth` public key of a password identity ([KIT-5]): an Ed25519 key from `K ‖ R` that the server keeps, so
+/// that a device recovering with the kit can register without another device. It needs both `K` and `R`. → `bad_key`
+/// for an unusable seed (rootcard [CRY-9]); the client then draws a new `K`.
+pub fn kit_auth(k: &[u8; 32], r: &[u8; 32], account: &str) -> Result<[u8; 32]> {
+    Ok(ed25519_public(&*kit_auth_seed(k, r, account)?))
+}
+
+/// Sign with the kit `auth` key ([KIT-5], [SRV-21]). → `bad_key`
+pub fn kit_sign(k: &[u8; 32], r: &[u8; 32], account: &str, message: &[u8]) -> Result<[u8; 64]> {
+    Ok(ed25519_sign(&*kit_auth_seed(k, r, account)?, message))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,5 +123,12 @@ mod tests {
         let b = kit_box(&[1; 32], &[2; 32], a);
         assert_ne!(b, kit_box(&[3; 32], &[2; 32], a));
         assert_ne!(b, kit_box(&[1; 32], &[3; 32], a));
+        // [KIT-5]: so does the kit auth key, and it is not the box key.
+        let auth = kit_auth(&[1; 32], &[2; 32], a).unwrap();
+        assert_ne!(auth, kit_auth(&[3; 32], &[2; 32], a).unwrap());
+        assert_ne!(auth, kit_auth(&[1; 32], &[3; 32], a).unwrap());
+        assert_ne!(auth, b);
+        let sig = kit_sign(&[1; 32], &[2; 32], a, b"m").unwrap();
+        assert!(rootcard::crypto::ed25519_verify(&auth, b"m", &sig).is_ok());
     }
 }

@@ -103,6 +103,7 @@ fn generate() -> Value {
         auth_public: dev2.auth_public,
         label: "Phone".into(),
         weak: false,
+        seed: None,
     };
     s.add_device(&nd, Some(&dev.id), NOW, &mut rng).unwrap();
     let h4 = s.commit(&mut rng).unwrap().unwrap().clone();
@@ -558,6 +559,77 @@ fn generate() -> Value {
         Some("bad_totp"),
     ));
 
+    // [S1-2], [PW-1]–[PW-3]: the two forms of account id, and `R` from a master password.
+    let pw_account = "U0123456789ABCDEFGHJKMNPQRR";
+    let rc_account = "0000000000000000000000000000000000000000000000000000";
+    for (name, account, error) in [
+        ("a password identity's account id", pw_account, None),
+        ("a rootcard identity's account id", rc_account, None),
+        (
+            "a password id one character short",
+            &pw_account[..26],
+            Some("bad_field"),
+        ),
+        (
+            "a password id in lower case",
+            "u0123456789abcdefghjkmnpqrr",
+            Some("bad_field"),
+        ),
+        (
+            "a password id with non-zero spare bits",
+            "U0123456789ABCDEFGHJKMNPQR5",
+            Some("bad_field"),
+        ),
+        (
+            "a rootcard id behind the password prefix",
+            "U0000000000000000000000000000000000000000000000000000",
+            Some("bad_field"),
+        ),
+        ("another prefix", "V0123456789ABCDEFGHJKMNPQRR", Some("bad_field")),
+    ] {
+        v.push(vector(
+            name,
+            "account_source",
+            &["S1-2", "PW-1"],
+            Map::new().with("account", account),
+            error,
+        ));
+    }
+    let derived = seed::from_password("correct horse caf\u{e9} staple", pw_account).unwrap();
+    for (name, account, password, error) in [
+        ("NFC form", pw_account, "correct horse caf\u{e9} staple", None),
+        (
+            "the same password decomposed",
+            pw_account,
+            "correct horse cafe\u{301} staple",
+            None,
+        ),
+        (
+            "another password derives another R",
+            pw_account,
+            "correct horse cafe staple",
+            Some("mismatch"),
+        ),
+        ("eleven characters", pw_account, "elevenchars", Some("weak_password")),
+        (
+            "a rootcard account id has no master password",
+            rc_account,
+            "correct horse caf\u{e9} staple",
+            Some("bad_field"),
+        ),
+    ] {
+        v.push(vector(
+            name,
+            "seed_from_password",
+            &["PW-2", "PW-3"],
+            Map::new()
+                .with("account", account)
+                .with("password", password)
+                .with("r", b64(&*derived)),
+            error,
+        ));
+    }
+
     Map::new()
         .with("v", 1i64)
         .with("description", "Accept and reject vectors per rule (SPEC §16)")
@@ -609,6 +681,12 @@ fn run(op: &str, m: &Map) -> Result<(), &'static str> {
             st.read(&ItemRecord::from_value(m.get("record").unwrap())?).map(drop)
         })(),
         "seed_from_value" => seed::from_value(m.get("value").unwrap()).map(drop),
+        "account_source" => rootpass::account::check(account),
+        "seed_from_password" => match seed::from_password(s(m, "password"), account) {
+            Ok(r) if *r == bytes::<32>(m, "r") => Ok(()),
+            Ok(_) => return Err("mismatch"),
+            Err(e) => Err(e),
+        },
         "check_pin" => seed::check_pin(&bytes(m, "r"), &bytes(m, "pin")),
         "unpad" => pad::unpad(
             &hex_decode(s(m, "padded")).unwrap(),

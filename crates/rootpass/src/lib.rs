@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod account;
 pub mod device;
 pub mod enroll;
 pub mod error;
@@ -35,8 +36,13 @@ pub const LABELS: &[(&str, &str)] = &[
     ("rootpass/device/cache/v1", "Key that caches R on a device under D"),
     ("rootpass/device/prf/v1", "WebAuthn PRF input"),
     ("rootpass/seed/pin/v1", "A device's pin of R"),
+    (
+        "rootpass/seed/password/v1",
+        "R of a password identity from its master password",
+    ),
     ("rootpass/kit/check/v1", "Checksum of the written kit code"),
     ("rootpass/kit/box/v1", "Kit box key from K ‖ R"),
+    ("rootpass/kit/auth/v1", "Kit auth key of a password identity from K ‖ R"),
     ("rootpass/wrap/v1", "Wrapping VK to a device or the kit"),
     ("rootpass/head/v1", "Hash of a head, and the signature on it"),
     ("rootpass/head/key/v1", "Head signing key from VK"),
@@ -55,6 +61,14 @@ pub const LABELS: &[(&str, &str)] = &[
     (
         "rootpass/server/delete/v1",
         "A signed request to delete a store at the server",
+    ),
+    (
+        "rootpass/server/register/v1",
+        "A signed registration of a password identity's device",
+    ),
+    (
+        "rootpass/server/forget/v1",
+        "A signed request to delete a password identity's data at the server",
     ),
     ("rootpass/export/v1", "Authenticated data of an encrypted export file"),
     ("rootpass/peer/signal/v1", "A device's signal for direct sync"),

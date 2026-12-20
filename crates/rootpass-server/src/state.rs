@@ -40,6 +40,8 @@ pub struct Identity {
     pub stores: BTreeMap<StoreId, StoredStore>,
     /// Whether the server keeps a copy of the stores ([SRV-16]).
     pub mode: Mode,
+    /// The kit `auth` key of a password identity ([KIT-5], [SRV-22]).
+    pub kit: Option<[u8; 32]>,
 }
 
 /// The sync mode of an identity ([SRV-16]).
@@ -178,14 +180,17 @@ fn identity_to_value(account: &str, id: &Identity) -> Value {
                 .into()
         })
         .collect();
-    Map::new()
+    let mut m = Map::new()
         .with("account", account)
         .with("log", id.log.clone())
         .with("instance", base64url_encode(&id.instance))
         .with("devices", devices)
         .with("stores", stores)
-        .with("mode", id.mode.name())
-        .into()
+        .with("mode", id.mode.name());
+    if let Some(k) = &id.kit {
+        m.insert("kit", format_key(KeyType::Ed25519, k).into());
+    }
+    m.into()
 }
 
 impl State {
@@ -257,6 +262,10 @@ impl State {
                     mode: match im.get("mode") {
                         None => Mode::Copy,
                         Some(v) => v.as_str().and_then(Mode::parse).ok_or_else(bad)?,
+                    },
+                    kit: match im.get("kit") {
+                        None => None,
+                        Some(_) => Some(parse_key(text(im, "kit")?, KeyType::Ed25519)?),
                     },
                 },
             );

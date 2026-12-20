@@ -114,6 +114,7 @@ fn wraps_are_fresh() {
         auth_public: b.auth_public,
         label: "B".into(),
         weak: false,
+        seed: None,
     };
     s.add_device(&nd, Some(&a.id), 2, &mut rng).unwrap();
     s.commit(&mut rng).unwrap();

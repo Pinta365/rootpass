@@ -9,6 +9,11 @@ import org.json.JSONObject
 import guru.k56.rootpass.core.CoreException
 import guru.k56.rootpass.core.Device
 import guru.k56.rootpass.core.Store
+import guru.k56.rootpass.core.accountGenerate
+import guru.k56.rootpass.core.accountParse
+import guru.k56.rootpass.core.kitAuth
+import guru.k56.rootpass.core.passwordCheck
+import guru.k56.rootpass.core.seedFromPassword
 import guru.k56.rootpass.core.enrollmentCode
 import guru.k56.rootpass.core.enrollmentCodeText
 import guru.k56.rootpass.core.enrollmentMailbox
@@ -39,13 +44,26 @@ data class SetupForm(
     val server: String,
     val kit: String,
     val file: ByteArray?,
+    /** [S1-1]: the first half comes from a master password (then `password` is it) instead of rootcard. */
+    val master: Boolean = false,
+    /** The master password typed again, for a new identity ([PW-3]). */
+    val confirm: String = "",
+    /** The password identity's account id, to join or recover ([PW-1]). */
+    val accountId: String = "",
 )
 
 /**
  * A kit code shown once, with the two groups the user retypes to show it was written down ([KIT-2]): one of groups 1–7
- * and one of 8–13.
+ * and one of 8–13. A password identity's kit (`account` set) is shown with its account id and is not retyped: the
+ * master password was typed twice instead ([PW-3]).
  */
-open class KitCode(val kit: String) {
+open class KitCode(val kit: String, val account: String? = null) {
+    /** Whether two groups are retyped. */
+    val check get() = account == null
+
+    /** What is shown and written down. */
+    val text get() = if (account == null) kit else S1.kitSheet(kit, account)
+
     val first: Int
     val second: Int
 
@@ -57,7 +75,7 @@ open class KitCode(val kit: String) {
 
     private val groups = kit.split("-").drop(1)
 
-    fun matches(a: String, b: String) =
+    fun matches(a: String, b: String) = !check ||
         a.trim().uppercase() == groups.getOrNull(first - 1) && b.trim().uppercase() == groups.getOrNull(second - 1)
 }
 
@@ -66,9 +84,10 @@ class KitStep(
     kit: String,
     internal val device: Device,
     internal val kitBox: ByteArray,
-    internal val account: String,
+    internal val owner: String,
     internal val label: String,
-) : KitCode(kit)
+    password: Boolean = false,
+) : KitCode(kit, if (password) owner else null)
 
 /**
  * Setting up this device, like the extension's setup.js: sign in to rootcard, read or write `R` ([RC-2], [RC-3]), make
@@ -81,6 +100,7 @@ class Setup(private val db: Kv) {
      * message when done. `showCode` shows the enrollment code while a join waits for approval.
      */
     suspend fun run(activity: Activity, f: SetupForm, progress: (String) -> Unit, showCode: (String?) -> Unit): Any {
+        if (f.master) return runPassword(activity, f, progress, showCode)
         var session: RootcardSession? = null
         var r: ByteArray? = null
         try {
@@ -169,9 +189,105 @@ class Setup(private val db: Kv) {
         }
     }
 
+    /**
+     * Set up with a master password instead of rootcard (SPEC §3.1). A new identity confirms the password first
+     * ([PW-3]); joining and recovering need the identity's account id ([PW-1]). Nothing that depends on the password
+     * alone is stored or sent ([PW-4]).
+     */
+    private suspend fun runPassword(activity: Activity, f: SetupForm, progress: (String) -> Unit, showCode: (String?) -> Unit): Any {
+        var r: ByteArray? = null
+        try {
+            if (f.mode == SetupMode.NEW && f.password != f.confirm) throw IllegalStateException("The two master passwords are not the same.")
+            passwordCheck(f.password) // [PW-3]
+            val account = if (f.mode == SetupMode.NEW) accountGenerate() else accountParse(f.accountId)
+            progress("Deriving your key from the master password…")
+            val seed = withContext(Dispatchers.Default) { seedFromPassword(f.password, account) } // [PW-2]
+            r = seed
+            progress("Confirm with your fingerprint, face or screen lock…")
+            val device = setUpDevice(activity, account, seed, f.label.trim(), f.strict)
+            db.put("meta", "identity", JSONObject().put("account", account).toString())
+            db.put("meta", "rootcard", JSONObject().put("at", now()).toString()) // when the master password was last typed ([UNL-3])
+            val label = f.label.trim()
+
+            when (f.mode) {
+                SetupMode.RECOVER -> {
+                    val kit = f.kit.trim()
+                    kitBox(kit, seed, account) // [KIT-1]: a mistyped kit fails here, before any write
+                    var api: SyncServer? = null
+                    val copies: List<JSONObject>
+                    if (f.file != null) {
+                        val parsed = JSONObject(exportParse(f.file, account))
+                        val s = parsed.getJSONArray("stores")
+                        copies = (0 until s.length()).map {
+                            val x = s.getJSONObject(it)
+                            JSONObject().put("head", x.get("head")).put("epochs", x.get("epochs")).put("records", x.get("items"))
+                        }
+                    } else {
+                        if (f.server.isBlank()) throw IllegalStateException("Choose the sync server or an export file.")
+                        val a = SyncServer(f.server.trim())
+                        api = a
+                        copies = withContext(Dispatchers.IO) {
+                            try {
+                                a.registerWithKit(account, device, kit, seed) // [SRV-21]
+                            } catch (e: HttpError) {
+                                if (e.code == "unauthorized") {
+                                    throw IllegalStateException("The server does not know this account id with this kit and master password.")
+                                }
+                                throw e
+                            }
+                            db.put("meta", "sync", JSONObject().put("url", a.origin).put("registered", true).toString())
+                            db.put("meta", "kitauth", JSONObject().put("key", b64(kitAuth(kit, seed, account))).put("sent", a.origin).toString())
+                            val stores = a.call("GET", "/stores").getJSONArray("stores")
+                            if (stores.length() == 0 && a.call("GET", "/settings").optString("mode") == "direct") {
+                                throw IllegalStateException("The server keeps no copy of your stores (direct sync). Recover from an export file.")
+                            }
+                            (0 until stores.length()).map { a.call("GET", "/stores/${stores.getJSONObject(it).getString("store")}") }
+                        }
+                    }
+                    progress("Recovering your stores…")
+                    val n = withContext(Dispatchers.IO) { recover(api, copies, device, account, label, kit, seed) }
+                    withContext(Dispatchers.IO) { api?.logout() }
+                    device.erase()
+                    if (n == 0) throw IllegalStateException("No store in that copy opens with this kit and master password.")
+                    return "Recovered $n store${if (n == 1) "" else "s"}. Remove the lost devices under Devices."
+                }
+                SetupMode.JOIN -> {
+                    val a = SyncServer(f.server.trim())
+                    db.put("meta", "sync", JSONObject().put("url", a.origin).put("registered", true).toString())
+                    seed.wipe()
+                    val n = join(activity, a, device, account, label, progress, showCode, true)
+                    withContext(Dispatchers.IO) { a.logout() }
+                    device.erase()
+                    return "Rootpass is set up with $n store${if (n == 1) "" else "s"}."
+                }
+                SetupMode.NEW -> {
+                    // [KIT-2], [KIT-5]: the kit with the account id; an unusable kit auth seed means another kit.
+                    var kit = kitGenerate()
+                    var auth: String? = null
+                    var tries = 0
+                    while (auth == null) {
+                        try {
+                            auth = b64(kitAuth(kit, seed, account))
+                        } catch (e: CoreException) {
+                            if (e.code() != "bad_key" || tries++ > 8) throw e
+                            kit = kitGenerate()
+                        }
+                    }
+                    db.put("meta", "kitauth", JSONObject().put("key", auth).toString())
+                    return KitStep(kit, device, kitBox(kit, seed, account), account, label, true)
+                }
+            }
+        } catch (e: HttpError) {
+            if (e.code == "not_found") throw IllegalStateException("The server does not know that account id.")
+            throw e
+        } finally {
+            r?.wipe()
+        }
+    }
+
     /** Create the first store once the kit is confirmed ([HED-2]). */
     fun finish(k: KitStep) {
-        val store = Store.create(k.account, "Personal", k.device, k.label, false, k.kitBox, now())
+        val store = Store.create(k.owner, "Personal", k.device, k.label, false, k.kitBox, now())
         val head = store.head()
         db.put("heads", JSONObject(head).getString("store"), head)
         store.erase()
@@ -189,10 +305,11 @@ class Setup(private val db: Kv) {
             val meta = JSONObject()
                 .put("account", account)
                 .put("id", b64(id))
-                .put("pin", b64(seedPin(r)))
                 .put("label", label)
                 .put("strict", strict)
                 .put("d", stored)
+            // [RC-4]: the pin of a rootcard identity's R. A password identity stores none: it would test guesses ([PW-4]).
+            if (!S1.isPassword(account)) meta.put("pin", b64(seedPin(r)))
             if (!strict) meta.put("cache", b64(seedCacheSeal(d, account, id, r)))
             db.put("meta", "device", meta.toString())
             return device
@@ -213,11 +330,14 @@ class Setup(private val db: Kv) {
         label: String,
         progress: (String) -> Unit,
         showCode: (String?) -> Unit,
+        password: Boolean = false,
     ): Int {
         val t = enrollmentCode()
         withContext(Dispatchers.IO) {
             val request = device.enrollmentRequest(t, account, label, false)
-            api.call("PUT", "/mailbox/${b64(enrollmentMailbox(t))}", JSONObject().put("msg", b64(request)).toString())
+            // [SRV-22]: a password identity's new device has no session until it is approved, so it posts by the account id.
+            val box = if (password) "/accounts/$account/mailbox/" else "/mailbox/"
+            api.call("PUT", "$box${b64(enrollmentMailbox(t))}", JSONObject().put("msg", b64(request)).toString())
         }
         showCode(enrollmentCodeText(t))
         t.wipe()
@@ -226,10 +346,23 @@ class Setup(private val db: Kv) {
         var net: Peers? = null
         var rtc: Rtc? = null
         val known = java.util.concurrent.ConcurrentHashMap<String, String>()
+        var round = 0
         try {
             while (System.currentTimeMillis() < deadline) {
                 delay(2000)
                 val joined = withContext(Dispatchers.IO) {
+                    if (!api.signedIn) {
+                        // The approver registers this device ([SRV-22]); until then the sign-in is refused. Sign-ins
+                        // count against the identity's rate limit ([SRV-10]), which the approver needs too: try only
+                        // every fourth round.
+                        if (round++ % 4 != 0) return@withContext 0
+                        try {
+                            api.login(account, device)
+                        } catch (e: HttpError) {
+                            if (e.code == "unauthorized" || e.code == "rate_limited") return@withContext 0
+                            throw e
+                        }
+                    }
                     if (api.call("GET", "/settings").optString("mode") == "direct") {
                         if (net == null) {
                             rtc = Rtc.start(context)

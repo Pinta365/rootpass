@@ -86,10 +86,10 @@ pub fn key(m: &Map, k: &str, t: KeyType) -> Result<[u8; 32]> {
     Ok(parse_key(string(m, k)?, t)?)
 }
 
-/// An account id in strict form (rootcard [ID-3]).
+/// An account id in strict form, of either kind (rootcard [ID-3], [PW-1]).
 pub fn account(m: &Map, k: &str) -> Result<String> {
     let s = string(m, k)?;
-    rootcard::id::check_account_id(s)?;
+    crate::account::check(s)?;
     Ok(s.to_string())
 }
 

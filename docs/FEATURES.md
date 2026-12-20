@@ -19,6 +19,10 @@ Legend: ✓ done · `#n` missing, tracked in that issue · n/a not relevant, wit
 | Feature | Rules | Extension | Android |
 |---|---|---|---|
 | Sign in with the rootcard identity and create the first store with an emergency kit, kit shown once and two groups retyped | [KIT-2], §3 | ✓ | ✓ |
+| A master password instead of a rootcard identity: chosen when the first store is created, typed twice as the first step (no kit groups retyped), kit states the account id | [S1-1], [PW-1]–[PW-6], [KIT-2] | ✓ | ✓ |
+| Join, recover, unlock, strict mode and re-entry in a password identity; the app names the right secret for the identity's kind and shows the account id for a new device | [S1-2], [PW-4], [PW-5], [SRV-21], [SRV-22] | ✓ | ✓ |
+| Sync, new kit and unencrypted export in a password identity (no rootcard password asked) | [SRV-21], [SRV-22], [KIT-5], [EXP-3] | ✓ | ✓ |
+| Change the master password | [PW-6] | #57 (not in this version) | #57 |
 | Join as a further device: code and QR code shown, approved on another device | [ENR-1]–[ENR-3] | ✓ | ✓ |
 | Recover with the kit, from the server or from an export file | [UNL-4], [EXP-1] | ✓ | ✓ |
 | Everyday unlock with the device's own authenticator | [UNL-1], [DEV-4] | ✓ passkey (WebAuthn PRF) | ✓ biometrics or screen lock (Keystore) |
@@ -42,12 +46,12 @@ Legend: ✓ done · `#n` missing, tracked in that issue · n/a not relevant, wit
 | Created and changed time shown in the editor | [FLD-7] | ✓ | ✓ |
 | Conflict copies marked in the list and the editor until saved or deleted | [FLD-6], [CLI-8] | ✓ | ✓ |
 | Folders: add, remove (items stay), pick in the editor, filter the list | [FLD-8] | ✓ | ✓ |
-| Rename a folder | [FLD-8] | ✓ | #47 |
+| Rename a folder | [FLD-8] | ✓ | ✓ |
 | Search over titles, usernames, addresses and other non-secret fields | | ✓ | ✓ |
 | Filter the list by item type | | ✓ | ✓ |
 | Select several items (all shown at once), move to or out of a folder, delete | [FLD-10] | ✓ | ✓ |
 | Copy a login's password and current code straight from the list | [CLI-4] | ✓ | ✓ |
-| Copy a login's username straight from the list | | ✓ | #47 |
+| Copy a login's username straight from the list | | ✓ | ✓ |
 | Open an item read-only before editing it | | ✓ detail view beside the list | n/a (the small screen opens the editor) |
 | Keyboard: `/` to search, `Esc` to close an item | | ✓ | n/a (no keyboard expected) |
 | A letter tile per item in the list, drawn locally; no favicons are fetched | [ITM-5] | ✓ (type icons for other types) | ✓ |
@@ -82,7 +86,7 @@ Legend: ✓ done · `#n` missing, tracked in that issue · n/a not relevant, wit
 |---|---|---|---|
 | Turn on sync with a server (rootcard password registers the device) | §11, [CLI-8] | ✓ | ✓ |
 | Sync now, and the last sync's state | [CLI-8] | ✓ | ✓ |
-| Choose where stores are kept: on the server, or directly between devices | [SRV-16], §11.5 | ✓ | #45 |
+| Choose where stores are kept: on the server, or directly between devices | [SRV-16], §11.5 | ✓ | ✓ |
 | Direct sync between devices while unlocked | §11.5 | ✓ | ✓ |
 | List devices, with added date and weaker ones marked | §9 | ✓ | ✓ |
 | Add a device: type the code, approve after seeing its name | [ENR-2] | ✓ | ✓ |

@@ -61,6 +61,15 @@ pub fn seal_request<R: crate::Random>(t: &[u8; 16], account: &str, device: &NewD
     if device.weak {
         req.insert("weak", Value::Bool(true));
     }
+    // [ENR-3]: `seed` in a password identity, and only there.
+    let password = crate::account::source(account)? == crate::account::Source::Password;
+    match &device.seed {
+        Some(s) if password => {
+            req.insert("seed", schema::b64(s));
+        }
+        None if !password => {}
+        _ => return Err(Error::BadEnrollment),
+    }
     let (key, aad) = key_and_aad(t, account);
     let nonce: [u8; 12] = rng.bytes();
     let ct = aes_gcm_encrypt(&key, &nonce, &canonical_map(&req), &aad)?;
@@ -87,11 +96,23 @@ pub fn open_request(t: &[u8; 16], account: &str, bytes: &[u8]) -> Result<NewDevi
     let req = open().map_err(|_| Error::BadEnrollment)?;
     let parse = || -> Result<NewDevice> {
         schema::version(&req)?;
-        schema::members(&req, &["v", "account", "device", "box", "auth", "label"], &["weak"])?;
+        schema::members(
+            &req,
+            &["v", "account", "device", "box", "auth", "label"],
+            &["weak", "seed"],
+        )?;
         if schema::account(&req, "account")? != account {
             return Err(Error::Rootcard(rootcard::Error::AccountMismatch));
         }
+        let seed = match req.get("seed") {
+            None => None,
+            Some(_) => Some(schema::bytes::<32>(&req, "seed")?),
+        };
+        if seed.is_some() != (crate::account::source(account)? == crate::account::Source::Password) {
+            return Err(Error::BAD_FIELD);
+        }
         Ok(NewDevice {
+            seed,
             id: schema::id16(schema::string(&req, "device")?)?,
             box_public: schema::key(&req, "box", KeyType::X25519)?,
             auth_public: schema::key(&req, "auth", KeyType::Ed25519)?,

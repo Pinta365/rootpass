@@ -28,6 +28,8 @@ Environment=ROOTPASSD_PORT=8788
 Environment=ROOTPASSD_DATA=/var/lib/rootpassd/
 Environment=ROOTPASSD_TRUST_PROXY=1
 # Quotas per identity ([SRV-10]); these are the defaults.
+# Allow identities with a master password instead of rootcard ([SRV-20]). Off by default.
+#Environment=ROOTPASSD_PASSWORD_ACCOUNTS=1
 #Environment=ROOTPASSD_MAX_STORES=16
 #Environment=ROOTPASSD_MAX_MIB=64
 # Optional, for direct sync between networks ([SRV-18]): STUN and TURN servers as a JSON array.

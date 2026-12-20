@@ -174,6 +174,44 @@ impl Device {
         self.with(|k| Ok(k.auth_public.to_vec()))
     }
 
+    /// Sign the registration of the key `auth` for a password identity ([SRV-21], [SRV-22]): `by` is `device`,
+    /// `approver` or `kit-key`.
+    pub fn sign_register(
+        &self,
+        by: String,
+        account: String,
+        device: Vec<u8>,
+        auth: Vec<u8>,
+        nonce: Vec<u8>,
+        url: String,
+    ) -> R<Vec<u8>> {
+        let by = rootpass::server::Registrar::parse(&by).map_err(err)?;
+        if by == rootpass::server::Registrar::Kit {
+            return Err(bad_field());
+        }
+        self.with(|k| {
+            Ok(k.sign(&rootpass::server::register_input(
+                by,
+                &account,
+                &arr(&device)?,
+                &arr(&auth)?,
+                &arr(&nonce)?,
+                &url,
+            ))
+            .to_vec())
+        })
+    }
+
+    /// Sign the request to delete a password identity's data at the server ([SRV-9]).
+    pub fn sign_forget(&self, account: String, nonce: Vec<u8>, url: String) -> R<Vec<u8>> {
+        self.with(|k| {
+            Ok(
+                k.sign(&rootpass::server::forget_input(&account, &k.id, &arr(&nonce)?, &url))
+                    .to_vec(),
+            )
+        })
+    }
+
     /// Sign a server sign-in challenge ([SRV-5]).
     pub fn sign_login(&self, account: String, nonce: Vec<u8>, url: String) -> R<Vec<u8>> {
         self.with(|k| {
@@ -217,13 +255,7 @@ impl Device {
     /// An enrollment request for this device under code `t` ([ENR-3]).
     pub fn enrollment_request(&self, t: Vec<u8>, account: String, label: String, weak: bool) -> R<Vec<u8>> {
         self.with(|k| {
-            let d = NewDevice {
-                id: k.id,
-                box_public: k.box_public,
-                auth_public: k.auth_public,
-                label,
-                weak,
-            };
+            let d = NewDevice::of(k, &account, &label, weak).map_err(err)?;
             rootpass::enroll::seal_request(&arr(&t)?, &account, &d, &mut random()?).map_err(err)
         })
     }
@@ -387,6 +419,11 @@ impl Store {
         self.with(|s| s.set_kit(&k, now, &mut random()?).map_err(err))
     }
 
+    /// The head key's signature over a deletion of this store at its head's revision ([SRV-9]).
+    pub fn delete_request(&self) -> R<Vec<u8>> {
+        self.with(|s| Ok(s.delete_request().to_vec()))
+    }
+
     /// Whether the store's kit is the one with box `kit_box` ([KIT-4]).
     pub fn has_kit(&self, kit_box: Vec<u8>) -> R<bool> {
         let mut b = kit_box;
@@ -477,6 +514,73 @@ pub fn kit_generate() -> R<String> {
 pub fn kit_box(kit: String, r: Vec<u8>, account: String) -> R<Vec<u8>> {
     let k = rootpass::kit::parse(&kit).map_err(err)?;
     Ok(rootpass::kit::kit_box(&k, &*secret32(&r)?, &account).to_vec())
+}
+
+/// The kit `auth` public key of a password identity for a typed kit code ([KIT-5]). → `bad_key`: draw a new kit.
+#[uniffi::export]
+pub fn kit_auth(kit: String, r: Vec<u8>, account: String) -> R<Vec<u8>> {
+    let k = rootpass::kit::parse(&kit).map_err(err)?;
+    Ok(rootpass::kit::kit_auth(&k, &*secret32(&r)?, &account)
+        .map_err(err)?
+        .to_vec())
+}
+
+/// Sign, with the kit `auth` key, the registration of a device that recovers with the kit ([SRV-21]).
+#[uniffi::export]
+pub fn kit_sign_register(
+    kit: String,
+    r: Vec<u8>,
+    account: String,
+    device: Vec<u8>,
+    auth: Vec<u8>,
+    nonce: Vec<u8>,
+    url: String,
+) -> R<Vec<u8>> {
+    let k = rootpass::kit::parse(&kit).map_err(err)?;
+    let m = rootpass::server::register_input(
+        rootpass::server::Registrar::Kit,
+        &account,
+        &arr(&device)?,
+        &arr(&auth)?,
+        &arr(&nonce)?,
+        &url,
+    );
+    Ok(rootpass::kit::kit_sign(&k, &*secret32(&r)?, &account, &m)
+        .map_err(err)?
+        .to_vec())
+}
+
+/// Where an identity's first half comes from, by the form of its account id ([S1-2]): `rootcard` or `password`.
+#[uniffi::export]
+pub fn account_source(account: String) -> R<String> {
+    Ok(rootpass::account::source(&account).map_err(err)?.name().into())
+}
+
+/// A new password identity's account id ([PW-1]).
+#[uniffi::export]
+pub fn account_generate() -> R<String> {
+    Ok(rootpass::account::generate(&mut random()?))
+}
+
+/// A typed password account id in strict form ([PW-1]). → `bad_field`
+#[uniffi::export]
+pub fn account_parse(text: String) -> R<String> {
+    rootpass::account::parse_typed(&text).map_err(err)
+}
+
+/// The master password rules ([PW-3]). → `weak_password`
+#[uniffi::export]
+pub fn password_check(password: String) -> R<()> {
+    rootpass::seed::check_password(&password).map_err(err)
+}
+
+/// `R` of a password identity from its master password ([PW-2]): Argon2id, about a second. → `weak_password`
+#[uniffi::export]
+pub fn seed_from_password(password: String, account: String) -> R<Vec<u8>> {
+    let password = Zeroizing::new(password);
+    Ok(rootpass::seed::from_password(&password, &account)
+        .map_err(err)?
+        .to_vec())
 }
 
 /// A new rootcard half `R` ([RC-3]).

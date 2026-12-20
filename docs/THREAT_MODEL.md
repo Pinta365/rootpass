@@ -12,7 +12,7 @@ accepted risks `AR-P1`; both identifiers are stable once the spec leaves draft.
 
 | # | Goal |
 |---|---|
-| G-P1 | **Two halves.** No single party can read a store: not the rootcard home, not another rootcard application, not someone who knows the rootcard password, not the sync server, not a thief of one device without its user verification |
+| G-P1 | **Two halves.** No single party can read a store: not the rootcard home, not another rootcard application, not someone who knows the rootcard password (or, in a password identity, the master password), not the sync server, not a thief of one device without its user verification |
 | G-P2 | **Ciphertext only outside devices.** The server, export files and backups hold only ciphertext, padded to size classes, and public keys |
 | G-P3 | **Integrity and freshness.** No one without the store key can add, change, drop or reorder items or roll a store back without every device that has seen a newer head noticing |
 | G-P4 | **No new cryptography.** rootpass uses rootcard's primitives, encodings and framing, with its own labels |
@@ -38,6 +38,7 @@ belongs to.
 | P4 | Device half `D` | Authenticator (PRF), Android Keystore | User verification ([DEV-1]–[DEV-4]) |
 | P5 | Kit code `K` | Paper or file kept by the user | User custody ([KIT-2]) |
 | P6 | rootcard password | User's head; client memory during unlock | rootcard (Argon2id, never sent) |
+| P10 | Master password of a password identity ([PW-2]); `R` derived from it | User's head; client memory during unlock; `R` cached under `D` (everyday mode) | Argon2id; no verifier anywhere without `D` or `K` ([PW-4]) |
 | P7 | Heads and item records | Devices, server, export files | Encryption, head signature, chain ([HED-2]) |
 | P8 | Device box keys | Inside bodies and enrollment requests | Confidentiality of bodies ([HED-12]) |
 | P9 | Server sessions, device auth keys | Device memory; server stores public keys and token hashes | `R ‖ D` derivation ([DEV-5]) |
@@ -59,6 +60,10 @@ belongs to.
 | Y9 | **Malicious web page** | Runs script in pages the user visits, builds forms and frames to trick autofill |
 | Y10 | **Supply-chain attacker** | Tries to ship a modified extension, app or dependency |
 | Y11 | **Kit thief** | Holds `K` |
+| Y12 | **Master password thief** (password identities) | Knows the master password and the account id, so derives `R`; has no rootcard identity to act through |
+
+Password identities ([S1-1]) have no home: Y2 and Y3 do not exist for them, Y4 becomes Y12, and T-P7, T-P13's rootcard
+part and T-P22 do not apply. What changes for them is in T-P26, T-P27, AR-P27 and AR-P28; everything else is the same.
 
 Combinations matter: Y2 + Y5 (home and server collude) is the strongest remote attacker the design defends against;
 it still lacks `D` (G-P1).
@@ -127,6 +132,8 @@ it still lacks `D` (G-P1).
 | T-P22 | A home or recovery-key thief moves the identity to a new instance and waits for devices to follow it | Y2, Y4 | At unlock the extension fetches the identity's log from its home and, on a new instance or a fork, asks for the rootcard password before it opens anything; the server drops registrations at a new instance; everyday mode asks for the password every 30 days anyway | RC-6, UNL-3, SRV-4 | A home that withholds the log looks like being offline, so the check then waits for the interval (AR-P18) |
 | T-P24 | In direct mode, read or change stores in transit between devices, or join a sync without being an enrolled device | Y1, Y5, Y8 | The server holds no store, only signals for 60 s in memory; each signal is signed with the sender's device `auth` key and carries the WebRTC description with its DTLS fingerprint, so the server or a TURN relay cannot sit in the middle; a device serves a store only to devices in that store's keys and checks every head and record it receives as from a server; the Android app runs WebRTC in a hidden WebView that loads only its own page (no network loads, no navigation, no JavaScript interface) and only moves frames, while signals, the link and every check stay in the app | SRV-16, SRV-17, PER-1–PER-4, HED-2, HED-11 | The server and a TURN relay see which devices connect, when, from which addresses and how much they send (AR-P21); no server copy to restore from (AR-P20) |
 | T-P25 | A page gets the user to save a false login or overwrite a saved password through Save login in the extension | Y9 | Read only when the user chooses Save login, in the top frame of the tab's origin; held in session storage (memory, extension pages only) for at most five minutes; nothing is written until the user saves in the vault's editor, which shows whether it is an update and for which origin | CLI-11, ITM-4 | As T-P23: a user who confirms an update typed on a look-alike form of the same origin replaces the old password |
+| T-P26 | Guess a master password | Y5, Y6, Y7, Y11, Y12 | `R` is stored nowhere and nothing derived from it alone is stored or sent, so the server, its storage and a device's files hold nothing to test a guess against; a guess needs `D` (to try the device wrap) or `K` with a ciphertext copy (to try the kit wrap); Argon2id at 64 MiB, at least 12 characters, NFC; `pin(R)` only under the store key and under the 128-bit enrollment code | PW-2, PW-3, PW-4, PW-5, HED-6, ENR-3 | Whoever holds a second secret guesses offline, without a rate limit (AR-P28) |
+| T-P27 | Take over or squat a password identity at the server | Y5, Y9, Y12 | The account id is 128 random bits made by the first device, which registers with its own `auth` key; later devices come in only through an enrolled device's signed request or the kit `auth` key (`K ‖ R`); a session token alone registers nothing; the master password alone registers nothing; password identities are off unless the operator allows them | SRV-20, SRV-21, SRV-22, KIT-5 | A server can refuse or forget an identity (availability, as before); anyone can create identities where the operator allows it, within the quotas |
 | T-P18 | A stolen session token, or a flood of sign-in attempts | Y5, Y9 | Tokens are random, stored only as SHA-256, end after 12 h, at device removal and at a new rootcard instance; challenges are single use for 60 s; sign-in endpoints are rate limited per identity and address | SRV-10, SRV-12 | A token thief can delete or withhold data until the token ends, but cannot write a head (T-P4); an attacker with many addresses can still slow sign-ins down |
 
 ---
@@ -135,7 +142,9 @@ it still lacks `D` (G-P1).
 
 - **AR-P1: The kit plus the rootcard password opens everything.** That is its purpose. A thief needs both, and the kit
   is kept on paper apart from devices. *Advice:* store the kit with the same care as the recovery card, but in another
-  place; replace it after any doubt ([KIT-4]).
+  place; replace it after any doubt ([KIT-4]). In a password identity the pair is the kit and the master password:
+  the kit is kept apart from anything that holds the password (a note, a hint, another password manager), and the
+  password is never written on it. The client says so at setup and prints it on the kit ([KIT-2]).
 - **AR-P2: A stolen device that is not yet revoked can race the revocation.** It holds `VK` and can sign a new epoch of
   its own. The server keeps whichever head arrives first; the owner then sees `fork` and moves the items to a new store
   from a trusted device.
@@ -210,6 +219,17 @@ it still lacks `D` (G-P1).
 - **AR-P24: The unencrypted export.** [EXP-3] writes every secret of the store in the clear to a file the browser saves
   to disk, where rootpass cannot erase it from the downloads folder, backups or sync tools. It needs the rootcard
   password and an acknowledgement each time, and the client says to delete the file once it is imported.
+- **AR-P27: A forgotten master password is final.** A password identity has no recovery key and nobody who can reset
+  it ([PW-6]). Devices in everyday mode keep opening their stores from the cached `R`, and the re-entry interval
+  ([UNL-3]) keeps the password in use; once no device caches `R`, the stores cannot be opened by anyone, kit or not.
+  The master password cannot be changed in this version either (issue #57). The client says both at setup.
+- **AR-P28: A second secret turns the master password into an offline search.** A rootcard password is guessed
+  online at the home, rate limited (rootcard [FET-3]), by anyone but the home. A master password has no such gate:
+  a thief past a device's user verification in strict mode, a kit thief with a ciphertext copy, or the provider of a
+  synced passkey ([DEV-2]: a passkey kept in a password manager makes `D` obtainable outside the device) with a
+  ciphertext copy, can run Argon2id guesses without limit. Nobody without such a second secret can guess at all,
+  which a rootcard identity does not offer against its own home (rootcard AR1). *Advice:* a passphrase, and a
+  device-bound passkey where the platform offers one.
 - **AR-P25: Screenshots the user allowed.** With *Allow screenshots* on (Android, Advanced settings, off by default,
   [CLI-4]) the app's screens, passwords on them included, can be captured by screenshots, screen recording, screen
   sharing and the recent apps preview, and by any app the user lets record the screen. The setting warns while it is
@@ -229,3 +249,4 @@ it still lacks `D` (G-P1).
 - Every new field in a head is covered by the signature, and every new field in an item by the AAD.
 - Nothing that crosses B2 contains a box key, `R`, `D`, `K` or plaintext.
 - Every threat that is not fully mitigated has an accepted risk.
+- Nothing stored in the clear or sent depends on a master password or its `R` alone ([PW-4]).

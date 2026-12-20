@@ -57,6 +57,7 @@ fn new_device(k: &DeviceKeys, label: &str) -> NewDevice {
         auth_public: k.auth_public,
         label: label.into(),
         weak: false,
+        seed: None,
     }
 }
 
@@ -415,4 +416,120 @@ fn schema_rejects() {
     let bad_item: Value = Map::new().with("v", 1i64).with("type", "login").into();
     assert_eq!(store.put_item(None, &bad_item, &mut s.rng).err(), Some(Error::BadItem));
     assert!(OpenStore::create(&s.account, "", &s.a, "A", false, None, NOW, &mut s.rng).is_err());
+}
+
+/// A password identity: account id, `R` from the master password, a first device and a store with a kit.
+fn password_setup(seed: &[u8], password: &str) -> (TestRandom, String, [u8; 32], DeviceKeys, OpenStore, [u8; 32]) {
+    let mut rng = TestRandom::new(seed);
+    let account = rootpass::account::generate(&mut rng);
+    let r = *rootpass::seed::from_password(password, &account).unwrap();
+    let a = DeviceKeys::new_device(&r, &rng.bytes(), &account, &mut rng).unwrap();
+    let k: [u8; 32] = rng.bytes();
+    let store = OpenStore::create(
+        &account,
+        "Personal",
+        &a,
+        "Laptop",
+        false,
+        Some(kit::kit_box(&k, &r, &account)),
+        NOW,
+        &mut rng,
+    )
+    .unwrap();
+    (rng, account, r, a, store, k)
+}
+
+/// [PW-2], [PW-4], [PW-5], [ENR-3], [HED-6], [KIT-3], [UNL-4]: a password identity enrolls a second device that typed
+/// the same master password, refuses one that mistyped it, and recovers with the kit and the password.
+#[test]
+fn password_identity() {
+    let (mut rng, account, r, a, mut store, k) = password_setup(b"password", "a long master password");
+    assert_eq!(
+        rootpass::account::source(&account),
+        Ok(rootpass::account::Source::Password)
+    );
+    assert_eq!(store.body().seed, Some(rootpass::seed::pin(&r)));
+
+    // A second device with the same password is enrolled and opens the store.
+    let r2 = rootpass::seed::from_password("a long master password", &account).unwrap();
+    let b = DeviceKeys::new_device(&r2, &rng.bytes(), &account, &mut rng).unwrap();
+    let t = enroll::new_code(&mut rng);
+    let req = enroll::seal_request(
+        &t,
+        &account,
+        &NewDevice::of(&b, &account, "Phone", false).unwrap(),
+        &mut rng,
+    )
+    .unwrap();
+    let nd = enroll::open_request(&t, &account, &req).unwrap();
+    assert_eq!(nd.seed, Some(rootpass::seed::pin(&r)));
+    store.add_device(&nd, Some(&a.id), NOW, &mut rng).unwrap();
+    let head = store.commit(&mut rng).unwrap().unwrap().clone();
+    assert_eq!(OpenStore::open(reparse(&head), &b).unwrap().body().devices.len(), 2);
+
+    // [PW-5]: a device that typed another password derived another R and is refused before it gets a wrap.
+    let wrong = rootpass::seed::from_password("a wrong master password", &account).unwrap();
+    let c = DeviceKeys::new_device(&wrong, &rng.bytes(), &account, &mut rng).unwrap();
+    let req = enroll::seal_request(
+        &t,
+        &account,
+        &NewDevice::of(&c, &account, "Tablet", false).unwrap(),
+        &mut rng,
+    )
+    .unwrap();
+    let nd = enroll::open_request(&t, &account, &req).unwrap();
+    assert_eq!(
+        store.add_device(&nd, Some(&a.id), NOW, &mut rng),
+        Err(Error::SeedChanged)
+    );
+    // A request without `seed` is not one of a password identity, and one with it is not a rootcard identity's.
+    let mut bare = new_device(&c, "Tablet");
+    assert_eq!(
+        enroll::seal_request(&t, &account, &bare, &mut rng),
+        Err(Error::BadEnrollment)
+    );
+    assert_eq!(
+        store.add_device(&bare, Some(&a.id), NOW, &mut rng),
+        Err(Error::SeedChanged)
+    );
+    bare.seed = Some([0; 32]);
+    let rootcard_account = rootcard::encoding::base32_encode(&rng.bytes::<32>());
+    assert_eq!(
+        enroll::seal_request(&t, &rootcard_account, &bare, &mut rng),
+        Err(Error::BadEnrollment)
+    );
+
+    // [PW-4]: the wrong password opens nothing, with the device half or with the kit.
+    let a_wrong = DeviceKeys::derive(&wrong, &[0; 32], &account, a.id).unwrap();
+    assert!(OpenStore::open(reparse(&head), &a_wrong).is_err());
+    assert!(OpenStore::open_with_kit(reparse(&head), &kit::kit_secret(&k, &wrong, &account)).is_err());
+    // [UNL-4]: the kit and the password do.
+    let recovered = OpenStore::open_with_kit(reparse(&head), &kit::kit_secret(&k, &r, &account)).unwrap();
+    assert_eq!(recovered.body().seed, Some(rootpass::seed::pin(&r)));
+}
+
+/// [S1-2], [HED-6]: the two kinds of identity do not mix. A rootcard identity's store has no `seed`, and the same
+/// halves under the other kind's account id derive other keys.
+#[test]
+fn sources_do_not_mix() {
+    let mut s = setup(b"mix");
+    let store = OpenStore::create(&s.account, "S", &s.a, "A", false, None, NOW, &mut s.rng).unwrap();
+    assert_eq!(store.body().seed, None);
+    let pw = rootpass::account::generate(&mut s.rng);
+    let d: [u8; 32] = s.rng.bytes();
+    let one = DeviceKeys::derive(&s.r, &d, &s.account, s.a.id).unwrap();
+    let other = DeviceKeys::derive(&s.r, &d, &pw, s.a.id).unwrap();
+    assert_ne!(one.box_public, other.box_public);
+    assert_ne!(one.auth_public, other.auth_public);
+    assert_ne!(
+        kit::kit_box(&[1; 32], &s.r, &s.account),
+        kit::kit_box(&[1; 32], &s.r, &pw)
+    );
+    // A head is bound to its account: a rootcard store never verifies as a password identity's.
+    assert!(store.head().verify(&pw, &store.head().store, None, &[]).is_err());
+    // No master password for a rootcard identity.
+    assert_eq!(
+        rootpass::seed::from_password("a long master password", &s.account),
+        Err(Error::Rootcard(rootcard::Error::BadField))
+    );
 }

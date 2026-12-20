@@ -2,8 +2,8 @@
 
 # rootpass
 
-End-to-end encrypted password manager unlocked with your [rootcard](https://github.com/rootcard/rootcard) identity.
-Chrome/Edge extension, Android app, Rust core and an optional sync server that only sees ciphertext.
+End-to-end encrypted password manager unlocked with your [rootcard](https://github.com/rootcard/rootcard) identity, or with a master
+password instead. Chrome/Edge extension, Android app, Rust core and an optional sync server that only sees ciphertext.
 
 > **Not yet reviewed.** rootpass works end to end, but nobody outside the project has reviewed the design or the code
 > yet. Do not store passwords you cannot afford to lose or leak until the external review
@@ -17,7 +17,8 @@ Chrome/Edge extension, Android app, Rust core and an optional sync server that o
 - **Local first.** Every store is encrypted on each device and works offline.
 - **Sync of your choice.** `rootpassd` either keeps an encrypted copy of your stores or only introduces your devices,
   which then sync directly with each other.
-- **Emergency kit.** A printed code, together with rootcard, brings everything back if every device is lost.
+- **Emergency kit.** A printed code, together with rootcard, brings everything back if every device is lost. With a
+  master password instead of rootcard, the kit and the master password together open everything: keep them apart.
 - **Features.** Logins, notes, cards, identities, SSH keys and PKI keys with certificates, autofill, one-time codes (TOTP), a password generator, password health (weak, reused and old), import from
   Bitwarden, Proton Pass, KeePassXC, Chrome and Firefox, encrypted export, and unencrypted export to Bitwarden JSON or CSV.
 
@@ -28,9 +29,9 @@ Builds come from CI: open the newest successful run on `main` under
 
 **Extension (Chrome or Edge).** Download `rootpass-extension` and unzip it. Open `chrome://extensions` (or
 `edge://extensions`), turn on Developer mode, choose *Load unpacked* and pick the folder. Then open rootpass from the
-toolbar and set it up with your rootcard identity. The build has the extension ID of the Chrome Web Store listing
+toolbar and set it up with your rootcard identity or a master password. The build has the extension ID of the Chrome Web Store listing
 (`acopaaadbgidpgfkfaneiiplmgnmlbnb`), so later builds and the store version update it in place. A build from before
-0.2.6 had another ID: remove it and join again as a device (after an export or with the kit at hand).
+0.3.0 had another ID: remove it and join again as a device (after an export or with the kit at hand).
 
 **Android (11 or later).** Download `rootpass-android-release` and install `app-release.apk` on the phone. Allow
 installs from your browser or file manager when Android asks. Builds signed with the same key update in place.

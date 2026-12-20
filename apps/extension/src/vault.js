@@ -5,7 +5,8 @@ import { loadCore, random } from './core.js';
 import { ERROR } from './ui.js';
 import { b64, unlockDevice, unb64 } from './device.js';
 import { compareLogs, fetchLog, signIn } from './rootcard-client.js';
-import { REASONS, passwordReason } from './instance.js';
+import { REASONS, REENTRY_DAYS, passwordReason } from './instance.js';
+import { S1_ERRORS, isPassword, kitSheet, secretName, typedR } from './s1.js';
 import { generatePassword } from './generator.js';
 import { ASKS, IDLE_MS, answer } from './answer.js';
 import { SAVE_WAIT_MS, savePlan } from './autofill.js';
@@ -308,25 +309,39 @@ $('kit-new').addEventListener('submit', async (ev) => {
   let s;
   let r;
   try {
-    status('Checking your rootcard password…');
+    status(`Checking your ${secretName(pw)}…`);
     const identity = await db.get('meta', 'identity');
     const meta = await db.get('meta', 'device');
-    s = await signIn({ base: identity.home, handle: identity.handle, password: f.password.value });
-    const value = s.seedValue();
-    if (value === undefined) throw new Error('your rootcard identity holds no rootpass key; unlock again to restore it');
-    r = core.seedFromValue(JSON.stringify(value));
-    core.seedCheckPin(r, unb64(meta.pin));
-    const kit = core.kitGenerate(random);
+    if (pw) {
+      r = typedR(core, f.password.value, meta.account, store); // [PW-2], [PW-4]
+    } else {
+      s = await signIn({ base: identity.home, handle: identity.handle, password: f.password.value });
+      const value = s.seedValue();
+      if (value === undefined) throw new Error('your rootcard identity holds no rootpass key; unlock again to restore it');
+      r = core.seedFromValue(JSON.stringify(value));
+      core.seedCheckPin(r, unb64(meta.pin));
+    }
+    let kit = core.kitGenerate(random);
+    let auth;
+    // [KIT-5]: a password identity's kit also has an auth key for the server; an unusable one means another kit.
+    for (let n = 0; pw && !auth; n++) {
+      try {
+        auth = b64(core.kitAuth(kit, r, meta.account));
+      } catch (e) {
+        if (e.message !== 'bad_key' || n > 8) throw e;
+        kit = core.kitGenerate(random);
+      }
+    }
     const pick = () => crypto.getRandomValues(new Uint8Array(1))[0];
-    newKit = { box: core.kitBox(kit, r, meta.account), groups: kit.split('-').slice(1), i: 1 + (pick() % 7), j: 8 + (pick() % 6) };
-    $('kit-code').textContent = kit;
+    newKit = { box: core.kitBox(kit, r, meta.account), auth, groups: kit.split('-').slice(1), i: 1 + (pick() % 7), j: 8 + (pick() % 6) };
+    $('kit-code').textContent = pw ? kitSheet(kit, meta.account) : kit;
     $('g1').textContent = newKit.i;
     $('g2').textContent = newKit.j;
     f.hidden = true;
     $('kit-show').hidden = false;
     status('');
   } catch (e) {
-    status(`Could not make a new kit: ${e.message}`);
+    status(`Could not make a new kit: ${S1_ERRORS[e.message] ?? e.message}`);
   } finally {
     f.password.value = '';
     r?.fill(0);
@@ -354,14 +369,16 @@ $('folder-add').addEventListener('submit', async (ev) => {
 $('kit-confirm').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const g = new FormData(ev.target);
-  const { box, groups, i, j } = newKit ?? {};
+  const { box, auth, groups, i, j } = newKit ?? {};
   if (!box) return;
-  if (g.get('a').trim().toUpperCase() !== groups[i - 1] || g.get('b').trim().toUpperCase() !== groups[j - 1]) {
+  // [KIT-2]: two groups retyped; in a password identity the password was just typed instead ([PW-3]).
+  if (!pw && (g.get('a').trim().toUpperCase() !== groups[i - 1] || g.get('b').trim().toUpperCase() !== groups[j - 1])) {
     status('Those groups do not match. Check what you wrote down.');
     return;
   }
   try {
     await db.put('meta', `kit:${storeId}`, b64(box));
+    if (auth) await db.put('meta', 'kitauth', { key: auth }); // sent to the server at the next sign-in ([SRV-22])
     await rotateHere([], box);
     hideKit();
     status('The new kit is in place and the store has a new key. Destroy the old kit.');
@@ -1025,9 +1042,38 @@ async function commit() {
   if (head) await db.put('heads', storeId, head);
 }
 
+let pw = false; // whether this is a password identity ([S1-2]); set at unlock
+
+// What the secret behind R is called on this page, and what only one kind of identity shows.
+function applySource(account) {
+  $('account-id').textContent = pw ? account : '';
+  for (const el of document.querySelectorAll('.secret-name')) el.textContent = secretName(pw);
+  for (const el of document.querySelectorAll('.rootcard-only')) el.hidden = pw;
+  for (const el of document.querySelectorAll('.password-only')) el.hidden = !pw;
+  for (const el of document.querySelectorAll('.kit-group')) {
+    el.hidden = pw;
+    el.querySelector('input').required = !pw;
+  }
+  $('connect').elements.password.required = !pw;
+}
+
+// [SRV-22], [KIT-5]: the kit auth key of a password identity, sent once per server after a sign-in.
+async function pushKitAuth() {
+  const ka = await db.get('meta', 'kitauth');
+  if (!pw || !ka || ka.sent === api.origin) return;
+  await api.registerPassword('kit-key', JSON.parse(store.head()).account, device, device.id, unb64(ka.key));
+  await db.put('meta', 'kitauth', { key: ka.key, sent: api.origin });
+}
+
 let rcSession; // the rootcard session of an unlock that asked for the password, until the device is confirmed
 
-async function readR() {
+async function readR(meta) {
+  if (isPassword(core, meta.account)) {
+    // [PW-2]: a password identity derives R from the master password; nothing is fetched.
+    const password = $('unlock').password.value;
+    $('unlock').password.value = '';
+    return core.seedFromPassword(password, meta.account);
+  }
   // [UNL-2] strict mode, or the password is due ([RC-6], [UNL-3]): R from the rootcard vault with the password.
   const identity = await db.get('meta', 'identity');
   const s = await signIn({ base: identity.home, handle: identity.handle, password: $('unlock').password.value });
@@ -1061,6 +1107,10 @@ async function passwordDue() {
   if (meta?.strict) return undefined; // strict mode asks every time anyway
   const identity = await db.get('meta', 'identity');
   const confirmed = await db.get('meta', 'rootcard');
+  if (isPassword(core, meta.account)) {
+    // [PW-6], [PW-7]: no instance and no log; only the interval, which keeps the password in the user's memory.
+    return confirmed?.at !== undefined && now() - confirmed.at <= REENTRY_DAYS * 86400 ? undefined : 'interval';
+  }
   let relation;
   let instance;
   try {
@@ -1076,6 +1126,11 @@ async function passwordDue() {
 // After the password: record the confirmation and, after a new instance, register the device at the sync server
 // again with a rootcard proof ([SRV-4]).
 async function confirmDevice(reason) {
+  if (pw) {
+    // The typed master password was checked against the cached R ([PW-4]).
+    if (reason) await db.put('meta', 'rootcard', { at: now() });
+    return;
+  }
   const s = rcSession;
   rcSession = undefined;
   if (!s) return;
@@ -1099,11 +1154,15 @@ $('unlock').addEventListener('submit', async (ev) => {
   core = await loadCore();
   try {
     status('Unlocking…');
+    const { account } = (await db.get('meta', 'device')) ?? {};
+    if (!account) throw new Error('not_set_up');
+    pw = isPassword(core, account);
+    applySource(account);
     const reason = await passwordDue();
     if (reason && !$('unlock').password.value) {
       $('strict-pw').hidden = false;
       $('unlock').password.focus();
-      status(REASONS[reason]);
+      status(pw ? `Enter your master password (asked every ${REENTRY_DAYS} days).` : REASONS[reason]);
       return;
     }
     let restore;
@@ -1150,9 +1209,10 @@ $('unlock').addEventListener('submit', async (ev) => {
     await rcSession?.close().catch(() => {});
     rcSession = undefined;
     lock();
+    const wrong = pw && ['wrong_password', 'unlock_failed'].includes(e.message);
     status(e.message === 'seed_missing_here'
       ? 'Your rootcard identity no longer holds the rootpass key (a new rootcard instance). Unlock on a device that is not in strict mode to write it back.'
-      : `Unlock failed: ${e.message}`);
+      : `Unlock failed: ${wrong ? S1_ERRORS.wrong_password : S1_ERRORS[e.message] ?? e.message}`);
   }
 });
 
@@ -1299,7 +1359,10 @@ async function session(cfg, fresh = false) {
   if (api && api.origin !== new URL(cfg.url).origin) api = undefined;
   api ??= server(cfg.url);
   if (fresh) api.drop();
-  if (!api.signedIn) await api.login(JSON.parse(store.head()).account, device);
+  if (!api.signedIn) {
+    await api.login(JSON.parse(store.head()).account, device);
+    await pushKitAuth().catch(() => {}); // tried again at the next sign-in
+  }
   return api;
 }
 
@@ -1577,15 +1640,23 @@ $('connect').addEventListener('submit', async (ev) => {
   try {
     const reg = server(f.url.value.trim());
     syncState('registering…');
-    rc = await signIn({ base: identity.home, handle: identity.handle, password: f.password.value });
-    f.password.value = '';
-    await reg.register(rc, device); // [SRV-3]
+    if (pw) {
+      // [SRV-21]: this device creates the identity at the server with its own key; no password is involved.
+      await reg.registerPassword('device', JSON.parse(store.head()).account, device);
+    } else {
+      rc = await signIn({ base: identity.home, handle: identity.handle, password: f.password.value });
+      f.password.value = '';
+      await reg.register(rc, device); // [SRV-3]
+    }
     api = reg; // keep the session for the sync that follows
+    await pushKitAuth().catch(() => {});
     await db.put('meta', 'sync', { url: reg.origin, registered: true });
     await refreshMode();
     await runSync();
   } catch (e) {
-    syncState(`could not connect: ${e.code ?? e.message}`);
+    syncState(pw && e.code === 'unauthorized'
+      ? 'this rootpass already syncs with that server from another device: add this browser from that device, or set it up again with the emergency kit'
+      : `could not connect: ${S1_ERRORS[e.code] ?? e.code ?? e.message}`);
   } finally {
     f.password.value = '';
     await rc?.close().catch(() => {});
@@ -1621,15 +1692,24 @@ $('enroll-approve').addEventListener('click', async () => {
   pending = undefined;
   $('enroll-ask').hidden = true;
   try {
+    const before = new Set(Object.keys(JSON.parse(store.body()).devices));
     const label = store.addDevice(t, request, device.id, now(), random);
     const head = store.commit(random);
     await db.put('heads', storeId, head);
+    if (pw) {
+      // [SRV-22]: a password identity's new device has no proof of its own; this device registers it, signed.
+      const devices = JSON.parse(store.body()).devices;
+      const id = Object.keys(devices).find((d) => !before.has(d));
+      const cfg = await db.get('meta', 'sync');
+      const s = await session(cfg);
+      await s.registerPassword('approver', JSON.parse(head).account, device, unb64(id), unb64(devices[id].auth.split(':')[1]));
+    }
     $('enroll').reset();
     renderDevices();
     status(`${label} was added.`);
     await runSync();
   } catch (e) {
-    status(`Could not add the device: ${e.message}`);
+    status(`Could not add the device: ${S1_ERRORS[e.message] ?? e.code ?? e.message}`);
   } finally {
     t.fill(0);
   }
@@ -1681,15 +1761,19 @@ $('plain-export').addEventListener('submit', async (ev) => {
   let s;
   let r;
   try {
-    status('Checking your rootcard password…');
+    status(`Checking your ${secretName(pw)}…`);
     const identity = await db.get('meta', 'identity');
     const meta = await db.get('meta', 'device');
-    s = await signIn({ base: identity.home, handle: identity.handle, password: f.password.value });
-    const value = s.seedValue();
-    if (value === undefined) throw new Error('your rootcard identity holds no rootpass key; unlock again to restore it');
-    r = core.seedFromValue(JSON.stringify(value));
-    core.seedCheckPin(r, unb64(meta.pin));
     if (!store) throw new Error('locked');
+    if (pw) {
+      r = typedR(core, f.password.value, meta.account, store); // [PW-2], [PW-4]
+    } else {
+      s = await signIn({ base: identity.home, handle: identity.handle, password: f.password.value });
+      const value = s.seedValue();
+      if (value === undefined) throw new Error('your rootcard identity holds no rootpass key; unlock again to restore it');
+      r = core.seedFromValue(JSON.stringify(value));
+      core.seedCheckPin(r, unb64(meta.pin));
+    }
     const format = f.format.value;
     const out = core.exportPlain(JSON.stringify([...items.values()]), JSON.stringify(JSON.parse(store.body()).folders ?? {}), format);
     const url = URL.createObjectURL(new Blob([out.bytes], { type: format.endsWith('csv') ? 'text/csv' : 'application/json' }));
@@ -1703,7 +1787,7 @@ $('plain-export').addEventListener('submit', async (ev) => {
     status(`Downloaded ${out.items} items unencrypted.${left} Delete the file as soon as it is imported.`);
     f.reset();
   } catch (e) {
-    status(`Could not export: ${e.message}`);
+    status(`Could not export: ${S1_ERRORS[e.message] ?? e.message}`);
   } finally {
     f.password.value = '';
     r?.fill(0);
@@ -1901,4 +1985,10 @@ for (const e of ['click', 'keydown']) document.addEventListener(e, () => store &
 const meta = await db.get('meta', 'device');
 if (!meta) status('Not set up yet.');
 $('strict-pw').hidden = !meta?.strict;
+if (meta) {
+  // The page names the right secret before the first unlock ([S1-2]).
+  core = await loadCore();
+  pw = isPassword(core, meta.account);
+  applySource(meta.account);
+}
 showLastLock(await db.get('meta', 'lastLock'));

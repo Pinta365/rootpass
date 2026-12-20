@@ -106,6 +106,143 @@ try {
   }
   check('WebAuthn PRF from an extension page', out.includes('RESULT: PRF works'), out.trim().split('\n').pop());
 
+  // A password identity (SPEC §3.1), in browsers of its own: no rootcard host is needed. The sync steps need a
+  // rootpassd that accepts password identities (ROOTPASSD_PASSWORD_ACCOUNTS=1) at ROOTPASS_TEST_PW_SERVER.
+  {
+    const master = 'correct horse battery staple';
+    const a = launch();
+    browsers.push(a);
+    const { id: idA } = await a.send('Extensions.loadUnpacked', { path: ext });
+    const tabA = await a.page(`chrome-extension://${idA}/src/setup.html`);
+    await a.authenticator(tabA);
+    const text = (b, t, el = 'status') => b.evaluate(t, `document.getElementById('${el}').textContent`);
+    await a.evaluate(tabA, `(() => { const f = document.getElementById('signin');
+      f.querySelector('input[value=password]').click(); f.master.value = ${JSON.stringify(master)};
+      f.confirm.value = 'another password 123'; f.requestSubmit(); })()`);
+    const differ = await a.waitFor(tabA, "/not the same/.test(document.getElementById('status').textContent) && 'y'", 10000);
+    check('a new master password is typed twice', differ === 'y', await text(a, tabA));
+    await a.evaluate(tabA, `(() => { const f = document.getElementById('signin');
+      f.master.value = 'short'; f.confirm.value = 'short'; f.master.minLength = 0; f.requestSubmit(); })()`);
+    const weak = await a.waitFor(tabA, "/at least 12/.test(document.getElementById('status').textContent) && 'y'", 10000);
+    check('a short master password is refused', weak === 'y', await text(a, tabA));
+    await a.evaluate(tabA, `(() => { const f = document.getElementById('signin');
+      f.master.value = ${JSON.stringify(master)}; f.confirm.value = ${JSON.stringify(master)}; f.requestSubmit(); })()`);
+    const kitText = await a.waitFor(tabA, "document.getElementById('kit').hidden ? '' : document.getElementById('kit-code').textContent", 60000);
+    const [kit, account] = [(kitText ?? '').split('\n')[0], /Account id: (U[0-9A-Z]{26})\n/.exec(kitText ?? '')?.[1]];
+    check('password setup shows the kit with the account id', /^RP1-/.test(kit) && !!account, kitText ? 'RP1-… / account id' : await text(a, tabA));
+    check('the kit says to keep it apart from the master password', /together open everything\. Keep the kit apart/.test(kitText ?? ''), '');
+    const groups = await a.evaluate(tabA, "[...document.querySelectorAll('.kit-group')].every((l) => l.hidden)");
+    check('no kit groups are retyped in a password identity', groups === true, String(groups));
+    await a.evaluate(tabA, "document.getElementById('kit-confirm').requestSubmit()");
+    const made = await a.waitFor(tabA, "document.getElementById('status').textContent.startsWith('rootpass is set up') && 'yes'");
+    check('password setup creates the store', made === 'yes', await text(a, tabA));
+    // [PW-4]: nothing on the device tests a guess of the password without the passkey.
+    const meta = await a.evaluate(tabA, "import('./db.js').then((d) => d.get('meta', 'device'))");
+    check('a password identity stores no pin of R', meta && !('pin' in meta) && meta.account === account, JSON.stringify(Object.keys(meta ?? {})));
+
+    await a.send('Page.navigate', { url: `chrome-extension://${idA}/src/vault.html` }, tabA);
+    await sleep(1500);
+    await a.evaluate(tabA, "document.getElementById('unlock').requestSubmit()");
+    const open = await a.waitFor(tabA, "!document.getElementById('open').hidden && document.getElementById('store-name').textContent");
+    check('a password identity unlocks with the passkey', open === 'Personal', open || await text(a, tabA));
+    const named = await a.evaluate(tabA, "[...document.querySelectorAll('.secret-name')].every((e) => e.textContent === 'master password')");
+    check('the vault asks for the master password, not a rootcard password', named === true, String(named));
+    await a.evaluate(tabA, `(() => { document.getElementById('new').click(); const f = document.getElementById('editor');
+      f.elements.title.value = 'Example'; f.requestSubmit(); })()`);
+    await a.waitFor(tabA, "document.querySelectorAll('#items li button.link').length");
+
+    // [EXP-3], [PW-4]: the typed master password is checked against the open store.
+    const plainDir = mkdtempSync(join(tmpdir(), 'rootpass-pw-plain-'));
+    await a.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: plainDir });
+    const exportWith = async (pw) => {
+      await a.evaluate(tabA, `(() => { document.getElementById('status').textContent = ''; const f = document.getElementById('plain-export');
+        f.password.value = ${JSON.stringify(pw)}; f.understood.checked = true; f.format.value = 'bitwarden-json'; f.requestSubmit(); })()`);
+      return a.waitFor(tabA, "/Downloaded|Could not/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 30000);
+    };
+    const refused = await exportWith('a wrong master password');
+    check('a wrong master password is refused', /not the master password/.test(refused ?? '') && readdirSync(plainDir).length === 0, String(refused));
+    const exported = await exportWith(master);
+    check('the master password allows the unencrypted export', /^Downloaded 1 items unencrypted/.test(exported ?? ''), String(exported));
+    rmSync(plainDir, { recursive: true, force: true });
+
+    // [UNL-3], [PW-4], [PW-6]: when the master password is due, it is compared with the cached R behind the passkey.
+    await a.evaluate(tabA, "document.getElementById('lock').click()");
+    await a.evaluate(tabA, "import('./db.js').then((d) => d.put('meta', 'rootcard', { at: 0 }))");
+    await a.evaluate(tabA, "document.getElementById('unlock').requestSubmit()");
+    const due = await a.waitFor(tabA, "/Enter your master password/.test(document.getElementById('status').textContent) && !document.getElementById('strict-pw').hidden && 'y'", 15000);
+    check('the master password is asked again when due', due === 'y', await text(a, tabA));
+    await a.evaluate(tabA, "(() => { const f = document.getElementById('unlock'); f.password.value = 'a wrong master password'; f.requestSubmit(); })()");
+    const stay = await a.waitFor(tabA, "/Unlock failed/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 30000);
+    check('a wrong master password does not unlock', /not the master password/.test(stay ?? '') && await a.evaluate(tabA, "document.getElementById('open').hidden"), String(stay));
+    await a.evaluate(tabA, `(() => { const f = document.getElementById('unlock'); f.password.value = ${JSON.stringify(master)}; f.requestSubmit(); })()`);
+    const again = await a.waitFor(tabA, "!document.getElementById('open').hidden && 'open'", 30000);
+    const at = await a.evaluate(tabA, "import('./db.js').then((d) => d.get('meta', 'rootcard')).then((c) => c.at)");
+    check('the right master password unlocks and is remembered as typed', again === 'open' && at > 0, `${again} ${at} ${await text(a, tabA)}`);
+
+    const pwServer = process.env.ROOTPASS_TEST_PW_SERVER;
+    if (!pwServer) {
+      console.log('skip - password identity sync: set ROOTPASS_TEST_PW_SERVER to a rootpassd with ROOTPASSD_PASSWORD_ACCOUNTS=1');
+    } else {
+      // [SRV-21]: the first device creates the identity at the server with its own key, without a password.
+      await a.evaluate(tabA, `(() => { const f = document.getElementById('connect'); f.elements.url.value = ${JSON.stringify(pwServer)}; f.requestSubmit(); })()`);
+      const up = await a.waitFor(tabA, "/uploaded|current|failed|could not/.test(document.getElementById('sync-state').textContent) && document.getElementById('sync-state').textContent", 60000);
+      check('a password identity syncs', /uploaded/.test(up ?? ''), up);
+      const shown = await text(a, tabA, 'account-id');
+      check('the vault shows the account id for a new device', shown === account, shown);
+
+      // [ENR-3], [PW-5], [SRV-22]: a second browser joins with the account id and the master password.
+      const join = async (pw, label) => {
+        const b = launch();
+        browsers.push(b);
+        const { id: idB } = await b.send('Extensions.loadUnpacked', { path: ext });
+        const tabB = await b.page(`chrome-extension://${idB}/src/setup.html`);
+        await b.authenticator(tabB);
+        await b.evaluate(tabB, `(() => { const f = document.getElementById('signin');
+          f.querySelector('input[value=password]').click(); f.querySelector('input[value=join]').click();
+          f.account.value = ${JSON.stringify(account.toLowerCase())}; f.master.value = ${JSON.stringify(pw)}; f.label.value = ${JSON.stringify(label)};
+          f.server.value = ${JSON.stringify(pwServer)}; f.requestSubmit(); })()`);
+        const code = await b.waitFor(tabB, "!document.getElementById('join').hidden && document.getElementById('join-code').textContent", 60000);
+        await a.evaluate(tabA, `(() => { document.getElementById('status').textContent = ''; const f = document.getElementById('enroll'); f.elements.code.value = ${JSON.stringify(code)}; f.requestSubmit(); })()`);
+        const seen = await a.waitFor(tabA, "!document.getElementById('enroll-ask').hidden && document.getElementById('enroll-label').textContent");
+        await a.evaluate(tabA, "document.getElementById('enroll-approve').click()");
+        return { b, idB, tabB, code, seen };
+      };
+      const wrong = await join('not the master password', 'Mistyped');
+      const no = await a.waitFor(tabA, "/was added|Could not add/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 30000);
+      check('a device with a mistyped master password is not enrolled', /Could not add the device: The master password typed/.test(no ?? ''), `${wrong.seen} | ${no}`);
+      const second = await join(master, 'Second');
+      check('the approver sees the joining label', second.seen === 'Second', String(second.seen || second.code));
+      const joined = await second.b.waitFor(second.tabB, "/set up with|expired|failed/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 60000);
+      check('the second browser joins the password identity', /set up with 1 store/.test(joined ?? ''), joined);
+      await second.b.send('Page.navigate', { url: `chrome-extension://${second.idB}/src/vault.html` }, second.tabB);
+      await sleep(1500);
+      await second.b.evaluate(second.tabB, "document.getElementById('unlock').requestSubmit()");
+      const items = await second.b.waitFor(second.tabB, "!document.getElementById('open').hidden && [...document.querySelectorAll('#items li button.link')].map((x) => x.textContent).join(',')");
+      check('the second browser reads the items', items === 'Example', items || await text(second.b, second.tabB));
+
+      // [UNL-4], [KIT-5], [SRV-21]: with every device lost, the kit and the master password register a new one.
+      const recoverWith = async (pw) => {
+        const c = launch();
+        browsers.push(c);
+        const { id: idC } = await c.send('Extensions.loadUnpacked', { path: ext });
+        const tabC = await c.page(`chrome-extension://${idC}/src/setup.html`);
+        await c.authenticator(tabC);
+        await c.evaluate(tabC, `(() => { const f = document.getElementById('signin');
+          f.querySelector('input[value=password]').click(); f.querySelector('input[value=recover]').click();
+          f.account.value = ${JSON.stringify(account)}; f.master.value = ${JSON.stringify(pw)}; f.kit.value = ${JSON.stringify(kit)};
+          f.label.value = 'Recovered'; f.server.value = ${JSON.stringify(pwServer)}; f.requestSubmit(); })()`);
+        return c.waitFor(tabC, "/Recovered|failed/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 60000);
+      };
+      const denied = await recoverWith('not the master password');
+      check('the kit without the master password registers nothing', /does not know this account id with this kit/.test(denied ?? ''), denied);
+      const back = await recoverWith(master);
+      check('the kit and the master password recover the store', /^Recovered 1 store/.test(back ?? ''), back);
+      // The server counts sign-ins per address and minute ([SRV-10]) and every browser here has one address: let the
+      // window pass before the next part signs in to the same server.
+      if (process.env.ROOTPASS_TEST_SERVER) await sleep((61 - (Math.floor(Date.now() / 1000) % 60)) * 1000);
+    }
+  }
+
   // Setup and unlock end to end ([RC-1]..[RC-3], [KIT-2], [UNL-1]), against a rootcard host given in the environment.
   const { ROOTPASS_TEST_HOST: host, ROOTPASS_TEST_HANDLE: handle, ROOTPASS_TEST_PASSWORD: password } = process.env;
   if (!host || !handle || !password) {

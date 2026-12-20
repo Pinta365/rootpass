@@ -5,11 +5,29 @@
 <main>
   <header class="brand"><img src="../icons/icon-48.png" alt=""><h1>Set up rootpass</h1></header>
   <form id="signin">
-    <p>Sign in with your rootcard identity. The password is used here only, to read rootpass's half of the key
-      from your rootcard vault.</p>
-    <label>rootcard host <input name="base" type="url" required placeholder="https://id.example.com"></label>
-    <label>Handle <input name="handle" required placeholder="Astra#3F9C"></label>
-    <label>rootcard password <input name="password" type="password" required autocomplete="current-password"></label>
+    <fieldset>
+      <legend>Half of the key comes from</legend>
+      <label><input name="s1" type="radio" value="rootcard" checked> My rootcard identity (recommended)</label>
+      <label><input name="s1" type="radio" value="password"> A master password, without rootcard</label>
+      <p class="sub">This is chosen once, for a new rootpass, and cannot be changed later. Further devices use what the
+        first one chose.</p>
+    </fieldset>
+    <div id="s1-rootcard">
+      <p>Sign in with your rootcard identity. The password is used here only, to read rootpass's half of the key
+        from your rootcard vault.</p>
+      <label>rootcard host <input name="base" type="url" required placeholder="https://id.example.com"></label>
+      <label>Handle <input name="handle" required placeholder="Astra#3F9C"></label>
+      <label>rootcard password <input name="password" type="password" required autocomplete="current-password"></label>
+    </div>
+    <div id="s1-password" hidden>
+      <p class="warn">Nobody can reset a master password, and it cannot be changed later. If you forget it and lose
+        your devices, your stores are gone, emergency kit or not. Use a passphrase of several words. The master password
+        and the emergency kit together open everything, so they must never be kept in the same place.</p>
+      <label id="account-row" hidden>Account id of your rootpass (shown on a device that has it, under Sync, and printed
+        on your emergency kit) <input name="account" autocomplete="off" spellcheck="false" placeholder="U…"></label>
+      <label>Master password (at least 12 characters) <input name="master" type="password" minlength="12" autocomplete="new-password"></label>
+      <label id="confirm-row">Master password again <input name="confirm" type="password" autocomplete="new-password"></label>
+    </div>
     <label>Name of this device <input name="label" required value="Browser"></label>
     <fieldset>
       <label><input name="mode" type="radio" value="new" checked> Start a new rootpass</label>
@@ -19,17 +37,22 @@
       <label id="file-row" hidden>Export file (instead of the server) <input name="file" type="file" accept=".json,application/json"></label>
       <label id="server-row" hidden>Sync server <input name="server" type="url" value="https://pass.56k.guru"></label>
     </fieldset>
-    <label><input name="strict" type="checkbox"> Strict mode: ask for the rootcard password at every unlock</label>
+    <label><input name="strict" type="checkbox"> Strict mode: ask for the <span id="strict-name">rootcard password</span> at every unlock</label>
     <button>Continue</button>
   </form>
   <section id="kit" hidden>
     <h2>Your emergency kit</h2>
-    <p>Write this down or print it, and keep it apart from your rootcard recovery card. With it and your rootcard
+    <p id="kit-text-rootcard">Write this down or print it, and keep it apart from your rootcard recovery card. With it and your rootcard
       password you can recover everything if you lose every device. Nobody else can.</p>
+    <p id="kit-text-password" hidden>Write this down or print it, with the account id below it. With it and your master
+      password you can recover everything if you lose every device. Without the master password it opens nothing.</p>
+    <p id="kit-warn-password" class="warn" hidden><strong>The kit and the master password together open everything.</strong>
+      Keep the kit apart from anything that holds the password (a note, a password hint, another password manager), and
+      never write the password on the kit.</p>
     <pre id="kit-code"></pre>
     <form id="kit-confirm">
-      <label>Type group <span id="g1"></span> <input name="a" required autocomplete="off"></label>
-      <label>Type group <span id="g2"></span> <input name="b" required autocomplete="off"></label>
+      <label class="kit-group">Type group <span id="g1"></span> <input name="a" required autocomplete="off"></label>
+      <label class="kit-group">Type group <span id="g2"></span> <input name="b" required autocomplete="off"></label>
       <button>I have saved it</button>
     </form>
   </section>

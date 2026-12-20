@@ -86,7 +86,7 @@ impl Signal {
         if self.sdp.len() > SDP_LIMIT || self.from != keys.id || self.time < 0 {
             return Err(Error::BAD_FIELD);
         }
-        rootcard::id::check_account_id(&self.account)?;
+        crate::account::check(&self.account)?;
         let sig = keys.sign(&self.input());
         let bytes = canonical(&Value::from(self.unsigned().with("sig", schema::b64(&sig))));
         if bytes.len() > SIGNAL_LIMIT {

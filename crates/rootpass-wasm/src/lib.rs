@@ -120,6 +120,45 @@ impl Device {
             .to_vec())
     }
 
+    /// Sign the registration of the key `auth` for a password identity ([SRV-21], [SRV-22]): `by` is `device` (this
+    /// device's own first registration), `approver` (the device `device` this one approved) or `kit-key` (the kit
+    /// `auth` key, with this device as `device`).
+    #[wasm_bindgen(js_name = signRegister)]
+    pub fn sign_register(
+        &self,
+        by: &str,
+        account: &str,
+        device: &[u8],
+        auth: &[u8],
+        nonce: &[u8],
+        url: &str,
+    ) -> Result<Vec<u8>, JsError> {
+        let by = rootpass::server::Registrar::parse(by).map_err(err)?;
+        if by == rootpass::server::Registrar::Kit {
+            return Err(bad_field());
+        }
+        Ok(self
+            .0
+            .sign(&rootpass::server::register_input(
+                by,
+                account,
+                &arr(device)?,
+                &arr(auth)?,
+                &arr(nonce)?,
+                url,
+            ))
+            .to_vec())
+    }
+
+    /// Sign the request to delete a password identity's data at the server ([SRV-9]).
+    #[wasm_bindgen(js_name = signForget)]
+    pub fn sign_forget(&self, account: &str, nonce: &[u8], url: &str) -> Result<Vec<u8>, JsError> {
+        Ok(self
+            .0
+            .sign(&rootpass::server::forget_input(account, &self.0.id, &arr(nonce)?, url))
+            .to_vec())
+    }
+
     /// A signed signal for direct sync ([PER-1]): `kind` is `offer` or `answer`; returns its canonical JSON bytes.
     #[wasm_bindgen(js_name = signSignal)]
     pub fn sign_signal(
@@ -159,13 +198,7 @@ impl Device {
         weak: bool,
         random: &js_sys::Function,
     ) -> Result<Vec<u8>, JsError> {
-        let d = NewDevice {
-            id: self.0.id,
-            box_public: self.0.box_public,
-            auth_public: self.0.auth_public,
-            label: label.into(),
-            weak,
-        };
+        let d = NewDevice::of(&self.0, account, label, weak).map_err(err)?;
         rootpass::enroll::seal_request(&arr(t)?, account, &d, &mut checked(random)?).map_err(err)
     }
 }
@@ -404,6 +437,73 @@ pub fn kit_generate(random: &js_sys::Function) -> Result<String, JsError> {
 pub fn kit_box(kit: &str, r: &[u8], account: &str) -> Result<Vec<u8>, JsError> {
     let k = rootpass::kit::parse(kit).map_err(err)?;
     Ok(rootpass::kit::kit_box(&k, &*secret32(r)?, account).to_vec())
+}
+
+/// The kit `auth` public key of a password identity for a typed kit code ([KIT-5]). → `bad_key` for an unusable
+/// seed: draw a new kit.
+#[wasm_bindgen(js_name = kitAuth)]
+pub fn kit_auth(kit: &str, r: &[u8], account: &str) -> Result<Vec<u8>, JsError> {
+    let k = rootpass::kit::parse(kit).map_err(err)?;
+    Ok(rootpass::kit::kit_auth(&k, &*secret32(r)?, account)
+        .map_err(err)?
+        .to_vec())
+}
+
+/// Sign, with the kit `auth` key, the registration of a device that recovers with the kit ([SRV-21]).
+#[wasm_bindgen(js_name = kitSignRegister)]
+pub fn kit_sign_register(
+    kit: &str,
+    r: &[u8],
+    account: &str,
+    device: &[u8],
+    auth: &[u8],
+    nonce: &[u8],
+    url: &str,
+) -> Result<Vec<u8>, JsError> {
+    let k = rootpass::kit::parse(kit).map_err(err)?;
+    let m = rootpass::server::register_input(
+        rootpass::server::Registrar::Kit,
+        account,
+        &arr(device)?,
+        &arr(auth)?,
+        &arr(nonce)?,
+        url,
+    );
+    Ok(rootpass::kit::kit_sign(&k, &*secret32(r)?, account, &m)
+        .map_err(err)?
+        .to_vec())
+}
+
+/// Where an identity's first half comes from, by the form of its account id ([S1-2]): `rootcard` or `password`.
+/// → `bad_field`
+#[wasm_bindgen(js_name = accountSource)]
+pub fn account_source(account: &str) -> Result<String, JsError> {
+    Ok(rootpass::account::source(account).map_err(err)?.name().into())
+}
+
+/// A new password identity's account id ([PW-1]).
+#[wasm_bindgen(js_name = accountGenerate)]
+pub fn account_generate(random: &js_sys::Function) -> Result<String, JsError> {
+    Ok(rootpass::account::generate(&mut checked(random)?))
+}
+
+/// A typed password account id in strict form ([PW-1]). → `bad_field`
+#[wasm_bindgen(js_name = accountParse)]
+pub fn account_parse(text: &str) -> Result<String, JsError> {
+    rootpass::account::parse_typed(text).map_err(err)
+}
+
+/// The master password rules ([PW-3]). → `weak_password`
+#[wasm_bindgen(js_name = passwordCheck)]
+pub fn password_check(password: &str) -> Result<(), JsError> {
+    rootpass::seed::check_password(password).map_err(err)
+}
+
+/// `R` of a password identity from its master password ([PW-2]): Argon2id, about a second. → `weak_password`,
+/// `bad_field` for a rootcard account id
+#[wasm_bindgen(js_name = seedFromPassword)]
+pub fn seed_from_password(password: &str, account: &str) -> Result<Vec<u8>, JsError> {
+    Ok(rootpass::seed::from_password(password, account).map_err(err)?.to_vec())
 }
 
 /// A new rootcard half `R` ([RC-3]).

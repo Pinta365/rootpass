@@ -12,10 +12,14 @@ Settled design decisions. The roadmap and open work are the [GitHub issues](http
 | Data | Local-first; a server copy is optional per store |
 | Server copy | Owner's choice per identity (2026-12-19): `copy` (default) or `direct`, where the server keeps no store and the devices sync with each other over WebRTC ([SRV-16], [PER-1]–[PER-4]) |
 | Server | `rootpassd`, run by another operator than the rootcard home; sees ciphertext only |
-| Unlock | rootcard half `R` in `app.rootpass.seed` plus a device half `D` (SPEC §3, §4) |
+| Unlock | A first half `R` plus a device half `D` (SPEC §3, §4). `R` comes from the rootcard vault (`app.rootpass.seed`), the default, or from a master password ([S1-1]) |
+| Master password instead of rootcard | Allowed as an alternative source of `R` (owner, 2026-12-20, #50, [review](reviews/2026-12-20-master-password.md)): chosen once, when the first store is created, and exclusive; `R` is derived with Argon2id and stored nowhere; nothing outside the user's head tests a guess without `D` or the kit ([PW-1]–[PW-7]). Every client knows both kinds ([S1-2]) |
+| Switching between rootcard and a master password | Not in place (2026-12-20): the account id is part of every key, wrap and signature, so the other source is a new identity, and the items move with an export and an import ([S1-1]) |
+| Master password change | Not in this version ([PW-6], #57): a new password is a new `R`, so every device entry and the kit change; it needs a flow of its own |
+| Password identities at a server | Off unless the operator turns them on (`ROOTPASSD_PASSWORD_ACCOUNTS=1`, [SRV-20]) |
 | Everyday unlock | Passkey with WebAuthn PRF in the extension; biometrics or screen lock through Android Keystore |
 | PIN unlock | Deferred until after v1: a 6-digit PIN only holds if a server counts attempts |
-| Emergency kit | Requires rootcard (`K ‖ R`, [KIT-3]) |
+| Emergency kit | Requires the first half: rootcard, or in a password identity the master password (`K ‖ R`, [KIT-3]). The kit alone opens nothing |
 | Feature level | Comparable to Proton Pass (brief, "Funktioner") |
 | License | `MIT OR Apache-2.0` |
 | Roadmap | GitHub issues with labels and milestones (`v1`, `External review`, `v2`), triaged as TRIAGE.md says (owner, 2026-12-19) |

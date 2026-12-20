@@ -7,6 +7,7 @@ import * as db from './db.js';
 import { b64, unb64 } from './device.js';
 import { SyncError, server } from './sync.js';
 import { peers } from './peer.js';
+import { S1_ERRORS, kitSheet } from './s1.js';
 import { canonicalString } from './vendor/rootcard/src/index.js';
 import { qrMatrix, qrSvg } from './qr.js';
 
@@ -17,16 +18,29 @@ const status = (t) => {
 };
 const now = () => Math.floor(Date.now() / 1000);
 
-for (const r of document.querySelectorAll('input[name=mode]')) {
-  r.addEventListener('change', () => {
-    const mode = document.querySelector('input[name=mode]:checked').value;
-    $('server-row').hidden = mode === 'new';
-    $('signin').elements.server.required = mode === 'join';
-    $('kit-row').hidden = mode !== 'recover';
-    $('file-row').hidden = mode !== 'recover';
-    $('signin').elements.kit.required = mode === 'recover';
-  });
+// The form follows the two choices: what to do, and where the first half comes from ([S1-1]).
+function arrange() {
+  const el = $('signin').elements;
+  const mode = el.mode.value;
+  const password = el.s1.value === 'password';
+  $('server-row').hidden = mode === 'new';
+  el.server.required = mode === 'join';
+  $('kit-row').hidden = mode !== 'recover';
+  $('file-row').hidden = mode !== 'recover';
+  el.kit.required = mode === 'recover';
+  $('s1-rootcard').hidden = password;
+  $('s1-password').hidden = !password;
+  for (const n of ['base', 'handle', 'password']) el[n].required = !password;
+  el.master.required = password;
+  // [PW-3]: a new master password is typed twice; an existing identity's is checked by what it opens.
+  $('confirm-row').hidden = mode !== 'new';
+  el.confirm.required = password && mode === 'new';
+  $('account-row').hidden = mode === 'new';
+  el.account.required = password && mode !== 'new';
+  $('strict-name').textContent = password ? 'master password' : 'rootcard password';
 }
+for (const r of document.querySelectorAll('input[name=mode], input[name=s1]')) r.addEventListener('change', arrange);
+arrange();
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -34,10 +48,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * Join an existing rootpass ([ENR-1]–[ENR-3]): register at the server, post an enrollment request to the mailbox of a
  * fresh code, show the code, and wait until a store lists this device.
  */
-async function join(core, api, device, account, label) {
+async function join(core, api, device, account, label, password = false) {
   const t = core.enrollmentCode(random);
   const request = device.enrollmentRequest(t, account, label, false, random);
-  await api.call('PUT', `/mailbox/${b64(core.enrollmentMailbox(t))}`, { msg: b64(request) });
+  // [SRV-22]: a password identity's new device has no session until it is approved, so it posts by the account id.
+  const box = password ? `/accounts/${account}/mailbox/` : '/mailbox/';
+  await api.call('PUT', `${box}${b64(core.enrollmentMailbox(t))}`, { msg: b64(request) });
   const text = core.enrollmentCodeText(t);
   $('join-code').textContent = text;
   // [ENR-2]: the same code as a QR code, its 26 characters without separators.
@@ -49,8 +65,19 @@ async function join(core, api, device, account, label) {
   const deadline = Date.now() + 10 * 60 * 1000;
   let net;
   try {
-    while (Date.now() < deadline) {
+    for (let round = 0; Date.now() < deadline; round++) {
       await sleep(2000);
+      if (!api.signedIn) {
+        // The approver registers this device ([SRV-22]); until then the sign-in is refused. Sign-ins count against
+        // the identity's rate limit ([SRV-10]), which the approver needs too: try only every fourth round.
+        if (round % 4 !== 0) continue;
+        try {
+          await api.login(account, device);
+        } catch (e) {
+          if (e.code === 'unauthorized' || e.code === 'rate_limited') continue;
+          throw e;
+        }
+      }
       const { mode } = await api.call('GET', '/settings');
       if (mode === 'direct') net ??= directPeers(core, api, device, account);
       const copies = mode === 'direct' ? await fromPeers(net, api, device) : await fromServer(api);
@@ -206,12 +233,150 @@ async function recover(core, api, copies, device, account, label, kit, r) {
   return { n, other };
 }
 
+/** Show a new kit and create the first store once the user confirms it ([KIT-2]). */
+function showKit(core, { account, kit, kitBox, device, label, text, check }) {
+  const groups = kit.split('-').slice(1);
+  const pick = () => crypto.getRandomValues(new Uint8Array(1))[0];
+  const [i, j] = [1 + (pick() % 7), 8 + (pick() % 6)];
+  $('kit-code').textContent = text ?? kit;
+  $('g1').textContent = i;
+  $('g2').textContent = j;
+  for (const el of document.querySelectorAll('.kit-group')) {
+    el.hidden = !check;
+    el.querySelector('input').required = check;
+  }
+  $('kit-text-rootcard').hidden = !check;
+  $('kit-text-password').hidden = check;
+  $('kit-warn-password').hidden = check;
+  $('signin').hidden = true;
+  $('kit').hidden = false;
+  status('');
+  $('kit-confirm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const g = new FormData(e.target);
+    if (check && (g.get('a').trim().toUpperCase() !== groups[i - 1] || g.get('b').trim().toUpperCase() !== groups[j - 1])) {
+      status('Those groups do not match. Check what you wrote down.');
+      return;
+    }
+    const store = core.Store.create(account, 'Personal', device, label, false, kitBox, now(), random);
+    const head = store.head();
+    await db.put('heads', JSON.parse(head).store, head);
+    store.free();
+    device.free();
+    $('kit-code').textContent = '';
+    $('kit').hidden = true;
+    status('rootpass is set up. Open it from the toolbar.');
+  }, { once: false });
+}
+
+/**
+ * Set up with a master password instead of rootcard (SPEC §3.1). A new identity confirms the password first
+ * ([PW-3]); joining and recovering need the identity's account id ([PW-1]). Nothing that depends on the password
+ * alone is stored or sent ([PW-4]).
+ */
+async function setUpWithPassword(core, form, f) {
+  let r;
+  const mode = f.get('mode');
+  const label = f.get('label');
+  try {
+    const password = f.get('master');
+    if (mode === 'new' && password !== f.get('confirm')) throw new Error('The two master passwords are not the same.');
+    core.passwordCheck(password); // [PW-3]
+    const account = mode === 'new' ? core.accountGenerate(random) : core.accountParse(f.get('account'));
+    status('Deriving your key from the master password…');
+    await sleep(30); // let the status show: the derivation takes about a second
+    r = core.seedFromPassword(password, account); // [PW-2]
+    form.master.value = '';
+    form.confirm.value = '';
+    status('Creating this device\'s passkey…');
+    const { device, meta } = await setUpDevice({ account, r, label, strict: f.get('strict') });
+    await db.put('meta', 'identity', { account });
+    await db.put('meta', 'rootcard', { at: now() }); // when the master password was last typed ([UNL-3])
+
+    if (mode === 'recover') {
+      const kit = f.get('kit').trim();
+      core.kitBox(kit, r, account); // [KIT-1]: a mistyped kit fails here, before any write
+      const file = f.get('file');
+      let api;
+      let copies;
+      if (file && file.size > 0) {
+        const parsed = JSON.parse(core.exportParse(new Uint8Array(await file.arrayBuffer()), account));
+        copies = parsed.stores.map((x) => ({ head: x.head, epochs: x.epochs, records: x.items }));
+      } else {
+        if (!f.get('server').trim()) throw new Error('Choose the sync server or an export file.');
+        api = server(f.get('server').trim());
+        try {
+          await api.registerWithKit(core, account, device, kit, r); // [SRV-21]
+        } catch (e) {
+          if (e.code === 'unauthorized') throw new Error('The server does not know this account id with this kit and master password.');
+          throw e;
+        }
+        await db.put('meta', 'sync', { url: api.origin, registered: true });
+        await db.put('meta', 'kitauth', { key: b64(core.kitAuth(kit, r, account)), sent: api.origin });
+        const { stores } = await api.call('GET', '/stores');
+        if (stores.length === 0 && (await api.call('GET', '/settings')).mode === 'direct') {
+          throw new Error('The server keeps no copy of your stores (direct sync). Recover from an export file.');
+        }
+        copies = [];
+        for (const { store: sid } of stores) {
+          const remote = await api.call('GET', `/stores/${sid}`);
+          copies.push({ head: remote.head, epochs: remote.epochs, records: remote.records });
+        }
+      }
+      status('Recovering your stores…');
+      const { n, other } = await recover(core, api, copies, device, account, meta.label, kit, r);
+      form.kit.value = '';
+      await api?.logout();
+      device.free();
+      if (n === 0) throw new Error('No store in that copy opens with this kit and master password.');
+      const rest = other ? ` ${other} other store${other === 1 ? ' does' : 's do'} not open with this kit.` : '';
+      status(`Recovered ${n} store${n === 1 ? '' : 's'}.${rest} Open rootpass and remove the lost devices under Devices.`);
+      $('signin').hidden = true;
+      return;
+    }
+
+    if (mode === 'join') {
+      const api = server(f.get('server').trim());
+      await db.put('meta', 'sync', { url: api.origin, registered: true });
+      r.fill(0);
+      const n = await join(core, api, device, account, meta.label, true);
+      await api.logout();
+      device.free();
+      status(`rootpass is set up with ${n} store${n === 1 ? '' : 's'}. Open it from the toolbar.`);
+      return;
+    }
+
+    // [KIT-2], [KIT-5]: the kit with the account id; an unusable kit auth seed means another kit.
+    let kit = core.kitGenerate(random);
+    let auth;
+    for (let n = 0; !auth; n++) {
+      try {
+        auth = b64(core.kitAuth(kit, r, account));
+      } catch (e) {
+        if (e.message !== 'bad_key' || n > 8) throw e;
+        kit = core.kitGenerate(random);
+      }
+    }
+    await db.put('meta', 'kitauth', { key: auth });
+    showKit(core, {
+      account, kit, kitBox: core.kitBox(kit, r, account), device, label: meta.label,
+      text: kitSheet(kit, account), check: false,
+    });
+  } catch (e) {
+    const code = e.code ?? e.message;
+    status(code === 'prf_unsupported' ? PRF_HELP : `Setup failed: ${S1_ERRORS[code] ?? (code === 'not_found' ? 'The server does not know that account id.' : code)}`);
+  } finally {
+    r?.fill(0);
+  }
+}
+
 $('signin').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const f = new FormData(ev.target);
   const core = await loadCore();
   let session;
   let r;
+  if (f.get('s1') === 'password') return setUpWithPassword(core, ev.target, f);
   try {
     status('Signing in to rootcard (this takes a few seconds)…');
     session = await signIn({ base: f.get('base').replace(/\/+$/, ''), handle: f.get('handle'), password: f.get('password') });
@@ -289,31 +454,7 @@ $('signin').addEventListener('submit', async (ev) => {
 
     // [KIT-2]: show the kit once and have two groups retyped before the store exists.
     const kit = core.kitGenerate(random);
-    const kitBox = core.kitBox(kit, r, session.account);
-    const groups = kit.split('-').slice(1);
-    const [i, j] = [1 + (crypto.getRandomValues(new Uint8Array(1))[0] % 7), 8 + (crypto.getRandomValues(new Uint8Array(1))[0] % 6)];
-    $('kit-code').textContent = kit;
-    $('g1').textContent = i;
-    $('g2').textContent = j;
-    $('signin').hidden = true;
-    $('kit').hidden = false;
-    status('');
-    $('kit-confirm').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const g = new FormData(e.target);
-      if (g.get('a').trim().toUpperCase() !== groups[i - 1] || g.get('b').trim().toUpperCase() !== groups[j - 1]) {
-        status('Those groups do not match. Check what you wrote down.');
-        return;
-      }
-      const store = core.Store.create(session.account, 'Personal', device, meta.label, false, kitBox, now(), random);
-      const head = store.head();
-      await db.put('heads', JSON.parse(head).store, head);
-      store.free();
-      device.free();
-      $('kit-code').textContent = '';
-      $('kit').hidden = true;
-      status('rootpass is set up. Open it from the toolbar.');
-    }, { once: false });
+    showKit(core, { account: session.account, kit, kitBox: core.kitBox(kit, r, session.account), device, label: meta.label, check: true });
   } catch (e) {
     status(e.message === 'prf_unsupported' ? PRF_HELP : `Setup failed: ${e.message || e.code}`);
   } finally {

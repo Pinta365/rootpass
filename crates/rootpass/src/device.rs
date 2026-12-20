@@ -33,6 +33,9 @@ pub struct DeviceKeys {
     pub box_public: [u8; 32],
     /// The device's `auth` public key.
     pub auth_public: [u8; 32],
+    /// `pin(R)` of the `R` these keys were derived from, kept in memory only. A password identity's stores carry it in
+    /// their encrypted bodies so that a device with a mistyped password is not enrolled ([PW-5]).
+    pub(crate) seed_pin: Zeroizing<[u8; 32]>,
 }
 
 impl DeviceKeys {
@@ -52,6 +55,7 @@ impl DeviceKeys {
             id,
             box_public: x25519_public(&box_secret),
             auth_public: ed25519_public(&auth_seed),
+            seed_pin: Zeroizing::new(crate::seed::pin(r)),
             box_secret,
             auth_seed,
         })
@@ -71,6 +75,11 @@ impl DeviceKeys {
     /// The X25519 secret for unwrapping.
     pub(crate) fn box_secret(&self) -> &[u8; 32] {
         &self.box_secret
+    }
+
+    /// `pin(R)` for an enrollment request of a password identity ([ENR-3], [PW-5]).
+    pub fn seed_pin(&self) -> &[u8; 32] {
+        &self.seed_pin
     }
 
     /// Sign with the device auth key (server sign-in, [SRV-5]).

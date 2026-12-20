@@ -35,10 +35,13 @@ import guru.k56.rootpass.core.importParse
 import guru.k56.rootpass.core.exportParse
 import guru.k56.rootpass.core.exportPlain
 import guru.k56.rootpass.core.verifyHead
+import guru.k56.rootpass.core.kitAuth
 import guru.k56.rootpass.core.kitBox
 import guru.k56.rootpass.core.kitGenerate
 import guru.k56.rootpass.core.seedCacheOpen
 import guru.k56.rootpass.core.seedCheckPin
+import guru.k56.rootpass.core.seedFromPassword
+import guru.k56.rootpass.core.seedPin
 import guru.k56.rootpass.core.seedToValue
 import guru.k56.rootpass.core.seedFromValue
 
@@ -106,6 +109,9 @@ object Vault {
     fun syncConfig(): JSONObject? = db.get("meta", "sync")?.let(::JSONObject)
 
     fun account(): String? = meta()?.optString("account")
+
+    /** Whether this phone's identity takes its first half from a master password ([S1-2]). */
+    fun isPassword(): Boolean = S1.isPassword(account())
 
     /** Reset the idle timer ([CLI-3]); called on every interaction with rootpass's screens. */
     fun touch() {
@@ -181,10 +187,15 @@ object Vault {
         val meta = meta() ?: throw IllegalStateException("not_set_up")
         if (unlocked || store != null) lock()
         val strict = meta.optBoolean("strict")
+        val pw = S1.isPassword(meta.optString("account"))
         // [RC-6], [UNL-3]: a new instance, a fork, an unconfirmed phone or the interval needs the password.
         // A slow home must not hold the unlock: after a few seconds it counts as offline (only the interval applies).
         val reason = if (strict) {
             null
+        } else if (pw) {
+            // [PW-6], [PW-7]: no instance and no log; only the interval, which keeps the password in the user's memory.
+            val at = db.get("meta", "rootcard")?.let(::JSONObject)?.optLong("at") ?: 0L
+            if (at > 0 && now() - at <= Instance.REENTRY_DAYS * 86400L) null else "interval"
         } else {
             val check = scope.async(Dispatchers.IO) { passwordDue() ?: "" }
             when (val got = withTimeoutOrNull(CHECK_MS) { check.await() }) {
@@ -193,7 +204,7 @@ object Vault {
                 else -> got
             }
         }
-        if (reason != null && password.isNullOrEmpty()) throw PasswordNeeded(reason)
+        if (reason != null && password.isNullOrEmpty()) throw PasswordNeeded(reason, pw)
         val d = DeviceHalf.open(activity, meta.getString("d"), activity.getString(R.string.prompt_unlock))
         withContext(Dispatchers.IO) {
             mutex.withLock {
@@ -204,6 +215,23 @@ object Vault {
                     val account = meta.getString("account")
                     r = if (!strict && reason == null && meta.has("cache")) {
                         seedCacheOpen(d, account, id, unb64(meta.getString("cache")))
+                    } else if (pw) {
+                        // [PW-2]: R from the typed master password. With a cache it must equal the cached R ([PW-4]);
+                        // in strict mode a wrong password shows when the store does not open.
+                        val typed = seedFromPassword(password ?: throw PasswordNeeded("interval", true), account)
+                        if (!strict && meta.has("cache")) {
+                            var c: ByteArray? = null
+                            try {
+                                c = seedCacheOpen(d, account, id, unb64(meta.getString("cache")))
+                                seedCheckPin(typed, seedPin(c))
+                            } catch (_: CoreException) {
+                                typed.wipe()
+                                throw IllegalStateException("wrong_password")
+                            } finally {
+                                c?.wipe()
+                            }
+                        }
+                        typed
                     } else {
                         val s = signIn(password ?: throw PasswordNeeded("unconfirmed"))
                         session = s
@@ -214,9 +242,18 @@ object Vault {
                             restoreSeed(s, meta, d, account, id, confirmRestore)
                         }
                     }
-                    seedCheckPin(r, unb64(meta.getString("pin"))) // [RC-4]
-                    val dev = Device.derive(r, d, account, id)
-                    openStore(dev)
+                    if (!pw) seedCheckPin(r, unb64(meta.getString("pin"))) // [RC-4]
+                    val dev = try {
+                        Device.derive(r, d, account, id).also { openStore(it) }
+                    } catch (e: CoreException) {
+                        // A password identity keeps no pin ([PW-4]): a wrong master password shows here.
+                        if (pw && !password.isNullOrEmpty() && e.code() in setOf("unlock_failed", "bad_key")) {
+                            throw IllegalStateException("wrong_password")
+                        }
+                        throw e
+                    }
+                    // The typed master password was checked against the cached R, or opened the store ([UNL-3]).
+                    if (pw && (strict || reason != null)) db.put("meta", "rootcard", JSONObject().put("at", now()).toString())
                     session?.let { confirm(it, reason, dev) }
                 } finally {
                     session?.close()
@@ -302,6 +339,31 @@ object Vault {
         }
     }
 
+    /**
+     * `R` from the typed secret while unlocked, for a new kit and the unencrypted export. A rootcard identity reads it
+     * from the rootcard vault and checks this phone's pin ([RC-4]); a password identity derives it and checks it against
+     * the open store's body ([PW-2], [PW-4]). The caller erases the result.
+     */
+    private suspend fun secretR(password: String): ByteArray {
+        val meta = meta() ?: throw IllegalStateException("not_set_up")
+        if (S1.isPassword(meta.optString("account"))) {
+            return mutex.withLock { S1.typedR(password, meta.getString("account"), requireOpen().first) }
+        }
+        requireOpen()
+        val s = signIn(password)
+        var r: ByteArray? = null
+        try {
+            r = seedFromValue(s.seedValue() ?: throw SeedMissing(true))
+            seedCheckPin(r, unb64(meta.getString("pin")))
+            return r
+        } catch (e: Exception) {
+            r?.wipe()
+            throw e
+        } finally {
+            s.close()
+        }
+    }
+
     private fun signIn(password: String): RootcardSession {
         val identity = JSONObject(db.get("meta", "identity") ?: throw IllegalStateException("not_set_up"))
         return RootcardSession.signIn(identity.getString("home"), identity.getString("handle"), password)
@@ -382,21 +444,11 @@ object Vault {
     // -- Plaintext export ([EXP-3], [EXP-7]) and an export on a device that holds the store ([EXP-6]) -------------------
 
     /**
-     * A plaintext file for another password manager, only after the rootcard password ([EXP-3]): `R` from the rootcard
-     * vault, checked against this phone's pin ([RC-4]). The caller writes the bytes and erases them.
+     * A plaintext file for another password manager, only after the rootcard or master password ([EXP-3]): see
+     * [secretR]. The caller writes the bytes and erases them.
      */
     suspend fun exportPlain(password: String, format: String): guru.k56.rootpass.core.PlainExport = withContext(Dispatchers.IO) {
-        val meta = meta() ?: throw IllegalStateException("not_set_up")
-        requireOpen()
-        val s = signIn(password)
-        var r: ByteArray? = null
-        try {
-            r = seedFromValue(s.seedValue() ?: throw SeedMissing(true))
-            seedCheckPin(r, unb64(meta.getString("pin")))
-        } finally {
-            r?.wipe()
-            s.close()
-        }
+        secretR(password).wipe()
         mutex.withLock {
             val (st, _, _) = requireOpen()
             val list = JSONArray()
@@ -667,27 +719,34 @@ object Vault {
     // -- New kit and new store key ([KIT-4], [ROT-3]) ------------------------------------------------------------------
 
     /** A new kit while it is shown and confirmed. `box` is confidential ([HED-12]): [wipe] it on cancel. */
-    class NewKit(kit: String, internal val box: ByteArray) : KitCode(kit) {
+    class NewKit(kit: String, internal val box: ByteArray, account: String? = null, internal val auth: String? = null) : KitCode(kit, account) {
         fun wipe() = box.wipe()
     }
 
     /**
-     * Make a new kit ([KIT-4]): `R` comes from the rootcard vault with the password and is checked against this phone's
-     * pin ([RC-4]). Nothing changes until [replaceKit].
+     * Make a new kit ([KIT-4]): `R` comes from the typed rootcard or master password ([secretR]). A password identity's
+     * kit also has an auth key for the server ([KIT-5]). Nothing changes until [replaceKit].
      */
     suspend fun newKit(password: String): NewKit = withContext(Dispatchers.IO) {
-        val meta = meta() ?: throw IllegalStateException("not_set_up")
-        requireOpen()
-        val s = signIn(password)
-        var r: ByteArray? = null
+        val account = account() ?: throw IllegalStateException("not_set_up")
+        val r = secretR(password)
         try {
-            r = seedFromValue(s.seedValue() ?: throw SeedMissing(true))
-            seedCheckPin(r, unb64(meta.getString("pin")))
-            val kit = kitGenerate()
-            NewKit(kit, kitBox(kit, r, meta.getString("account")))
+            var kit = kitGenerate()
+            if (!S1.isPassword(account)) return@withContext NewKit(kit, kitBox(kit, r, account))
+            var auth: String? = null
+            var tries = 0
+            while (auth == null) {
+                try {
+                    auth = b64(kitAuth(kit, r, account))
+                } catch (e: CoreException) {
+                    // An unusable kit auth seed means another kit.
+                    if (e.code() != "bad_key" || tries++ > 8) throw e
+                    kit = kitGenerate()
+                }
+            }
+            NewKit(kit, kitBox(kit, r, account), account, auth)
         } finally {
-            r?.wipe()
-            s.close()
+            r.wipe()
         }
     }
 
@@ -703,6 +762,8 @@ object Vault {
                     val (_, _, sid) = requireOpen()
                     db.put("meta", "kit:$sid", b64(k.box))
                     rotateHere(k.box)
+                    // Sent to the server at the next sign-in ([SRV-22]).
+                    if (k.auth != null) db.put("meta", "kitauth", JSONObject().put("key", k.auth).toString())
                 }
             }
         } finally {
@@ -748,7 +809,34 @@ object Vault {
         if (fresh) a.drop()
         if (!a.signedIn) a.login(account() ?: throw IllegalStateException("not_set_up"), requireOpen().second)
         api = a
+        // Both are tried again with the next session if they fail.
+        runCatching { pushKitAuth(a) }
+        runCatching { registerApproved(a) }
         return a
+    }
+
+    /** [SRV-22]: register the devices this phone approved in a password identity, signed with its own key. */
+    private fun registerApproved(a: SyncServer) {
+        val queue = db.get("meta", "register")?.let(::JSONArray) ?: return
+        val account = account() ?: return
+        if (!S1.isPassword(account)) return
+        val d = requireOpen().second
+        while (queue.length() > 0) {
+            val e = queue.getJSONObject(0)
+            a.registerPassword("approver", account, d, unb64(e.getString("id")), unb64(e.getString("auth")))
+            queue.remove(0)
+            db.put("meta", "register", queue.toString())
+        }
+    }
+
+    /** [SRV-22], [KIT-5]: the kit auth key of a password identity, sent once per server after a sign-in. */
+    private fun pushKitAuth(a: SyncServer) {
+        val ka = db.get("meta", "kitauth")?.let(::JSONObject) ?: return
+        val account = account() ?: return
+        if (!S1.isPassword(account) || ka.optString("sent") == a.origin) return
+        val d = requireOpen().second
+        a.registerPassword("kit-key", account, d, d.id(), unb64(ka.getString("key")))
+        db.put("meta", "kitauth", JSONObject().put("key", ka.getString("key")).put("sent", a.origin).toString())
     }
 
     private fun syncFailed(code: String) = when (code) {
@@ -817,7 +905,11 @@ object Vault {
                     if (e.code == "unauthorized") {
                         api = null
                         db.put("meta", "sync", JSONObject().put("url", cfg.getString("url")).put("registered", false).toString())
-                        "The server no longer knows this phone. Connect again with your rootcard password."
+                        if (isPassword()) {
+                            "The server no longer knows this phone. Add it again from another device, or connect again."
+                        } else {
+                            "The server no longer knows this phone. Connect again with your rootcard password."
+                        }
                     } else if (e.code == "direct") {
                         // [SRV-16]: another device switched the identity to direct sync; the server keeps no copy.
                         db.put("meta", "sync", cfg.put("mode", "direct").toString())
@@ -1085,24 +1177,74 @@ object Vault {
         "merged there"
     }
 
-    /** Register this device at a server with the rootcard password ([SRV-3]), then sync. */
+    /**
+     * Register this device at a server, then sync: with the rootcard password ([SRV-3]), or for a password identity
+     * with the device's own key and no password ([SRV-21]).
+     */
     suspend fun connect(url: String, password: String) {
         withContext(Dispatchers.IO) {
             mutex.withLock {
                 val (_, d, _) = requireOpen()
                 val identity = JSONObject(db.get("meta", "identity") ?: throw IllegalStateException("not_set_up"))
                 val reg = SyncServer(url)
-                val rc = RootcardSession.signIn(identity.getString("home"), identity.getString("handle"), password)
-                try {
-                    reg.register(rc, d)
-                } finally {
-                    rc.close()
+                if (S1.isPassword(identity.optString("account"))) {
+                    try {
+                        reg.registerPassword("device", identity.getString("account"), d)
+                    } catch (e: HttpError) {
+                        if (e.code == "unauthorized") {
+                            throw IllegalStateException(
+                                "This Rootpass already syncs with that server from another device: add this phone from " +
+                                    "that device, or set it up again with the emergency kit.",
+                            )
+                        }
+                        throw e
+                    }
+                    runCatching { pushKitAuth(reg) }
+                } else {
+                    val rc = RootcardSession.signIn(identity.getString("home"), identity.getString("handle"), password)
+                    try {
+                        reg.register(rc, d)
+                    } finally {
+                        rc.close()
+                    }
                 }
                 api = reg
                 db.put("meta", "sync", JSONObject().put("url", reg.origin).put("registered", true).toString())
             }
         }
         runSync()
+    }
+
+    /**
+     * Choose whether the server keeps a copy of the stores (`copy`) or only introduces the devices (`direct`)
+     * ([SRV-16]). Switching to direct first brings this phone up to date, then deletes the server's copy with the head
+     * key's signature ([SRV-9]). → SyncError `not_empty` when the server holds a store this phone does not.
+     */
+    suspend fun setMode(mode: String) {
+        val cfg = syncConfig()?.takeIf { it.optBoolean("registered") } ?: throw IllegalStateException("Turn on sync first.")
+        if (mode != "copy" && mode != "direct") throw IllegalStateException("bad_field")
+        if (mode == cfg.optString("mode", "copy")) return
+        if (mode == "direct") syncOnce() // a failure here stops the switch: the server's copy may hold what this phone lacks
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val (s, _, sid) = requireOpen()
+                val a = serverApi(cfg)
+                if (mode == "direct") {
+                    val stores = a.call("GET", "/stores").getJSONArray("stores")
+                    for (i in 0 until stores.length()) {
+                        val id = stores.getJSONObject(i).getString("store")
+                        if (id != sid) throw SyncError("not_empty")
+                        // Only a copy this phone fully holds is deleted: the sync above must have agreed on this head.
+                        if (canon(a.call("GET", "/stores/$id").getJSONObject("head")) != s.head()) throw SyncError("stale")
+                        val body = JSONObject().put("rev", JSONObject(s.head()).get("rev")).put("sig", b64(s.deleteRequest()))
+                        a.call("POST", "/stores/$id/delete", body.toString())
+                    }
+                }
+                a.call("PUT", "/settings", JSONObject().put("mode", mode).toString())
+                db.put("meta", "sync", (syncConfig() ?: cfg).put("mode", mode).toString())
+            }
+        }
+        scheduleSync(0)
     }
 
     // -- Enrollment of another device ([ENR-3], [ENR-4]) --------------------------------------------------------------
@@ -1114,9 +1256,8 @@ object Vault {
         mutex.withLock {
             val cfg = syncConfig() ?: throw IllegalStateException("Connect a sync server first.")
             val t = enrollmentCodeParse(code)
-            val a = session(cfg, false)
             val msg = try {
-                a.call("GET", "/mailbox/${b64(enrollmentMailbox(t))}").getString("msg")
+                serverApi(cfg).call("GET", "/mailbox/${b64(enrollmentMailbox(t))}").getString("msg")
             } catch (e: HttpError) {
                 if (e.code == "not_found") throw IllegalStateException("No request for that code. Check it, or start again on the new device.")
                 throw e
@@ -1131,8 +1272,27 @@ object Vault {
             mutex.withLock {
                 try {
                     val (s, d, _) = requireOpen()
-                    val label = s.addDevice(p.t, p.request, d.id(), now())
+                    val before = JSONObject(s.body()).getJSONObject("devices").keyList().toSet()
+                    val label = try {
+                        s.addDevice(p.t, p.request, d.id(), now())
+                    } catch (e: CoreException) {
+                        // [PW-5]: the request carries pin(R) of the master password typed on the new device.
+                        if (e.code() == "seed_changed" && isPassword()) {
+                            throw IllegalStateException("The master password typed on the new device is not this Rootpass's. Start again on the new device.")
+                        }
+                        throw e
+                    }
                     commitHead()
+                    val account = account()
+                    if (account != null && S1.isPassword(account)) {
+                        // [SRV-22]: a password identity's new device has no proof of its own; this device registers it, signed.
+                        val devices = JSONObject(s.body()).getJSONObject("devices")
+                        val id = devices.keyList().first { it !in before }
+                        // Queued first, so that a failure here is made good at the next sync.
+                        val queue = db.get("meta", "register")?.let(::JSONArray) ?: JSONArray()
+                        queue.put(JSONObject().put("id", id).put("auth", devices.getJSONObject(id).getString("auth").substringAfter(':')))
+                        db.put("meta", "register", queue.toString())
+                    }
                     label
                 } finally {
                     p.t.wipe()

@@ -5,6 +5,7 @@ import org.json.JSONObject
 import guru.k56.rootpass.core.CoreException
 import guru.k56.rootpass.core.Device
 import guru.k56.rootpass.core.Store
+import guru.k56.rootpass.core.kitSignRegister
 import guru.k56.rootpass.core.verifyHead
 
 class SyncError(code: String) : Exception(code)
@@ -47,6 +48,37 @@ class SyncServer(url: String) : StoreApi {
             .put("proof", proof)
             .put("device", b64(device.id()))
             .put("auth", "ed25519:${b64(device.authPublic())}")
+        token = call("POST", "/register", body.toString()).getString("token")
+    }
+
+    /**
+     * A password identity at the server ([SRV-21], [SRV-22]): signed with this device's auth key. `by` is `device` (the
+     * identity's first device registers itself and gets a session), `approver` (it adds an enrolled device) or
+     * `kit-key` (it sets the kit's auth key, [KIT-5]).
+     */
+    fun registerPassword(by: String, account: String, device: Device, id: ByteArray = device.id(), auth: ByteArray = device.authPublic()) {
+        val challenge = call("POST", "/challenge", JSONObject().put("account", account).toString()).getString("challenge")
+        val sig = b64(device.signRegister(by, account, id, auth, unb64(challenge), origin))
+        val key = "ed25519:${b64(auth)}"
+        when (by) {
+            "device" -> {
+                val body = JSONObject().put("account", account).put("device", b64(id)).put("auth", key).put("by", by)
+                    .put("nonce", challenge).put("sig", sig)
+                token = call("POST", "/register", body.toString()).getString("token")
+            }
+            "approver" -> call("POST", "/devices", JSONObject().put("device", b64(id)).put("auth", key).put("nonce", challenge).put("sig", sig).toString())
+            else -> call("PUT", "/kit", JSONObject().put("auth", key).put("nonce", challenge).put("sig", sig).toString())
+        }
+    }
+
+    /** Register this device with the kit `auth` key, after a kit unlock ([SRV-21], [KIT-5]). */
+    fun registerWithKit(account: String, device: Device, kit: String, r: ByteArray) {
+        val challenge = call("POST", "/challenge", JSONObject().put("account", account).toString()).getString("challenge")
+        val id = device.id()
+        val auth = device.authPublic()
+        val sig = kitSignRegister(kit, r, account, id, auth, unb64(challenge), origin)
+        val body = JSONObject().put("account", account).put("device", b64(id)).put("auth", "ed25519:${b64(auth)}").put("by", "kit")
+            .put("nonce", challenge).put("sig", b64(sig))
         token = call("POST", "/register", body.toString()).getString("token")
     }
 

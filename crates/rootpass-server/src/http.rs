@@ -84,7 +84,10 @@ pub fn route(server: &mut Server, req: &Request, now: i64, random: Random) -> Re
     };
     let method = req.method.as_str();
     // Sign-in endpoints are rate limited per address too ([SRV-10]).
-    if matches!(parts.as_slice(), ["challenge"] | ["register"] | ["login"] | ["forget"]) {
+    if matches!(
+        parts.as_slice(),
+        ["challenge"] | ["register"] | ["login"] | ["forget"] | ["accounts", ..]
+    ) {
         let key = format!("client:{}", req.client);
         if let Err(e) = server.rate(&key, now) {
             return answer(Err(e), false);
@@ -94,6 +97,9 @@ pub fn route(server: &mut Server, req: &Request, now: i64, random: Random) -> Re
         ("POST", ["challenge"]) => Some((body().and_then(|b| server.challenge(&b, now, random)), false)),
         ("POST", ["register"]) => Some((body().and_then(|b| server.register(&b, now, random)), true)),
         ("POST", ["login"]) => Some((body().and_then(|b| server.login(&b, now, random)), false)),
+        ("PUT", ["accounts", a, "mailbox", n]) => {
+            Some((body().and_then(|b| server.put_mailbox_open(a, n, &b, now)), false))
+        }
         _ => None,
     };
     if let Some((r, changes)) = open {
@@ -106,6 +112,8 @@ pub fn route(server: &mut Server, req: &Request, now: i64, random: Random) -> Re
                 (method, parts.as_slice()),
                 ("POST", ["logout" | "forget"])
                     | ("GET", ["devices" | "stores"])
+                    | ("POST", ["devices"])
+                    | ("PUT", ["kit"])
                     | ("POST", ["devices", _, "remove"])
                     | ("GET" | "PUT", ["stores", _] | ["mailbox", _] | ["settings"])
                     | ("GET", ["signals" | "ice"])
@@ -118,6 +126,8 @@ pub fn route(server: &mut Server, req: &Request, now: i64, random: Random) -> Re
     let (r, changes) = match (method, parts.as_slice()) {
         ("POST", ["logout"]) => (Ok(server.logout(&auth)), false),
         ("GET", ["devices"]) => (server.devices(&auth), false),
+        ("POST", ["devices"]) => (body().and_then(|b| server.add_device(&auth, &b, now)), true),
+        ("PUT", ["kit"]) => (body().and_then(|b| server.put_kit(&auth, &b, now)), true),
         ("POST", ["devices", id, "remove"]) => (server.remove_device(&auth, id), true),
         ("GET", ["stores"]) => (server.stores(&auth), false),
         ("GET", ["stores", s]) => (server.get_store(&auth, s), false),

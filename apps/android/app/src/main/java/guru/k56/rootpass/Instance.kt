@@ -23,7 +23,13 @@ object Instance {
     }
 
     /** The message that asks for the password, by reason. */
-    fun message(reason: String): String = when (reason) {
+    fun message(reason: String, password: Boolean = false): String = when {
+        // [PW-6]: a password identity has no instance; only the interval asks.
+        password -> "Enter your master password (asked every $REENTRY_DAYS days)."
+        else -> rootcardMessage(reason)
+    }
+
+    private fun rootcardMessage(reason: String): String = when (reason) {
         "unconfirmed" -> "Enter your rootcard password once to confirm this phone."
         "fork" -> "Your rootcard identity has two different histories. Enter your rootcard password, and check your identity at its home."
         "instance" -> "Your rootcard identity has a new instance (a new home, a restore or a fresh start). Enter your rootcard password to confirm it."
@@ -32,8 +38,8 @@ object Instance {
     }
 }
 
-/** Thrown by an unlock that needs the rootcard password first ([RC-6], [UNL-3]); `reason` is one of [Instance.reason]'s. */
-class PasswordNeeded(val reason: String) : Exception(Instance.message(reason))
+/** Thrown by an unlock that needs the rootcard or master password first ([RC-6], [UNL-3]); `reason` is one of [Instance.reason]'s. */
+class PasswordNeeded(val reason: String, val master: Boolean = false) : Exception(Instance.message(reason, master))
 
 /**
  * The rootcard identity's current instance has no rootpass seed ([RC-5]). `canRestore`: this phone holds `R` and can

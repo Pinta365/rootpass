@@ -33,7 +33,9 @@ export async function setUpDevice({ account, r, label, strict }) {
       if (e.message === 'bad_key') continue; // [DEV-5]: an unusable auth seed, draw a new id
       throw e;
     }
-    const meta = { account, id: b64(id), credentialId: b64(credentialId), pin: b64(core.seedPin(r)), label, strict: !!strict };
+    const meta = { account, id: b64(id), credentialId: b64(credentialId), label, strict: !!strict };
+    // [RC-4]: the pin of a rootcard identity's R. A password identity stores none: it would test guesses ([PW-4]).
+    if (core.accountSource(account) === 'rootcard') meta.pin = b64(core.seedPin(r));
     if (!strict) {
       const iv = crypto.getRandomValues(new Uint8Array(12));
       const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await cacheCipherKey(core, d, account, id), r));
@@ -66,8 +68,23 @@ export async function unlockDevice(readR, { forceR = false, keep } = {}) {
       return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(meta.cache.iv) }, key, unb64(meta.cache.ct)));
     };
     let restore;
+    const password = core.accountSource(meta.account) === 'password';
     if (meta.cache && !meta.strict && !forceR) {
       r = await cached();
+    } else if (password) {
+      // [PW-2]: R from the typed master password. With a cache it must equal the cached R ([PW-4]); in strict mode
+      // a wrong password shows when the store does not open.
+      r = await readR(meta);
+      if (meta.cache && !meta.strict) {
+        const c = await cached();
+        try {
+          core.seedCheckPin(r, core.seedPin(c));
+        } catch {
+          throw new Error('wrong_password');
+        } finally {
+          c.fill(0);
+        }
+      }
     } else {
       try {
         r = await readR(meta);
@@ -80,7 +97,7 @@ export async function unlockDevice(readR, { forceR = false, keep } = {}) {
         restore = true;
       }
     }
-    core.seedCheckPin(r, unb64(meta.pin)); // [RC-4]
+    if (!password) core.seedCheckPin(r, unb64(meta.pin)); // [RC-4]
     keep?.(r, d); // copies for the keeper ([CLI-3]), taken before the halves are erased
     return {
       device: core.Device.derive(r, d, meta.account, id),

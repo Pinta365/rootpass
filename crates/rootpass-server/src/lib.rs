@@ -18,9 +18,11 @@ use rootcard::encoding::{base64url_decode, base64url_decode_fixed, base64url_enc
 use rootcard::json::{Map, Value, canonical, parse_json};
 use rootcard::keys::{KeyType, format_key, parse_key};
 use rootcard::log::{LogOrder, VerifyOptions, compare_logs, verify_log};
+use rootpass::account::Source;
 use rootpass::head::{EpochRecord, Head, check_successor};
 use rootpass::item::ItemRecord;
 use rootpass::keys::StoreId;
+use rootpass::server::Registrar;
 pub use state::Mode;
 pub use state::State;
 use state::{Challenge, Identity, Mailbox, Session, Signal, StoredStore};
@@ -44,6 +46,8 @@ pub const MAX_BODY: usize = 8 * 1024 * 1024;
 pub const RATE_WINDOW: i64 = 60;
 /// See [`RATE_WINDOW`].
 pub const RATE_LIMIT: u32 = 30;
+/// Most devices a password identity registers ([SRV-22]): as many as a head has key entries ([HED-5]).
+pub const MAX_DEVICES: usize = 32;
 
 /// The server's configuration.
 #[derive(Debug, Clone)]
@@ -58,6 +62,8 @@ pub struct Config {
     pub max_bytes: usize,
     /// STUN and TURN servers for direct sync, as WebRTC `RTCIceServer` objects ([SRV-18]).
     pub ice: Vec<Value>,
+    /// Whether password identities may be created here ([SRV-20]). Off unless the operator turns it on.
+    pub password_accounts: bool,
 }
 
 impl Config {
@@ -69,6 +75,7 @@ impl Config {
             max_stores: 16,
             max_bytes: 64 * 1024 * 1024,
             ice: Vec::new(),
+            password_accounts: false,
         }
     }
 }
@@ -247,12 +254,22 @@ impl Server {
         s.rates.retain(|_, (w, _)| *w == window);
     }
 
+    /// The kind of `account`, refusing password identities where the operator has not allowed them ([SRV-20]).
+    /// → `bad_field`, 403 `not_allowed`
+    fn check_kind(&self, account: &str) -> ApiResult<Source> {
+        let source = rootpass::account::source(account)?;
+        if source == Source::Password && !self.config.password_accounts {
+            return Err(ApiError::new(403, "not_allowed"));
+        }
+        Ok(source)
+    }
+
     /// `POST /v0/challenge` ([SRV-3], [SRV-5]).
     pub fn challenge(&mut self, body: &Value, now: i64, random: Random) -> ApiResult<Value> {
         let m = obj(body)?;
         members(m, &["account"])?;
         let account = string(m, "account")?;
-        rootcard::id::check_account_id(account)?;
+        self.check_kind(account)?;
         self.rate(&format!("account:{account}"), now)?;
         let mut c = [0u8; 32];
         random(&mut c);
@@ -313,6 +330,7 @@ impl Server {
             .identities
             .entry(account.clone())
             .or_insert_with(|| Identity {
+                kit: None,
                 log: Vec::new(),
                 instance,
                 devices: BTreeMap::new(),
@@ -352,9 +370,134 @@ impl Server {
         Map::new().with("token", b64(&token)).with("expires", expires).into()
     }
 
-    /// `POST /v0/register` ([SRV-3], [SRV-4]).
+    /// `POST /v0/register` for a password identity ([SRV-21]): its first device, signed by that device's own `auth`
+    /// key, which creates the identity; or a device recovering with the kit, signed by the identity's kit `auth` key
+    /// ([KIT-5]). Nothing in it depends on the master password alone ([PW-4]).
+    fn register_password(&mut self, m: &Map, now: i64, random: Random) -> ApiResult<Value> {
+        members(m, &["account", "device", "auth", "by", "nonce", "sig"])?;
+        let account = string(m, "account")?.to_string();
+        if self.check_kind(&account)? != Source::Password {
+            return Err(BAD_FIELD);
+        }
+        let device = fixed::<16>(string(m, "device")?)?;
+        let auth = parse_key(string(m, "auth")?, KeyType::Ed25519)?;
+        let nonce = fixed::<32>(string(m, "nonce")?)?;
+        let sig = fixed::<64>(string(m, "sig")?)?;
+        let by = match string(m, "by")? {
+            "device" => Registrar::Device,
+            "kit" => Registrar::Kit,
+            _ => return Err(BAD_FIELD),
+        };
+        self.take_challenge(&nonce, &account, now)?;
+        let existing = self.state.identities.get(&account);
+        let key = match (by, existing) {
+            // First come: the id is 128 random bits that the first device made, so there is nothing to take over.
+            (Registrar::Device, None) => auth,
+            (Registrar::Kit, Some(id)) => id.kit.ok_or(UNAUTHORIZED)?,
+            _ => return Err(UNAUTHORIZED),
+        };
+        rootpass::server::verify_register(&key, by, &account, &device, &auth, &nonce, &self.config.origin, &sig)
+            .map_err(|_| UNAUTHORIZED)?;
+        let id = self
+            .state
+            .identities
+            .entry(account.clone())
+            .or_insert_with(|| Identity {
+                log: Vec::new(),
+                instance: [0; 32],
+                devices: Default::default(),
+                stores: Default::default(),
+                mode: Default::default(),
+                kit: None,
+            });
+        if id.devices.len() >= MAX_DEVICES && !id.devices.contains_key(&device) {
+            return Err(ApiError::new(507, "quota"));
+        }
+        id.devices.insert(device, auth);
+        self.touched.insert(account.clone());
+        Ok(self.open_session(&account, device, now, random))
+    }
+
+    /// [SRV-22]: a key is registered for a password identity only with the session's device signing a fresh challenge,
+    /// so that a stolen session token alone cannot add a device or replace the kit key.
+    fn check_signed(
+        &mut self,
+        auth: &Auth,
+        m: &Map,
+        by: Registrar,
+        device: &[u8; 16],
+        key: &[u8; 32],
+        now: i64,
+    ) -> ApiResult<()> {
+        if rootpass::account::source(&auth.account)? != Source::Password {
+            return Err(ApiError::new(403, "not_allowed"));
+        }
+        let nonce = fixed::<32>(string(m, "nonce")?)?;
+        let sig = fixed::<64>(string(m, "sig")?)?;
+        self.take_challenge(&nonce, &auth.account, now)?;
+        let signer = *self.identity(auth)?.devices.get(&auth.device).ok_or(UNAUTHORIZED)?;
+        rootpass::server::verify_register(
+            &signer,
+            by,
+            &auth.account,
+            device,
+            key,
+            &nonce,
+            &self.config.origin,
+            &sig,
+        )
+        .map_err(|_| UNAUTHORIZED)
+    }
+
+    /// `POST /v0/devices` ([SRV-22]): a session registers another device of its password identity, as the approver of
+    /// an enrollment does ([ENR-4]). A rootcard identity's devices register with a proof instead ([SRV-3]).
+    pub fn add_device(&mut self, auth: &Auth, body: &Value, now: i64) -> ApiResult<Value> {
+        let m = obj(body)?;
+        members(m, &["device", "auth", "nonce", "sig"])?;
+        let device = fixed::<16>(string(m, "device")?)?;
+        let key = parse_key(string(m, "auth")?, KeyType::Ed25519)?;
+        self.check_signed(auth, m, Registrar::Approver, &device, &key, now)?;
+        let id = self.identity(auth)?;
+        if id.devices.len() >= MAX_DEVICES && !id.devices.contains_key(&device) {
+            return Err(ApiError::new(507, "quota"));
+        }
+        id.devices.insert(device, key);
+        Ok(Map::new().into())
+    }
+
+    /// `PUT /v0/kit` ([SRV-22], [KIT-5]): a session sets the kit `auth` key of its password identity.
+    pub fn put_kit(&mut self, auth: &Auth, body: &Value, now: i64) -> ApiResult<Value> {
+        let m = obj(body)?;
+        members(m, &["auth", "nonce", "sig"])?;
+        let key = parse_key(string(m, "auth")?, KeyType::Ed25519)?;
+        self.check_signed(auth, m, Registrar::KitKey, &auth.device, &key, now)?;
+        self.identity(auth)?.kit = Some(key);
+        Ok(Map::new().into())
+    }
+
+    /// `PUT /v0/accounts/<account>/mailbox/<name>` ([SRV-8], [SRV-22]): a device of a password identity that is not
+    /// enrolled yet has no session, so it posts its enrollment request by the identity and the mailbox name alone.
+    pub fn put_mailbox_open(&mut self, account: &str, name: &str, body: &Value, now: i64) -> ApiResult<Value> {
+        if rootpass::account::source(account).map_err(|_| NOT_FOUND)? != Source::Password
+            || !self.state.identities.contains_key(account)
+        {
+            return Err(NOT_FOUND);
+        }
+        self.rate(&format!("account:{account}"), now)?;
+        let auth = Auth {
+            account: account.to_string(),
+            device: [0; 16],
+            token_hash: [0; 32],
+        };
+        self.put_mailbox(&auth, name, body, now)
+    }
+
+    /// `POST /v0/register` ([SRV-3], [SRV-4]; [SRV-21] for a password identity).
     pub fn register(&mut self, body: &Value, now: i64, random: Random) -> ApiResult<Value> {
         let m = obj(body)?;
+        if m.get("log").is_none() {
+            return self.register_password(m, now, random);
+        }
         members(m, &["log", "proof", "device", "auth"])?;
         let device = fixed::<16>(string(m, "device")?)?;
         let auth = parse_key(string(m, "auth")?, KeyType::Ed25519)?;
@@ -650,11 +793,23 @@ impl Server {
         }
     }
 
-    /// `POST /v0/forget` ([SRV-9]): needs a session and a fresh rootcard proof.
+    /// `POST /v0/forget` ([SRV-9]): needs a session and a fresh rootcard proof, or for a password identity the
+    /// session's device signing a fresh challenge.
     pub fn forget(&mut self, auth: &Auth, body: &Value, now: i64) -> ApiResult<Value> {
         let m = obj(body)?;
-        members(m, &["log", "proof"])?;
-        let account = self.check_proof(m, now)?;
+        let account = if rootpass::account::source(&auth.account)? == Source::Password {
+            members(m, &["nonce", "sig"])?;
+            let nonce = fixed::<32>(string(m, "nonce")?)?;
+            let sig = fixed::<64>(string(m, "sig")?)?;
+            self.take_challenge(&nonce, &auth.account, now)?;
+            let key = *self.identity(auth)?.devices.get(&auth.device).ok_or(UNAUTHORIZED)?;
+            let input = rootpass::server::forget_input(&auth.account, &auth.device, &nonce, &self.config.origin);
+            rootcard::crypto::ed25519_verify(&key, &input, &sig).map_err(|_| UNAUTHORIZED)?;
+            auth.account.clone()
+        } else {
+            members(m, &["log", "proof"])?;
+            self.check_proof(m, now)?
+        };
         if account != auth.account {
             return Err(UNAUTHORIZED);
         }

@@ -440,6 +440,8 @@ pub struct Body {
     pub items: BTreeMap<String, ItemRef>,
     /// Folders: id → name.
     pub folders: BTreeMap<String, String>,
+    /// `pin(R)` in a password identity's store, absent otherwise ([HED-6], [PW-5]).
+    pub seed: Option<[u8; 32]>,
 }
 
 impl Body {
@@ -483,6 +485,9 @@ impl Body {
             }
             m.insert("folders", f.into());
         }
+        if let Some(s) = &self.seed {
+            m.insert("seed", schema::b64(s));
+        }
         m
     }
 
@@ -490,7 +495,7 @@ impl Body {
     pub fn from_value(v: &Value) -> Result<Body> {
         let m = schema::obj(v)?;
         schema::version(m)?;
-        schema::members(m, &["v", "name", "devices", "items"], &["kit", "folders"])?;
+        schema::members(m, &["v", "name", "devices", "items"], &["kit", "folders", "seed"])?;
         let mut devices = BTreeMap::new();
         for (id, d) in schema::object(m, "devices")?.iter() {
             schema::id16(id)?;
@@ -553,6 +558,10 @@ impl Body {
             kit,
             items,
             folders,
+            seed: match m.get("seed") {
+                None => None,
+                Some(_) => Some(schema::bytes::<32>(m, "seed")?),
+            },
         })
     }
 

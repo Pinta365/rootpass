@@ -53,6 +53,31 @@ export function server(url) {
         log, proof, device: b64(device.id), auth: `ed25519:${b64(device.authPublic)}`,
       }));
     },
+    /**
+     * Register a key for a password identity ([SRV-21], [SRV-22]). `by` is `device` (this device, the identity's
+     * first), `approver` (the device `id` with the key `auth` that this device enrolled) or `kit-key` (the kit `auth`
+     * key); the last two need a session. Nothing here depends on the master password alone ([PW-4]).
+     */
+    async registerPassword(by, account, device, id = device.id, auth = device.authPublic) {
+      const { challenge } = await call('POST', '/challenge', { account });
+      const sig = b64(device.signRegister(by, account, id, auth, unb64(challenge), origin));
+      const key = `ed25519:${b64(auth)}`;
+      if (by === 'device') {
+        ({ token } = await call('POST', '/register', { account, device: b64(id), auth: key, by, nonce: challenge, sig }));
+      } else if (by === 'approver') {
+        await call('POST', '/devices', { device: b64(id), auth: key, nonce: challenge, sig });
+      } else {
+        await call('PUT', '/kit', { auth: key, nonce: challenge, sig });
+      }
+    },
+    /** Register this device with the kit `auth` key, after a kit unlock ([SRV-21], [KIT-5]). */
+    async registerWithKit(core, account, device, kit, r) {
+      const { challenge } = await call('POST', '/challenge', { account });
+      const sig = core.kitSignRegister(kit, r, account, device.id, device.authPublic, unb64(challenge), origin);
+      ({ token } = await call('POST', '/register', {
+        account, device: b64(device.id), auth: `ed25519:${b64(device.authPublic)}`, by: 'kit', nonce: challenge, sig: b64(sig),
+      }));
+    },
     /** Later sign-ins with the device's auth key ([SRV-5]). */
     async login(account, device) {
       const { challenge } = await call('POST', '/challenge', { account });

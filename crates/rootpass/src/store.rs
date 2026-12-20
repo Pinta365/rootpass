@@ -1,6 +1,7 @@
 //! Opening and changing a store: creation, unlock ([HED-8], [UNL-1] step 4, [UNL-4]), items, devices, the kit,
 //! revocation and rotation (§10).
 
+use crate::account::Source;
 use crate::device::DeviceKeys;
 use crate::error::{Error, Result};
 use crate::head::{Body, DeviceInfo, Head, ItemRef, KIT_ID, KeyEntry, KeyKind, Rotation, rotation_input};
@@ -38,6 +39,25 @@ pub struct NewDevice {
     pub label: String,
     /// Without user verification ([DEV-3]).
     pub weak: bool,
+    /// `pin(R)` as the device derived it, in a password identity ([ENR-3], [PW-5]).
+    pub seed: Option<[u8; 32]>,
+}
+
+impl NewDevice {
+    /// The request of the device `keys` for `account`: with its `pin(R)` in a password identity only ([ENR-3]).
+    pub fn of(keys: &DeviceKeys, account: &str, label: &str, weak: bool) -> Result<NewDevice> {
+        Ok(NewDevice {
+            id: keys.id,
+            box_public: keys.box_public,
+            auth_public: keys.auth_public,
+            label: label.to_string(),
+            weak,
+            seed: match crate::account::source(account)? {
+                Source::Password => Some(*keys.seed_pin()),
+                Source::Rootcard => None,
+            },
+        })
+    }
 }
 
 fn b64(b: &[u8]) -> String {
@@ -58,7 +78,7 @@ impl OpenStore {
         now: i64,
         rng: &mut R,
     ) -> Result<Self> {
-        rootcard::id::check_account_id(account)?;
+        let source = crate::account::source(account)?;
         schema::check_label(name)?;
         schema::check_label(label)?;
         let store: StoreId = rng.bytes();
@@ -94,6 +114,10 @@ impl OpenStore {
             kit: kit_box.map(|k| (k, now)),
             items: BTreeMap::new(),
             folders: BTreeMap::new(),
+            seed: match source {
+                Source::Password => Some(*device.seed_pin()),
+                Source::Rootcard => None,
+            },
         };
         let mut head = Head {
             account: account.to_string(),
@@ -157,6 +181,10 @@ impl OpenStore {
         let body = head.open_body(&vk)?;
         if !listed(&body) {
             return Err(Error::UNLOCK_FAILED);
+        }
+        // [HED-6]: `seed` in the stores of a password identity, and only there.
+        if body.seed.is_some() != (crate::account::source(&head.account)? == Source::Password) {
+            return Err(Error::BadBody);
         }
         let keys = head.keys.clone();
         Ok(OpenStore {
@@ -264,6 +292,13 @@ impl OpenStore {
         rng: &mut R,
     ) -> Result<()> {
         schema::check_label(&d.label)?;
+        // [PW-5]: in a password identity the new device derived the same `R` as this store's devices, or its master
+        // password was mistyped.
+        match (&self.body.seed, &d.seed) {
+            (None, None) => {}
+            (Some(a), Some(b)) if rootcard::crypto::ct_eq(a, b) => {}
+            _ => return Err(Error::SeedChanged),
+        }
         let id = b64(&d.id);
         if self.keys.iter().any(|e| e.id == id) || self.keys.len() >= crate::head::MAX_KEYS {
             return Err(Error::BadKeys);

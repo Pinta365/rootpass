@@ -13,6 +13,8 @@ use rootcard::testing::TestRandom;
 use rootcard::vault::{Secret, unlock_vault};
 use rootpass::device::DeviceKeys;
 use rootpass::item::ItemRecord;
+use rootpass::kit;
+use rootpass::server::{self, Registrar};
 use rootpass::store::OpenStore;
 use rootpass_server::http::{Request, route};
 use rootpass_server::{Config, Server, State};
@@ -758,4 +760,164 @@ fn quotas() {
     let path = format!("/v0/stores/{}", base64url_encode(&first.head().store));
     let (_, v) = t.call("GET", &path, Some(&token), None);
     assert_eq!(v.as_object().unwrap().get("head").unwrap(), &stored);
+}
+
+/// A password identity's request to register `auth` for `device`, signed by `sign` ([SRV-21], [SRV-22]).
+fn signed(
+    t: &mut T,
+    by: Registrar,
+    account: &str,
+    device: &[u8; 16],
+    auth: &[u8; 32],
+    sign: impl Fn(&[u8]) -> [u8; 64],
+) -> Map {
+    let nonce = t.challenge(account);
+    let sig = sign(&server::register_input(by, account, device, auth, &nonce, ORIGIN));
+    Map::new()
+        .with("auth", format_key(KeyType::Ed25519, auth))
+        .with("nonce", base64url_encode(&nonce))
+        .with("sig", base64url_encode(&sig))
+}
+
+fn register_password(
+    t: &mut T,
+    by: Registrar,
+    account: &str,
+    dev: &DeviceKeys,
+    sign: impl Fn(&[u8]) -> [u8; 64],
+) -> (u16, Value) {
+    let m = signed(t, by, account, &dev.id, &dev.auth_public, sign)
+        .with("account", account)
+        .with("by", by.name())
+        .with("device", base64url_encode(&dev.id));
+    t.call("POST", "/v0/register", None, Some(m.into()))
+}
+
+/// [SRV-20], [SRV-21], [SRV-22], [SRV-9], [KIT-5]: a password identity is created by its first device, grows through
+/// an enrolled device's signed request or the kit key, and never through a session token or a claim alone.
+#[test]
+fn password_identity() {
+    let mut t = T::new(b"server-password");
+    let account = rootpass::account::generate(&mut t.rng);
+    let (a, r) = device(&mut t.rng, &account);
+    let (b, _) = device(&mut t.rng, &account);
+    let (c, _) = device(&mut t.rng, &account);
+
+    // [SRV-20]: off unless the operator allows it.
+    let body: Value = Map::new().with("account", account.as_str()).into();
+    let (s, v) = t.call("POST", "/v0/challenge", None, Some(body));
+    assert_eq!((s, code(&v)), (403, "not_allowed"));
+    t.server.config.password_accounts = true;
+
+    // An open mailbox exists only for an identity the server knows.
+    let name = base64url_encode(&[7u8; 32]);
+    let open = format!("/v0/accounts/{account}/mailbox/{name}");
+    let msg: Value = Map::new().with("msg", base64url_encode(b"request")).into();
+    assert_eq!(t.call("PUT", &open, None, Some(msg.clone())).0, 404);
+
+    // [SRV-21]: the first device creates the identity; the signature must be its own.
+    assert_eq!(
+        register_password(&mut t, Registrar::Device, &account, &a, |m| b.sign(m)).0,
+        401
+    );
+    let (s, v) = register_password(&mut t, Registrar::Device, &account, &a, |m| a.sign(m));
+    assert_eq!(s, 200);
+    let ta = str_of(&v, "token").to_string();
+    // No second device comes in the same way, and none by the kit before a kit key is set.
+    assert_eq!(
+        register_password(&mut t, Registrar::Device, &account, &b, |m| b.sign(m)).0,
+        401
+    );
+    assert_eq!(
+        register_password(&mut t, Registrar::Kit, &account, &b, |m| b.sign(m)).0,
+        401
+    );
+    // A rootcard proof is not a way in either: the account id is not a rootcard identity's.
+    let who = identity(&mut t.rng);
+    assert_eq!(t.register(&who, &a).0, 200);
+    assert!(!t.server.state.identities[&account].devices.contains_key(&b.id));
+
+    // [SRV-8], [SRV-22]: the applicant posts without a session, the approver reads with one.
+    assert_eq!(t.call("PUT", &open, None, Some(msg)).0, 200);
+    let (s, v) = t.call("GET", &format!("/v0/mailbox/{name}"), Some(&ta), None);
+    assert_eq!((s, str_of(&v, "msg")), (200, base64url_encode(b"request").as_str()));
+
+    // [SRV-22]: a session token alone adds no device; the session's device signs a fresh challenge.
+    let unsigned = signed(&mut t, Registrar::Approver, &account, &b.id, &b.auth_public, |m| {
+        b.sign(m)
+    })
+    .with("device", base64url_encode(&b.id));
+    assert_eq!(t.call("POST", "/v0/devices", Some(&ta), Some(unsigned.into())).0, 401);
+    let wrong_kind = signed(&mut t, Registrar::Device, &account, &b.id, &b.auth_public, |m| {
+        a.sign(m)
+    })
+    .with("device", base64url_encode(&b.id));
+    assert_eq!(t.call("POST", "/v0/devices", Some(&ta), Some(wrong_kind.into())).0, 401);
+    let ok = signed(&mut t, Registrar::Approver, &account, &b.id, &b.auth_public, |m| {
+        a.sign(m)
+    })
+    .with("device", base64url_encode(&b.id));
+    assert_eq!(t.call("POST", "/v0/devices", Some(&ta), Some(ok.into())).0, 200);
+    // The approved device signs in like any other ([SRV-5]).
+    let nonce = t.challenge(&account);
+    let sig = b.sign(&server::login_input(&account, &b.id, &nonce, ORIGIN));
+    let login: Value = Map::new()
+        .with("account", account.as_str())
+        .with("device", base64url_encode(&b.id))
+        .with("nonce", base64url_encode(&nonce))
+        .with("sig", base64url_encode(&sig))
+        .into();
+    assert_eq!(t.call("POST", "/v0/login", None, Some(login)).0, 200);
+
+    // [KIT-5], [SRV-22]: the kit key is set by a signed request, and then registers a device that holds K and R.
+    let k = [9u8; 32];
+    let kit_auth = kit::kit_auth(&k, &r, &account).unwrap();
+    let set = signed(&mut t, Registrar::KitKey, &account, &a.id, &kit_auth, |m| a.sign(m));
+    assert_eq!(t.call("PUT", "/v0/kit", Some(&ta), Some(set.into())).0, 200);
+    let wrong_r = [1u8; 32];
+    let (s, _) = register_password(&mut t, Registrar::Kit, &account, &c, |m| {
+        kit::kit_sign(&k, &wrong_r, &account, m).unwrap()
+    });
+    assert_eq!(s, 401);
+    let (s, v) = register_password(&mut t, Registrar::Kit, &account, &c, |m| {
+        kit::kit_sign(&k, &r, &account, m).unwrap()
+    });
+    assert_eq!(s, 200);
+    let tc = str_of(&v, "token").to_string();
+    assert_eq!(t.call("GET", "/v0/devices", Some(&tc), None).0, 200);
+
+    // The state file keeps the kit key and the three devices.
+    let again = State::from_value(&t.server.state.to_value()).unwrap();
+    assert_eq!(again.identities[&account].kit, Some(kit_auth));
+    assert_eq!(again.identities[&account].devices.len(), 3);
+
+    // A rootcard identity has neither endpoint.
+    let (_, v) = t.register(&who, &a);
+    let tw = str_of(&v, "token").to_string();
+    let m = signed(&mut t, Registrar::Approver, &who.account, &b.id, &b.auth_public, |m| {
+        a.sign(m)
+    })
+    .with("device", base64url_encode(&b.id));
+    assert_eq!(t.call("POST", "/v0/devices", Some(&tw), Some(m.into())).0, 403);
+
+    // [SRV-9]: forgetting needs the session's device to sign a fresh challenge.
+    let nonce = t.challenge(&account);
+    let forget = |sig: [u8; 64]| -> Value {
+        Map::new()
+            .with("nonce", base64url_encode(&nonce))
+            .with("sig", base64url_encode(&sig))
+            .into()
+    };
+    let bad = forget(b.sign(&server::forget_input(&account, &a.id, &nonce, ORIGIN)));
+    assert_eq!(t.call("POST", "/v0/forget", Some(&ta), Some(bad)).0, 401);
+    let nonce = t.challenge(&account);
+    let good: Value = Map::new()
+        .with("nonce", base64url_encode(&nonce))
+        .with(
+            "sig",
+            base64url_encode(&a.sign(&server::forget_input(&account, &a.id, &nonce, ORIGIN))),
+        )
+        .into();
+    assert_eq!(t.call("POST", "/v0/forget", Some(&ta), Some(good)).0, 200);
+    assert!(!t.server.state.identities.contains_key(&account));
 }

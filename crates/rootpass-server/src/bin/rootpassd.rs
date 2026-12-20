@@ -107,8 +107,8 @@ impl Store {
             Store::File(path) => write_atomic(path, &rootcard::json::canonical(&server.state.to_value())),
             Store::Dir(dir) => {
                 for account in touched {
-                    // Only a strict account id (rootcard [ID-3]) ever names a file.
-                    if rootcard::id::check_account_id(&account).is_err() {
+                    // Only a strict account id (rootcard [ID-3], [PW-1]) ever names a file.
+                    if rootpass::account::check(&account).is_err() {
                         continue;
                     }
                     let path = dir.join(format!("{account}.json"));
@@ -261,6 +261,7 @@ fn main() {
             .checked_mul(1024 * 1024)
             .unwrap_or_else(|| fail("ROOTPASSD_MAX_MIB is too large"));
     }
+    config.password_accounts = std::env::var("ROOTPASSD_PASSWORD_ACCOUNTS").is_ok_and(|v| v == "1");
     let trust_proxy = std::env::var("ROOTPASSD_TRUST_PROXY").is_ok_and(|v| v == "1");
     let data = std::env::var_os("ROOTPASSD_DATA").map(|p| Store::open(PathBuf::from(p)));
     let state = data.as_ref().map(Store::load).unwrap_or_default();
