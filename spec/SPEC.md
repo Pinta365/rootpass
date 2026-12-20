@@ -640,7 +640,8 @@ THREAT_MODEL.md AR-P2.
 
 ### 11.4 HTTP binding
 
-- **[SRV-11]** The server has a base URL; every endpoint is under `<base>/v0` and its origin is the `recipient` of
+- **[SRV-11]** The server has a base URL, `https` (a client MAY allow `http` to this machine for development, and
+  follows no redirect); every endpoint is under `<base>/v0` and its origin is the `recipient` of
   rootcard proofs ([SRV-3]) and the `url` of sign-ins ([SRV-5]). Bodies are canonical JSON (rootcard [CJ-1]) of at most
   8 MiB, checked before parsing → `too_large`. Binary values are base64url. Responses carry `Cache-Control: no-store`
   and allow any origin (no cookies: a session is a bearer token).
@@ -697,7 +698,10 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
 - **[SRV-16]** **Mode.** Each identity has a mode at the server, `copy` or `direct` → `bad_field`. In `direct` the
   server refuses head writes → 409 `direct`. A switch to `direct` is accepted only when the identity holds no store →
   409 `not_empty`: the device first deletes each store with a signed delete ([SRV-9]), so that a session alone cannot
-  remove the copy. A switch back to `copy` is always accepted, and devices then upload as in [SRV-6].
+  remove the copy. A switch back to `copy` is always accepted, and devices then upload as in [SRV-6]. A device takes
+  a switch to `direct` that the server reports at once. A switch from `direct` back to `copy` it only offers: it stays
+  `direct` and uploads nothing until the user chooses `copy` on that device, since a server or a session token could
+  otherwise get the stores back unasked.
 - **[SRV-17]** **Signals.** With a session, a device may post an opaque signal of at most 16 KiB to another device
   registered for the identity (not itself) → 404 `not_found`, 413 `too_large`. The server keeps signals in memory only,
   at most 16 per receiving device → 429 `rate_limited`, for 60 seconds, and hands each out once, with the sender's
@@ -719,7 +723,8 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   certificate fingerprint, so a signed description binds the connection to the two devices; the server and a TURN
   relay cannot take part in it. Neither `box` key travels ([HED-12]).
 - **[PER-2]** **Channel.** The devices open one ordered, reliable data channel named `rootpass/1`. Each message is the
-  canonical JSON of a request or a reply, sent in chunks of at most 16 KiB, at most 16 MiB in all → `too_large`. The
+  canonical JSON of a request or a reply, sent in chunks of at most 16 KiB, at most 16 MiB in all → `too_large`; a
+  receiver MAY refuse a message in more than 16 384 chunks → `too_large`. The
   offering device asks and the answering device serves, with the same meaning as the server's endpoints:
   `{"t": "stores"}` → `{stores: [{store, epoch, rev}]}`; `{"t": "get", store}` → `{head, epochs, records}`;
   `{"t": "put", store, head, present, records, epochs?}` → `{rev}`, or an error `{code}`. The answering device treats a
@@ -810,7 +815,11 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
 - **[CLI-5]** **Autofill** fills only after a user action (a click in the client's own UI or a keyboard shortcut), only in
   the top-level frame or a frame of the same origin as the item's address ([ITM-4]) whose ancestor frames are all of
   that origin (never a frame inside another site's frame), only into visible fields, and never on a page whose origin
-  does not match. It never fills a page loaded over http unless the item's address is http.
+  does not match. It never fills a page loaded over http unless the item's address is http. The origin is the
+  document's own: a sandboxed document, whose origin is opaque, is never filled although its URL is the site's. A field
+  is visible when it and every ancestor are rendered (not `display: none`, `visibility: hidden` or `opacity: 0`), it
+  is at least 4 by 4 CSS pixels, its centre lies in the viewport (after scrolling it into view) and the field or its
+  label is the topmost element there.
 - **[CLI-6]** The extension requests the fewest permissions that autofill needs and declares a strict content security
   policy without remote code.
 - **[CLI-7]** Every comparison of secrets is constant-time (rootcard [IMP-4]). Nothing that failed verification is used,
@@ -865,7 +874,8 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
 - **[CLI-11]** **Saving a login (extension).** Without host permissions the extension does not watch forms. When the
   user chooses Save login in the popup for the current tab, it reads, once and in the top frame of that tab's origin,
   the first visible password field that holds a value and the visible text or email field before it. The values wait
-  in the browser's session storage (memory only, extension pages only) for at most five minutes, and the vault page's
+  in the browser's session storage (memory only, extension pages only) for at most five minutes, also when no vault
+  page is unlocked to take them, and are dropped when the screen locks; the vault page's
   editor opens with them: an update of the login for the same origin and username, or a new login for that origin.
   Nothing is saved until the user saves it there.
 - **[CLI-12]** **A stable extension ID.** The extension's passkey ([UNL-1]) and its local storage are bound to its

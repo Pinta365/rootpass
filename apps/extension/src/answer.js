@@ -4,6 +4,13 @@ import { fieldValues, itemMatches, originOf } from './autofill.js';
 import { compare } from './items.js';
 import { totpCode } from './totp.js';
 
+/**
+ * Whether a message comes from this extension's own documents: not a content script (which runs in a web page's tab
+ * and origin), not another extension. The service worker reports no `origin`, so its URL is checked instead.
+ */
+export const ownPage = (sender) => sender.id === chrome.runtime.id
+  && (sender.origin ?? new URL(sender.url ?? 'about:blank').origin) === location.origin;
+
 /** The kinds of question the popup asks. */
 export const ASKS = ['matches', 'secret', 'code', 'others', 'fields'];
 

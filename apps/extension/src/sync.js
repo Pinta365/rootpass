@@ -19,8 +19,19 @@ export class SyncError extends Error {
   }
 }
 
+/** Whether `url` may be a sync server: https, or http on this machine only (development, [SRV-11]). */
+export function serverUrlAllowed(url) {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' || (u.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname));
+  } catch {
+    return false;
+  }
+}
+
 /** A client for one server origin ([SRV-11]). */
 export function server(url) {
+  if (!serverUrlAllowed(url)) throw new SyncError('bad_url');
   const origin = new URL(url).origin;
   if (origin !== url.replace(/\/+$/, '')) throw new SyncError('bad_url');
   let token;
@@ -29,7 +40,8 @@ export function server(url) {
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (token) headers.Authorization = `Bearer ${token}`;
     const res = await fetch(`${origin}/v0${path}`, {
-      method, headers, credentials: 'omit', cache: 'no-store',
+      // A redirect would send the session token and the request to another address: refused, not followed.
+      method, headers, credentials: 'omit', cache: 'no-store', redirect: 'error',
       body: body === undefined ? undefined : canonicalString(body),
     });
     const text = await res.text();

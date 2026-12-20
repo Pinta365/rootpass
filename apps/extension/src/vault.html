@@ -139,6 +139,10 @@
         <label><input type="radio" name="mode" value="direct"> Only on your devices: they sync directly with each other</label>
         <p id="mode-note" class="sub" hidden>Devices sync only while both are unlocked, and the server cannot restore your
           stores. If you lose every device, an export file is your only way back, so export regularly.</p>
+        <p id="mode-offer" class="warn" hidden>The server says your stores are kept on the server again, as when
+          another of your devices switched back. This device keeps syncing directly and uploads nothing until you
+          choose “An encrypted copy on the server” here and save. If you did not switch, save “Only on your devices”
+          to tell the server again.</p>
         <button>Save</button>
       </form>
       <form id="enroll" hidden>

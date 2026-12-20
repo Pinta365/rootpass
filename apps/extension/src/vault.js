@@ -8,7 +8,8 @@ import { compareLogs, fetchLog, signIn } from './rootcard-client.js';
 import { REASONS, REENTRY_DAYS, passwordReason } from './instance.js';
 import { S1_ERRORS, isPassword, kitSheet, secretName, typedR } from './s1.js';
 import { generatePassword } from './generator.js';
-import { ASKS, IDLE_MS, answer } from './answer.js';
+import { ASKS, IDLE_MS, answer, ownPage } from './answer.js';
+import { CLIPBOARD_MS } from './clipboard.js';
 import { SAVE_WAIT_MS, savePlan } from './autofill.js';
 import {
   TYPES, buildItem, inFilter, compare, datesText, customFields, urlLines, isConflict, matches, moveTo, noteIsSecret,
@@ -30,7 +31,6 @@ const status = (t) => {
   $('status').classList.toggle('error', ERROR.test(t));
 };
 const now = () => Math.floor(Date.now() / 1000);
-const CLIPBOARD_MS = 30_000;
 
 let core;
 let device;
@@ -147,9 +147,14 @@ function touch() {
 
 async function copy(value) {
   await navigator.clipboard.writeText(value ?? '');
-  status('Copied. The clipboard is cleared in 30 seconds.');
   clearTimeout(clipboardTimer);
-  clipboardTimer = setTimeout(() => navigator.clipboard.writeText('').catch(() => {}), CLIPBOARD_MS); // [CLI-4]
+  // [CLI-4]: the keeper clears it, since this page cannot without focus or once closed. This page's own timer is only
+  // the fallback for a browser where the keeper does not start.
+  const kept = await keeper({ kind: 'clear-clipboard' }) === true
+    || (await chrome.runtime.sendMessage({ to: 'background', kind: 'keeper' }).catch(() => false)
+      && await keeper({ kind: 'clear-clipboard' }) === true);
+  if (!kept) clipboardTimer = setTimeout(() => navigator.clipboard.writeText('').catch(() => {}), CLIPBOARD_MS);
+  status('Copied. The clipboard is cleared in 30 seconds.');
 }
 
 const button = (text, onClick, cls) => {
@@ -1346,6 +1351,7 @@ async function showSync() {
   const direct = cfg?.mode === 'direct';
   $('mode').elements.mode.value = direct ? 'direct' : 'copy';
   $('mode-note').hidden = !direct;
+  $('mode-offer').hidden = !(direct && cfg?.offered === 'copy');
   syncState(cfg?.registered ? `${direct ? 'directly, introduced by' : 'with'} ${cfg.url}` : '(off)');
 }
 
@@ -1376,13 +1382,22 @@ async function call(cfg, ...args) {
   }
 }
 
-/** Learn the mode from the server, since another device may have changed it ([SRV-16]). */
+/**
+ * Learn the mode from the server, since another device may have changed it ([SRV-16]). A switch to direct is taken at
+ * once: the server keeps less. A switch from direct back to copy would upload the store to the server, so it is only
+ * offered: this device stays direct until the user chooses copy here (review E5).
+ */
 async function refreshMode() {
   const cfg = await db.get('meta', 'sync');
   if (!cfg?.registered || !store) return;
   try {
     const { mode } = await call(cfg, 'GET', '/settings');
-    if (mode !== (cfg.mode ?? 'copy')) await db.put('meta', 'sync', { ...cfg, mode });
+    const { offered, ...rest } = cfg;
+    if (mode === 'copy' && cfg.mode === 'direct') {
+      if (offered !== 'copy') await db.put('meta', 'sync', { ...rest, offered: 'copy' });
+    } else if (mode !== (cfg.mode ?? 'copy') || offered) {
+      await db.put('meta', 'sync', { ...rest, mode });
+    }
   } catch {
     // Offline: keep the last known mode.
   }
@@ -1580,10 +1595,12 @@ async function runSync() {
       await showSync();
       syncState('sign in again with your rootcard password');
     } else if (e.code === 'direct') {
-      // Another device switched to direct sync ([SRV-16]).
+      // Another device switched to direct sync ([SRV-16]). A server that refuses uploads while it reports copy mode
+      // is not asked again at once, which would loop.
       syncing = false;
       await refreshMode();
-      scheduleSync(0);
+      if ((await db.get('meta', 'sync'))?.mode === 'direct') scheduleSync(0);
+      else syncState('failed: the server refuses uploads but says it keeps a copy');
     } else if (e.message === 'not_enrolled') {
       lock('this device was removed on another device');
       status('This device was removed from the store on another device.');
@@ -1608,7 +1625,8 @@ $('mode').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const cfg = await db.get('meta', 'sync');
   const mode = ev.target.elements.mode.value;
-  if (!cfg?.registered || !store || mode === (cfg.mode ?? 'copy')) return;
+  // Choosing direct again while copy is offered tells the server so (it deletes the copy as on any switch to direct).
+  if (!cfg?.registered || !store || (mode === (cfg.mode ?? 'copy') && !cfg.offered)) return;
   try {
     if (mode === 'direct') {
       await runSync();
@@ -1620,7 +1638,8 @@ $('mode').addEventListener('submit', async (ev) => {
       }
     }
     await call(cfg, 'PUT', '/settings', { mode });
-    await db.put('meta', 'sync', { ...cfg, mode });
+    const { offered, ...rest } = cfg;
+    await db.put('meta', 'sync', { ...rest, mode });
     await refreshMode();
     status(mode === 'direct'
       ? 'The server no longer keeps a copy. Your devices sync with each other while unlocked.'
@@ -1967,7 +1986,8 @@ window.addEventListener('pagehide', lock);
 // Autofill requests from the popup ([CLI-5]). Only this extension's own pages may ask (not content scripts or other
 // extensions), and only while a store is unlocked. The keeper answers the same questions once this page is closed.
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
-  if (sender.id !== chrome.runtime.id || sender.origin !== location.origin || sender.tab) return false;
+  // [CLI-3]: the screen lock comes from the service worker, which has no `origin`; ownPage checks its URL.
+  if (!ownPage(sender) || sender.tab) return false;
   if (msg?.to === 'all' && msg.kind === 'lock' && store) {
     lock('locked with the screen');
     status('Locked with the screen.');

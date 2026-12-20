@@ -106,6 +106,161 @@ try {
   }
   check('WebAuthn PRF from an extension page', out.includes('RESULT: PRF works'), out.trim().split('\n').pop());
 
+  // The page functions that fill and read forms ([CLI-5], [CLI-10], [CLI-11], [TOT-2]), on pages served from
+  // 127.0.0.1. Two ports are two origins of one site, so every frame stays in the page's process. Each function runs
+  // in an isolated world, as chrome.scripting runs it.
+  {
+    const { createServer } = await import('node:http');
+    const { fillPage, fillCode, fillFields, capturePage } = await import('../src/autofill.js');
+    const login = '<form><input id=u type=email><input id=p type=password></form>';
+    const pages = {
+      '/login': login,
+      '/form': '<form><input id=h type=text style=display:none><input id=u type=email><input id=p type=password></form>',
+      '/sandboxed': login,
+      '/sandbox-frame': '<iframe sandbox="allow-forms" src="/login"></iframe>',
+      '/framed-shop': '<iframe src="/shop"></iframe>',
+      '/framed-typed': '<iframe src="/typed"></iframe>',
+      '/otp': '<input id=c autocomplete=one-time-code>',
+      '/boxes': [...'abcdef'].map((x) => `<input id=${x} maxlength=1>`).join(''),
+      '/shop': `<form><input id=num autocomplete="cc-number"><input id=hid autocomplete="cc-number" style=display:none>
+        <input id=holder name=cardholder><select id=mm name=exp-month>${Array.from({ length: 12 }, (_, i) => `<option>${String(i + 1).padStart(2, '0')}</option>`).join('')}</select>
+        <input id=yy name=exp-year maxlength=2><input id=cvc name=cvc><input id=mail autocomplete=email><input id=note name=comment>
+        <div style="opacity:0"><input id=tel autocomplete=tel></div></form>`,
+      '/typed': '<form><input id=u type=email value="astra"><input id=h type=password value=hidden style=display:none><input id=p type=password value="n3w-pass"></form>',
+      // [CLI-5] visible: each of these hides the login form in a way the field's own style does not show (E4).
+      '/hidden/opacity': `<div style="opacity:0">${login}</div>`,
+      '/hidden/offscreen': `<div style="position:absolute;left:-9999px">${login}</div>`,
+      '/hidden/clipped': `<div style="height:0;overflow:hidden">${login}</div>`,
+      '/hidden/covered': `${login}<div style="position:fixed;inset:0;background:white"></div>`,
+      '/hidden/tiny': '<style>input { width: 2px; height: 2px; padding: 0; border: 0 }</style>' + login,
+      '/hidden/typed-opacity': '<form><input type=email value=astra><div style="opacity:0"><input type=password value=secret></div></form>',
+      '/below': `<div style="height:3000px"></div>${login}`,
+    };
+    const outer = createServer((req, res) => {
+      res.setHeader('Content-Type', 'text/html');
+      // A document served with a sandbox policy has the site's URL but an opaque origin (E3).
+      if (req.url === '/sandboxed') res.setHeader('Content-Security-Policy', 'sandbox allow-forms');
+      res.end(pages[req.url] ?? '');
+    });
+    const other = createServer((req, res) => {
+      res.setHeader('Content-Type', 'text/html');
+      res.end(`<iframe src="${top}/login"></iframe>`);
+    });
+    await new Promise((r) => outer.listen(0, '127.0.0.1', r));
+    await new Promise((r) => other.listen(0, '127.0.0.1', r));
+    const top = `http://127.0.0.1:${outer.address().port}`;
+    pages['/top'] = `<iframe src="/login"></iframe><iframe src="http://127.0.0.1:${other.address().port}/outer"></iframe>`;
+
+    const open = async (path) => {
+      const s = await page(`${top}${path}`);
+      const { frameTree } = await send('Page.getFrameTree', {}, s);
+      const frames = [];
+      const walk = (t, depth) => { frames.push({ id: t.frame.id, url: t.frame.url, depth }); (t.childFrames ?? []).forEach((c) => walk(c, depth + 1)); };
+      walk(frameTree, 0);
+      const run = async (f, func, ...args) => {
+        const { executionContextId } = await send('Page.createIsolatedWorld', { frameId: f.id }, s);
+        const expression = `(() => { const r = (${func.toString()})(...${JSON.stringify(args)}); return typeof r === 'object' ? JSON.stringify(r) : r; })()`;
+        return (await send('Runtime.evaluate', { expression, contextId: executionContextId, returnByValue: true }, s)).result.value;
+      };
+      const value = (expr) => evaluate(s, expr);
+      return { frames, run, value, inTop: (func, ...args) => run(frames[0], func, ...args) };
+    };
+
+    // [CLI-5]: checks the origin, fills the visible fields.
+    const form = await open('/form');
+    check('fill refuses another origin', await form.inTop(fillPage, 'https://example.com', 'astra', 's3cret') === 'origin');
+    const filled = `${await form.inTop(fillPage, top, 'astra', 's3cret')} ${await form.value("[u.value, p.value, h.value].join(' ')")}`;
+    check('fill fills the visible fields', filled === 'ok astra s3cret ', filled);
+
+    // [CLI-5]: a frame of the page's own origin fills; the same origin inside another origin's frame does not.
+    const framed = await open('/top');
+    const child = framed.frames.find((f) => f.depth === 1 && f.url.endsWith('/login'));
+    const nested = framed.frames.find((f) => f.depth === 2);
+    const results = [await framed.inTop(fillPage, top, 'astra', 's3cret'), child && await framed.run(child, fillPage, top, 'astra', 's3cret'),
+      nested && await framed.run(nested, fillPage, top, 'astra', 's3cret')];
+    check('fill works in a same-origin frame, not inside another origin\'s frame',
+      results.join(' ') === 'no_field ok origin', `${results.join(' ')} (${framed.frames.length} frames)`);
+
+    // E3: a sandboxed document has the site's URL and an opaque origin; nothing is filled or read there.
+    const sandboxed = await open('/sandboxed');
+    const sb = [await sandboxed.inTop(fillPage, top, 'astra', 's3cret'), await sandboxed.inTop(capturePage, top), await sandboxed.inTop(fillCode, top, '123456')];
+    check('nothing is filled in a document sandboxed by its policy', sb.join(' ') === 'origin origin origin', sb.join(' '));
+    // Chrome may put a sandboxed frame in a process of its own: it is then a target of its own.
+    await open('/sandbox-frame');
+    const sbTarget = (await send('Target.getTargets')).targetInfos.find((t) => t.type === 'iframe' && t.url === `${top}/login`);
+    let sbr;
+    if (sbTarget) {
+      const { sessionId: f } = await send('Target.attachToTarget', { targetId: sbTarget.targetId, flatten: true });
+      const { executionContextId } = await send('Page.createIsolatedWorld', { frameId: sbTarget.targetId }, f);
+      sbr = (await send('Runtime.evaluate', { expression: `(${fillPage.toString()})(${JSON.stringify(top)}, 'astra', 's3cret')`, contextId: executionContextId, returnByValue: true }, f)).result.value;
+    }
+    check('nothing is filled in a sandboxed frame of the same site', sbr === 'origin', `${sbr} (${sbTarget ? 'own process' : 'no frame target'})`);
+
+    // [TOT-2]: a single code field, or a row of one-character boxes.
+    const otp = await open('/otp');
+    const one = `${await otp.inTop(fillCode, top, '123456')} ${await otp.value('c.value')}`;
+    check('fill puts a code into the one-time-code field', one === 'ok 123456', one);
+    const boxes = await open('/boxes');
+    const six = `${await boxes.inTop(fillCode, top, '987654')} ${await boxes.value('[a,b,c,d,e,f].map((x) => x.value).join("")')}`;
+    check('fill spreads a code over one-character boxes', six === 'ok 987654', six);
+    check('code fill refuses another origin', await otp.inTop(fillCode, 'https://example.com', '1') === 'origin');
+
+    // [CLI-10]: only https and only the top frame; by autofill token or by name; number and CVC only into their own
+    // fields; nothing into a field hidden by an ancestor.
+    const values = { 'cc-name': 'Ada L', 'cc-number': '4111111111111111', 'cc-csc': '123', 'cc-exp': '03/29', 'cc-exp-month': '03', 'cc-exp-year': '2029', email: 'a@example.com', tel: '+4612345' };
+    const shop = await open('/shop');
+    check('card fill refuses a page that is not https', await shop.inTop(fillFields, top, values) === 'origin');
+    // The https check is the last condition of the first line; drop it to exercise the rest on this http page.
+    const noHttps = { toString: () => fillFields.toString().replace("|| location.protocol !== 'https:'", '') };
+    const card = `${await shop.inTop(noHttps, top, values)} ${await shop.value("[num, hid, holder, mm, yy, cvc, mail, note, tel].map((x) => x.value).join('|')")}`;
+    check('card fill fills by token and name, not hidden or other fields', card === '6 4111111111111111||Ada L|03|29|123|a@example.com||', card);
+    const framedShop = await open('/framed-shop');
+    const inChild = await framedShop.run(framedShop.frames.find((f) => f.depth === 1), noHttps, top, values);
+    check('cards and identities are not filled in a frame, even of the same origin', inChild === 'origin', String(inChild));
+
+    // [CLI-11]: Save login reads the visible fields once, in the top frame only.
+    const typed = await open('/typed');
+    const got = await typed.inTop(capturePage, top);
+    check('Save login reads the visible fields', got === '{"username":"astra","password":"n3w-pass"}', got);
+    check('Save login refuses another origin', await typed.inTop(capturePage, 'https://example.com') === 'origin');
+    const framedTyped = await open('/framed-typed');
+    const capChild = await framedTyped.run(framedTyped.frames.find((f) => f.depth === 1), capturePage, top);
+    check('Save login does not read a frame, even of the same origin', capChild === 'origin', String(capChild));
+
+    // [CLI-5] visible (E4): hidden by an ancestor, moved off screen, clipped, covered or tiny is not visible.
+    const hiddenResults = [];
+    for (const path of ['/hidden/opacity', '/hidden/offscreen', '/hidden/clipped', '/hidden/covered', '/hidden/tiny']) {
+      hiddenResults.push(`${path.split('/')[2]}=${await (await open(path)).inTop(fillPage, top, 'astra', 's3cret')}`);
+    }
+    check('fill skips fields hidden by an ancestor, off screen, clipped, covered or tiny', hiddenResults.every((r) => r.endsWith('=no_field')), hiddenResults.join(' '));
+    const hiddenTyped = await (await open('/hidden/typed-opacity')).inTop(capturePage, top);
+    check('Save login skips a password field hidden by an ancestor', hiddenTyped === 'no_field', String(hiddenTyped));
+    const below = await (await open('/below')).inTop(fillPage, top, 'astra', 's3cret');
+    check('fill reaches a visible form below the fold', below === 'ok', String(below));
+    outer.close();
+    other.close();
+  }
+
+  // [CLI-11], review E6: a captured login waits at most five minutes even when no vault page is unlocked to take it.
+  // The keeper's timer counts from the capture time, so a capture dated almost five minutes ago is dropped within
+  // seconds; a newer one stays.
+  {
+    const wait = (await import('../src/autofill.js')).SAVE_WAIT_MS;
+    const stage = (age) => evaluate(popup, `(async () => { const at = Date.now() - ${age};
+      await chrome.storage.session.set({ save: { origin: 'https://example.com', username: 'astra', password: 'n3w-pass', at } });
+      await chrome.runtime.sendMessage({ to: 'background', kind: 'keeper' });
+      return chrome.runtime.sendMessage({ to: 'keeper', kind: 'save-deadline', at }); })()`);
+    const left = () => evaluate(popup, "chrome.storage.session.get('save').then((x) => !!x.save)");
+    const armed = await stage(wait - 2000);
+    await sleep(4000);
+    const gone = !(await left());
+    check('a captured login is dropped after five minutes without a vault page', armed === true && gone, `${armed} ${gone}`);
+    await stage(0);
+    await evaluate(popup, "chrome.runtime.sendMessage({ to: 'background', kind: 'drop-save' })");
+    check('a newer capture stays until its own deadline', await left() === true);
+    await evaluate(popup, "chrome.storage.session.remove('save')");
+  }
+
   // A password identity (SPEC §3.1), in browsers of its own: no rootcard host is needed. The sync steps need a
   // rootpassd that accepts password identities (ROOTPASSD_PASSWORD_ACCOUNTS=1) at ROOTPASS_TEST_PW_SERVER.
   {
@@ -148,7 +303,7 @@ try {
     const named = await a.evaluate(tabA, "[...document.querySelectorAll('.secret-name')].every((e) => e.textContent === 'master password')");
     check('the vault asks for the master password, not a rootcard password', named === true, String(named));
     await a.evaluate(tabA, `(() => { document.getElementById('new').click(); const f = document.getElementById('editor');
-      f.elements.title.value = 'Example'; f.requestSubmit(); })()`);
+      f.elements.title.value = 'Example'; f.elements.password.value = 'clipboard secret 1'; f.requestSubmit(); })()`);
     await a.waitFor(tabA, "document.querySelectorAll('#items li button.link').length");
 
     // [EXP-3], [PW-4]: the typed master password is checked against the open store.
@@ -178,6 +333,51 @@ try {
     const again = await a.waitFor(tabA, "!document.getElementById('open').hidden && 'open'", 30000);
     const at = await a.evaluate(tabA, "import('./db.js').then((d) => d.get('meta', 'rootcard')).then((c) => c.at)");
     check('the right master password unlocks and is remembered as typed', again === 'open' && at > 0, `${again} ${at} ${await text(a, tabA)}`);
+
+    // [CLI-4]: a copied password is cleared after 30 seconds, also when the vault page has lost focus to the site (the
+    // usual case: copy, switch, paste) and when it has closed. Another extension page reads the clipboard.
+    {
+      await a.send('Browser.grantPermissions', { origin: `chrome-extension://${idA}`, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
+      const copyPassword = async () => {
+        await a.evaluate(tabA, "document.getElementById('status').textContent = ''; document.querySelector('#items li button[title=\"Copy password\"]').click()");
+        await a.waitFor(tabA, "document.getElementById('status').textContent.startsWith('Copied') && 'y'", 10000);
+      };
+      const other = await a.page(`chrome-extension://${idA}/src/prf-check.html`);
+      const clipboard = async () => {
+        await a.send('Page.bringToFront', {}, other);
+        return a.evaluate(other, "navigator.clipboard.readText().catch((e) => 'error ' + e.message)");
+      };
+      await a.send('Page.bringToFront', {}, tabA);
+      await copyPassword();
+      const copied = await clipboard();
+      await sleep(31_000);
+      const after = await clipboard();
+      check('the clipboard is cleared while the vault page is in the background', copied === 'clipboard secret 1' && after === '', `${copied === 'clipboard secret 1'} ${JSON.stringify(after)}`);
+      await a.send('Page.bringToFront', {}, tabA);
+      await copyPassword();
+      const again = await clipboard();
+      await a.send('Page.navigate', { url: 'about:blank' }, tabA);
+      await sleep(31_000);
+      const closed = await clipboard();
+      check('the clipboard is cleared after the vault page closes', again === 'clipboard secret 1' && closed === '', `${again === 'clipboard secret 1'} ${JSON.stringify(closed)}`);
+      await a.send('Target.closeTarget', { targetId: (await a.send('Target.getTargets')).targetInfos.find((t) => t.url.endsWith('prf-check.html')).targetId });
+      await a.send('Page.navigate', { url: `chrome-extension://${idA}/src/vault.html` }, tabA);
+      await sleep(1500);
+      await a.evaluate(tabA, "document.getElementById('unlock').requestSubmit()");
+      await a.waitFor(tabA, "!document.getElementById('open').hidden && 'open'", 30000);
+    }
+
+    // [CLI-3]: an open vault page locks with the screen. The lock comes from the service worker, as on a real screen
+    // lock (background.js), and the worker's sender has no origin.
+    {
+      const sw = (await a.send('Target.getTargets')).targetInfos.find((t) => t.type === 'service_worker' && t.url.startsWith(`chrome-extension://${idA}/`));
+      const { sessionId: bg } = await a.send('Target.attachToTarget', { targetId: sw.targetId, flatten: true });
+      await a.evaluate(bg, "chrome.runtime.sendMessage({ to: 'all', kind: 'lock' }).catch(() => {}); 0");
+      const locked = await a.waitFor(tabA, "document.getElementById('open').hidden && document.getElementById('status').textContent", 10000);
+      check('an open vault page locks with the screen', locked === 'Locked with the screen.', String(locked));
+      await a.evaluate(tabA, "document.getElementById('unlock').requestSubmit()");
+      await a.waitFor(tabA, "!document.getElementById('open').hidden && 'open'", 30000);
+    }
 
     const pwServer = process.env.ROOTPASS_TEST_PW_SERVER;
     if (!pwServer) {
@@ -219,6 +419,33 @@ try {
       await second.b.evaluate(second.tabB, "document.getElementById('unlock').requestSubmit()");
       const items = await second.b.waitFor(second.tabB, "!document.getElementById('open').hidden && [...document.querySelectorAll('#items li button.link')].map((x) => x.textContent).join(',')");
       check('the second browser reads the items', items === 'Example', items || await text(second.b, second.tabB));
+
+      // [SRV-16], review E5: a switch to direct is learnt from the server, a switch back to copy only offered; this
+      // browser uploads nothing until the user chooses copy here.
+      {
+        const { b, tabB } = second;
+        const choose = async (br, t, mode) => {
+          await br.evaluate(t, `(() => { document.getElementById('status').textContent = ''; const f = document.getElementById('mode');
+            document.getElementById('settings-toggle').click(); f.querySelector('input[value=${mode}]').click(); f.requestSubmit(); })()`);
+          return br.waitFor(t, "/server keeps|no longer keeps|Could not/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 30000);
+        };
+        const relock = async (br, t) => {
+          await br.evaluate(t, "document.getElementById('lock').click()");
+          await br.evaluate(t, "document.getElementById('unlock').requestSubmit()");
+          await br.waitFor(t, "!document.getElementById('open').hidden && 'open'", 30000);
+          await sleep(1500);
+        };
+        const mode = (br, t) => br.evaluate(t, "import('./db.js').then((d) => d.get('meta', 'sync')).then((c) => `${c.mode ?? 'copy'}/${c.offered ?? '-'}/${document.getElementById('mode-offer').hidden ? 'quiet' : 'offer'}`)");
+        const toDirect = await choose(a, tabA, 'direct');
+        await relock(b, tabB);
+        check('the other browser learns a switch to direct', /no longer keeps/.test(toDirect ?? '') && await mode(b, tabB) === 'direct/-/quiet', `${toDirect} ${await mode(b, tabB)}`);
+        const toCopy = await choose(b, tabB, 'copy');
+        await relock(a, tabA);
+        const offeredMode = await mode(a, tabA);
+        check('a switch back to copy is only offered', /server keeps an encrypted copy/.test(toCopy ?? '') && offeredMode === 'direct/copy/offer', `${toCopy} ${offeredMode}`);
+        const accepted = await choose(a, tabA, 'copy');
+        check('the user takes the offer on this device', /server keeps an encrypted copy/.test(accepted ?? '') && await mode(a, tabA) === 'copy/-/quiet', `${accepted} ${await mode(a, tabA)}`);
+      }
 
       // [UNL-4], [KIT-5], [SRV-21]: with every device lost, the kit and the master password register a new one.
       const recoverWith = async (pw) => {
@@ -756,79 +983,7 @@ try {
         return [!d.hidden, before, markup, after, again].join(' '); })()`);
       check('the detail view shows markup as text and a secret only when shown', detail === 'true false false true false', detail);
 
-      // The fill function on a login form ([CLI-5]): checks the origin, fills the visible fields.
-      const { fillPage } = await import('../src/autofill.js');
-      const form = await page(`data:text/html,<form><input id=h type=text style=display:none><input id=u type=email><input id=p type=password></form>`);
-      const run = (origin) => evaluate(form, `(${fillPage.toString()})(${JSON.stringify(origin)}, 'astra', 's3cret')`);
-      check('fill refuses another origin', await run('https://example.com') === 'origin');
-      const filled = await evaluate(form, `(${fillPage.toString()})(location.origin, 'astra', 's3cret') + ' ' + u.value + ' ' + p.value + ' ' + h.value`);
-      check('fill fills the visible fields', filled === 'ok astra s3cret ', filled);
-
-      // [CLI-5]: a frame of the page's own origin fills; the same origin inside another origin's frame does not.
-      // Two ports of 127.0.0.1 are two origins of one site, so every frame stays in this page's process.
-      {
-        const { createServer } = await import('node:http');
-        const login = '<form><input type=email><input type=password></form>';
-        const serve = (html) => createServer((req, res) => {
-          res.setHeader('Content-Type', 'text/html');
-          res.end(html(req.url));
-        });
-        let p1;
-        let p2;
-        const one = serve((u) => u === '/top' ? `<iframe src="/login"></iframe><iframe src="http://127.0.0.1:${p2}/outer"></iframe>` : login);
-        const two = serve(() => `<iframe src="http://127.0.0.1:${p1}/login"></iframe>`);
-        await new Promise((r) => one.listen(0, '127.0.0.1', r));
-        await new Promise((r) => two.listen(0, '127.0.0.1', r));
-        p1 = one.address().port;
-        p2 = two.address().port;
-        const framed = await page(`http://127.0.0.1:${p1}/top`);
-        await sleep(500);
-        const { frameTree } = await send('Page.getFrameTree', {}, framed);
-        const frames = [];
-        const walk = (t, depth) => { frames.push({ id: t.frame.id, url: t.frame.url, depth }); (t.childFrames ?? []).forEach((c) => walk(c, depth + 1)); };
-        walk(frameTree, 0);
-        const inFrame = async (f, expr) => {
-          const { executionContextId } = await send('Page.createIsolatedWorld', { frameId: f.id }, framed);
-          return (await send('Runtime.evaluate', { expression: expr, contextId: executionContextId, returnByValue: true }, framed)).result.value;
-        };
-        const top = `http://127.0.0.1:${p1}`;
-        const fill = `(${fillPage.toString()})(${JSON.stringify(top)}, 'astra', 's3cret')`;
-        const child = frames.find((f) => f.depth === 1 && f.url.endsWith('/login'));
-        const nested = frames.find((f) => f.depth === 2);
-        const results = [await inFrame(frames[0], fill), child && await inFrame(child, fill), nested && await inFrame(nested, fill)];
-        check('fill works in a same-origin frame, not inside another origin\'s frame',
-          results.join(' ') === 'no_field ok origin', `${results.join(' ')} (${frames.length} frames)`);
-        one.close();
-        two.close();
-      }
-
-      // One-time codes ([TOT-2]): a single code field, or a row of one-character boxes.
-      const { fillCode, fillFields } = await import('../src/autofill.js');
-      const otp = await page(`data:text/html,<input id=c autocomplete=one-time-code>`);
-      const one = await evaluate(otp, `(${fillCode.toString()})(location.origin, '123456') + ' ' + c.value`);
-      check('fill puts a code into the one-time-code field', one === 'ok 123456', one);
-      const boxes = await page(`data:text/html,${[...'abcdef'].map((x) => `<input id=${x} maxlength=1>`).join('')}`);
-      const six = await evaluate(boxes, `(${fillCode.toString()})(location.origin, '987654') + ' ' + [a,b,c,d,e,f].map((x) => x.value).join('')`);
-      check('fill spreads a code over one-character boxes', six === 'ok 987654', six);
-      check('code fill refuses another origin', await evaluate(otp, `(${fillCode.toString()})('https://example.com', '1')`) === 'origin');
-
-      // Cards ([CLI-10]): only https; by autofill token or by name; number and CVC only into their own fields.
-      const shop = await page(`data:text/html,<form><input id=num autocomplete="cc-number"><input id=hid autocomplete="cc-number" style=display:none>
-        <input id=holder name=cardholder><select id=mm name=exp-month>${Array.from({ length: 12 }, (_, i) => `<option>${String(i + 1).padStart(2, '0')}</option>`).join('')}</select>
-        <input id=yy name=exp-year maxlength=2><input id=cvc name=cvc><input id=mail autocomplete=email><input id=note name=comment></form>`);
-      const values = { 'cc-name': 'Ada L', 'cc-number': '4111111111111111', 'cc-csc': '123', 'cc-exp': '03/29', 'cc-exp-month': '03', 'cc-exp-year': '2029' };
-      check('card fill refuses a page that is not https', await evaluate(shop, `(${fillFields.toString()})(location.origin, ${JSON.stringify(values)})`) === 'origin');
-      // The https check is the first line; drop it to exercise the rest on this data: page.
-      const body = fillFields.toString().replace("|| location.protocol !== 'https:'", '');
-      const card = await evaluate(shop, `(${body})(location.origin, ${JSON.stringify(values)}) + ' ' + [num, hid, holder, mm, yy, cvc, mail, note].map((x) => x.value).join('|')`);
-      check('card fill fills by token and name, not hidden or other fields', card === '5 4111111111111111||Ada L|03|29|123||', card);
-
-      // [CLI-11]: Save login reads the typed values once; the vault's editor opens with them, nothing is saved yet.
-      const { capturePage } = await import('../src/autofill.js');
-      const typed = await page(`data:text/html,<form><input id=u type=email value="astra"><input id=h type=password value=hidden style=display:none><input id=p type=password value="n3w-pass"></form>`);
-      const got = await evaluate(typed, `JSON.stringify((${capturePage.toString()})(location.origin))`);
-      check('Save login reads the visible fields', got === '{"username":"astra","password":"n3w-pass"}', got);
-      check('Save login refuses another origin', await evaluate(typed, `(${capturePage.toString()})('https://example.com')`) === 'origin');
+      // [CLI-11]: the vault's editor opens with a captured login; nothing is saved yet.
       const offered = async (origin, username) => {
         await evaluate(tab, `(() => { document.getElementById('cancel').click(); document.getElementById('status').textContent = '';
           chrome.storage.session.set({ save: { origin: ${JSON.stringify(origin)}, username: ${JSON.stringify(username)}, password: 'n3w-pass', at: Date.now() } }); })()`);

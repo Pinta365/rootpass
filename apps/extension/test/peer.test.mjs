@@ -82,3 +82,16 @@ test('a message over 16 MiB is refused', async () => {
   const la = link(a, async () => ({}));
   assert.throws(() => la.ask({ s: 'x'.repeat(16 * 1024 * 1024) }), (e) => e.code === 'too_large');
 });
+
+test('a message in too many chunks is refused, so empty frames cannot grow the buffer (review E7)', async () => {
+  const [a, b] = pair();
+  const la = link(a, async () => ({}));
+  link(b, async () => new Promise(() => {}));
+  const waiting = la.ask({ t: 'stores' });
+  let closed = false;
+  a.addEventListener('close', () => { closed = true; });
+  // The other side sends continuation frames without payload, then would never finish the message.
+  for (let i = 0; i < 16 * 1024 + 1; i++) a.dispatchEvent(Object.assign(new Event('message'), { data: new Uint8Array([1]).buffer }));
+  assert.equal(closed, true);
+  await assert.rejects(waiting, (e) => e.code === 'too_large' || e.code === 'closed');
+});

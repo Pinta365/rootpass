@@ -1,15 +1,20 @@
 // The keeper: an offscreen document that keeps this device unlocked for autofill after the vault page closes ([CLI-3],
 // [CLI-5]). The vault page hands it the two halves `R` and `D` once it has unlocked; the keeper derives the device keys
 // and drops the halves. It answers the popup from the store as the vault page last saved it in IndexedDB, and locks
-// after IDLE_MS without use, when the vault page locks, and when the screen locks. The service worker holds nothing.
+// after IDLE_MS without use, when the vault page locks, and when the screen locks. It also clears the clipboard after the
+// vault page copies a secret ([CLI-4]), locked or not. The service worker holds nothing.
 import { loadCore } from './core.js';
 import * as db from './db.js';
 import { b64, unb64 } from './device.js';
-import { ASKS, IDLE_MS, answer } from './answer.js';
+import { ASKS, IDLE_MS, answer, ownPage } from './answer.js';
+import { CLIPBOARD_MS, clearClipboard } from './clipboard.js';
+import { SAVE_WAIT_MS } from './autofill.js';
 
 let core;
 let device;
 let idle;
+let clipboard;
+let saveDeadline;
 
 function lock() {
   device?.free();
@@ -42,9 +47,6 @@ async function withItems(f) {
 }
 
 const vaultPage = chrome.runtime.getURL('src/vault.html');
-// This extension's own documents only: not a content script (which runs in a web page's tab and origin), not another
-// extension. The service worker reports no `origin`, so its URL is checked instead.
-const ownPage = (sender) => sender.id === chrome.runtime.id && (sender.origin ?? new URL(sender.url ?? 'about:blank').origin) === location.origin;
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (!ownPage(sender)) return false;
@@ -74,6 +76,22 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       }
     })();
     return true;
+  }
+  // [CLI-4]: a new copy restarts the interval; locking does not stop it.
+  if (msg.kind === 'clear-clipboard' && sender.url?.split(/[?#]/)[0] === vaultPage) {
+    clearTimeout(clipboard);
+    clipboard = setTimeout(clearClipboard, CLIPBOARD_MS);
+    reply(true);
+    return false;
+  }
+  // [CLI-11]: a captured login waits at most SAVE_WAIT_MS from its capture time `at`; then the service worker drops it
+  // (this document cannot reach the extension's storage).
+  if (msg.kind === 'save-deadline' && Number.isFinite(msg.at)) {
+    clearTimeout(saveDeadline);
+    const left = Math.min(Math.max(msg.at + SAVE_WAIT_MS - Date.now(), 0), SAVE_WAIT_MS);
+    saveDeadline = setTimeout(() => chrome.runtime.sendMessage({ to: 'background', kind: 'drop-save' }).catch(() => {}), left);
+    reply(true);
+    return false;
   }
   if (msg.kind === 'lock') {
     lock();
