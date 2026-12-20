@@ -241,6 +241,26 @@ try {
     other.close();
   }
 
+  // [CLI-11], review E6: a captured login waits at most five minutes even when no vault page is unlocked to take it.
+  // The keeper's timer counts from the capture time, so a capture dated almost five minutes ago is dropped within
+  // seconds; a newer one stays.
+  {
+    const wait = (await import('../src/autofill.js')).SAVE_WAIT_MS;
+    const stage = (age) => evaluate(popup, `(async () => { const at = Date.now() - ${age};
+      await chrome.storage.session.set({ save: { origin: 'https://example.com', username: 'astra', password: 'n3w-pass', at } });
+      await chrome.runtime.sendMessage({ to: 'background', kind: 'keeper' });
+      return chrome.runtime.sendMessage({ to: 'keeper', kind: 'save-deadline', at }); })()`);
+    const left = () => evaluate(popup, "chrome.storage.session.get('save').then((x) => !!x.save)");
+    const armed = await stage(wait - 2000);
+    await sleep(4000);
+    const gone = !(await left());
+    check('a captured login is dropped after five minutes without a vault page', armed === true && gone, `${armed} ${gone}`);
+    await stage(0);
+    await evaluate(popup, "chrome.runtime.sendMessage({ to: 'background', kind: 'drop-save' })");
+    check('a newer capture stays until its own deadline', await left() === true);
+    await evaluate(popup, "chrome.storage.session.remove('save')");
+  }
+
   // A password identity (SPEC §3.1), in browsers of its own: no rootcard host is needed. The sync steps need a
   // rootpassd that accepts password identities (ROOTPASSD_PASSWORD_ACCOUNTS=1) at ROOTPASS_TEST_PW_SERVER.
   {

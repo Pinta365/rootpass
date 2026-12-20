@@ -72,7 +72,11 @@ try {
           status.textContent = got === 'no_field' ? 'Type the password on the page first, then save.' : 'The page changed. Try again.';
           return;
         }
-        await chrome.storage.session.set({ save: { origin, username: got.username, password: got.password, at: Date.now() } });
+        const at = Date.now();
+        await chrome.storage.session.set({ save: { origin, username: got.username, password: got.password, at } });
+        // The keeper's timer drops it after SAVE_WAIT_MS if no unlocked vault page took it.
+        await chrome.runtime.sendMessage({ to: 'background', kind: 'keeper' }).catch(() => {});
+        await chrome.runtime.sendMessage({ to: 'keeper', kind: 'save-deadline', at }).catch(() => {});
         // An open vault page takes it at once; otherwise a new one does after unlock.
         await openVault();
         window.close();

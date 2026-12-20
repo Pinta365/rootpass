@@ -8,11 +8,13 @@ import * as db from './db.js';
 import { b64, unb64 } from './device.js';
 import { ASKS, IDLE_MS, answer, ownPage } from './answer.js';
 import { CLIPBOARD_MS, clearClipboard } from './clipboard.js';
+import { SAVE_WAIT_MS } from './autofill.js';
 
 let core;
 let device;
 let idle;
 let clipboard;
+let saveDeadline;
 
 function lock() {
   device?.free();
@@ -79,6 +81,15 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (msg.kind === 'clear-clipboard' && sender.url?.split(/[?#]/)[0] === vaultPage) {
     clearTimeout(clipboard);
     clipboard = setTimeout(clearClipboard, CLIPBOARD_MS);
+    reply(true);
+    return false;
+  }
+  // [CLI-11]: a captured login waits at most SAVE_WAIT_MS from its capture time `at`; then the service worker drops it
+  // (this document cannot reach the extension's storage).
+  if (msg.kind === 'save-deadline' && Number.isFinite(msg.at)) {
+    clearTimeout(saveDeadline);
+    const left = Math.min(Math.max(msg.at + SAVE_WAIT_MS - Date.now(), 0), SAVE_WAIT_MS);
+    saveDeadline = setTimeout(() => chrome.runtime.sendMessage({ to: 'background', kind: 'drop-save' }).catch(() => {}), left);
     reply(true);
     return false;
   }

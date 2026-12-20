@@ -864,7 +864,8 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
 - **[CLI-11]** **Saving a login (extension).** Without host permissions the extension does not watch forms. When the
   user chooses Save login in the popup for the current tab, it reads, once and in the top frame of that tab's origin,
   the first visible password field that holds a value and the visible text or email field before it. The values wait
-  in the browser's session storage (memory only, extension pages only) for at most five minutes, and the vault page's
+  in the browser's session storage (memory only, extension pages only) for at most five minutes, also when no vault
+  page is unlocked to take them, and are dropped when the screen locks; the vault page's
   editor opens with them: an update of the login for the same origin and username, or a new login for that origin.
   Nothing is saved until the user saves it there.
 - **[CLI-12]** **A stable extension ID.** The extension's passkey ([UNL-1]) and its local storage are bound to its

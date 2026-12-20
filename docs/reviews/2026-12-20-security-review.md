@@ -6,7 +6,7 @@
 | Subject | The whole repository at commit `1fe640b` (version 0.3.1): the core, the bindings, `rootpassd`, the extension, the Android app, CI and release workflows |
 | Read against | [SPEC.md](../../spec/SPEC.md), [THREAT_MODEL.md](../THREAT_MODEL.md), [DECISIONS.md](../DECISIONS.md), [ARCHITECTURE.md](../ARCHITECTURE.md) and [REVIEW.md](../REVIEW.md) at the same commit; the `rootcard` crate 0.3.6 as vendored by Cargo |
 | Reviewer | **Claude Fable 5.2**, an AI model by Anthropic, asked by the owner. This is an AI review: every part of it (plan, reading, tests, this text) was done by the model, and no human has checked the findings |
-| Status | SY1 and A1 are fixed in the change that adds this report, at the owner's request; each says how. Fixed since: A2, E1, E2, E3, E4, E5 (extension). Everything else is open. File and line references are to `1fe640b` |
+| Status | SY1 and A1 are fixed in the change that adds this report, at the owner's request; each says how. Fixed since: A2, E1, E2, E3, E4, E5 (extension), E6. Everything else is open. File and line references are to `1fe640b` |
 | Kind | Internal code and design review. It does not replace the external review ([#4](https://github.com/rootcard/rootpass/issues/4)), and it is not evidence that rootpass is safe to use |
 
 ## Verdict
@@ -95,7 +95,7 @@ Severity is judged against the threat model, not against a generic scale:
 | E3 | low | extension | The origin check passes sandboxed documents, and fills are not limited to the top frame | fixed ([#66](https://github.com/rootcard/rootpass/issues/66)) |
 | E4 | low | extension | "Visible" looks at the field's own style only | fixed ([#66](https://github.com/rootcard/rootpass/issues/66)) |
 | E5 | low | extension | The server can move an identity from direct mode back to copy mode unnoticed | fixed ([#66](https://github.com/rootcard/rootpass/issues/66)); Android [#79](https://github.com/rootcard/rootpass/issues/79) |
-| E6 | low | extension | A captured login waits in session storage with no deadline of its own | open |
+| E6 | low | extension | A captured login waits in session storage with no deadline of its own | fixed ([#66](https://github.com/rootcard/rootpass/issues/66)) |
 | A4 | low | Android | Cards and identities are offered to any app and on http pages | open |
 | A5 | low | Android | The confirmation screens have no protection against overlays | open |
 | A6 | low | Android | Responses from the server and the home have no size limit | open |
@@ -528,6 +528,12 @@ when an unlocked vault page reads it, and checks the five minutes then. If no va
 the browser exits. T-P25 says "at most five minutes".
 
 *Recommendation:* remove it by a timer in the keeper or an alarm, and at lock.
+
+*Status: fixed* ([#66](https://github.com/rootcard/rootpass/issues/66)). After a capture the popup starts the keeper
+and gives it the capture time; the keeper's timer asks the service worker to drop the login five minutes after it,
+unless a newer capture replaced it (the keeper cannot reach storage, and an alarm would need a new permission). The
+service worker also drops it when the screen locks. Regression test in `test/browser.mjs` without any vault page: a
+capture dated almost five minutes ago is gone seconds later, and a newer one stays.
 
 #### E7. Smaller observations (info)
 
