@@ -38,6 +38,18 @@ change touches nothing but `apps/extension/`, `docs/`, `packages/`, `fuzz/` or t
 The APK is `app/build/outputs/apk/debug/app-debug.apk`. CI builds the same and uploads it as the artifact
 `rootpass-android-debug` on every push to main.
 
+**Dependency verification** (review CI2): Gradle checks every plugin and library it downloads against the SHA-256
+in `gradle/verification-metadata.xml` and refuses one that differs or is not listed. After changing a version in
+`gradle/libs.versions.toml` or the build files, regenerate the entries with the tasks CI runs, then review the diff:
+
+```bash
+./gradlew --write-verification-metadata sha256 testDebugUnitTest lintDebug assembleDebug lintRelease bundleRelease assembleRelease
+./gradlew -Pe2e --write-verification-metadata sha256 assembleE2e assembleE2eAndroidTest
+```
+
+Gradle writes only the files of the machine it runs on; `aapt2` has one per system, and its macOS and Windows entries
+were added by hand from Google's Maven repository. Update them with the version.
+
 ## Install a test build
 
 1. Open the newest successful CI run on main (Actions → CI), download `rootpass-android-debug` and unzip it.
