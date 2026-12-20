@@ -20,11 +20,13 @@ class KitTest {
     @Test
     fun groupsMustMatch() {
         val k = KitCode("RP1-AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG-HHHH-JJJJ-KKKK-MMMM-NNNN-PPPP-QQQQ")
-        assertTrue(k.first in 1..7 && k.second in 8..13)
-        val groups = k.kit.split("-").drop(1)
+        assertTrue(k.first in 2..8 && k.second in 9..14)
+        val groups = k.kit.split("-")
         assertTrue(k.matches(" ${groups[k.first - 1].lowercase()} ", groups[k.second - 1]))
         assertFalse(k.matches(groups[k.second - 1], groups[k.first - 1]))
         assertFalse(k.matches("", ""))
+        // Numbered as written: group 1 is the RP1 prefix and never asked.
+        assertFalse(k.matches("RP1", groups[k.second - 1]))
     }
 
     @Test

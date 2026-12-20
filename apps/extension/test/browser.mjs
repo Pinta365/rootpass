@@ -525,7 +525,7 @@ try {
     const kit = await waitFor(tab, "document.getElementById('kit').hidden ? '' : document.getElementById('kit-code').textContent", 60000);
     check('setup shows the kit', /^RP1-/.test(kit ?? ''), kit ? 'RP1-…' : await evaluate(tab, "document.getElementById('status').textContent"));
     if (kit) {
-      await evaluate(tab, `(() => { const g = ${JSON.stringify(kit)}.split('-').slice(1); const f = document.getElementById('kit-confirm');
+      await evaluate(tab, `(() => { const g = ${JSON.stringify(kit)}.split('-'); const f = document.getElementById('kit-confirm');
         f.a.value = g[+document.getElementById('g1').textContent - 1]; f.b.value = g[+document.getElementById('g2').textContent - 1];
         f.requestSubmit(); })()`);
       const done = await waitFor(tab, "document.getElementById('status').textContent.startsWith('rootpass is set up') && 'yes'");
@@ -1085,7 +1085,7 @@ try {
         f.password.value = ${JSON.stringify(password)}; f.requestSubmit(); })()`);
       const shown = await waitFor(tab, "!document.getElementById('kit-show').hidden && document.getElementById('kit-code').textContent", 30000);
       check('a new kit is shown', /^RP1-/.test(shown ?? ''), shown ? 'RP1-…' : await evaluate(tab, "document.getElementById('status').textContent"));
-      await evaluate(tab, `(() => { const g = ${JSON.stringify(shown ?? '')}.split('-').slice(1); const f = document.getElementById('kit-confirm');
+      await evaluate(tab, `(() => { const g = ${JSON.stringify(shown ?? '')}.split('-'); const f = document.getElementById('kit-confirm');
         f.a.value = g[+document.getElementById('g1').textContent - 1]; f.b.value = g[+document.getElementById('g2').textContent - 1];
         f.requestSubmit(); })()`);
       const placed = await waitFor(tab, "/new kit is in place/.test(document.getElementById('status').textContent) && document.getElementById('kit-code').textContent === '' && 'y'", 30000);

@@ -235,9 +235,10 @@ async function recover(core, api, copies, device, account, label, kit, r) {
 
 /** Show a new kit and create the first store once the user confirms it ([KIT-2]). */
 function showKit(core, { account, kit, kitBox, device, label, text, check }) {
-  const groups = kit.split('-').slice(1);
+  // Groups are numbered as the kit is written, `RP1` being group 1, so the two asked are never the prefix.
+  const groups = kit.split('-');
   const pick = () => crypto.getRandomValues(new Uint8Array(1))[0];
-  const [i, j] = [1 + (pick() % 7), 8 + (pick() % 6)];
+  const [i, j] = [2 + (pick() % 7), 9 + (pick() % 6)];
   $('kit-code').textContent = text ?? kit;
   $('g1').textContent = i;
   $('g2').textContent = j;

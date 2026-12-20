@@ -379,7 +379,7 @@ $('kit-new').addEventListener('submit', async (ev) => {
       }
     }
     const pick = () => crypto.getRandomValues(new Uint8Array(1))[0];
-    newKit = { box: core.kitBox(kit, r, meta.account), auth, groups: kit.split('-').slice(1), i: 1 + (pick() % 7), j: 8 + (pick() % 6) };
+    newKit = { box: core.kitBox(kit, r, meta.account), auth, groups: kit.split('-'), i: 2 + (pick() % 7), j: 9 + (pick() % 6) };
     $('kit-code').textContent = pw ? kitSheet(kit, meta.account) : kit;
     $('g1').textContent = newKit.i;
     $('g2').textContent = newKit.j;

@@ -158,7 +158,7 @@ class EndToEndTest {
         pin()
         waitFor("RP1-", 60_000, substring = true)
         val kit = texts(rule.onAllNodesWithText("RP1-", substring = true).onFirst()).first { it.startsWith("RP1-") }
-        val groups = kit.split("-").drop(1)
+        val groups = kit.split("-")
         for (n in rule.onAllNodes(hasSetTextAction() and hasText("Group ", substring = true)).fetchSemanticsNodes()) {
             val label = n.config.getOrNull(SemanticsProperties.Text)?.map { it.text }?.firstOrNull { it.startsWith("Group ") } ?: continue
             val i = label.removePrefix("Group ").trim().toInt()

@@ -70,11 +70,12 @@ open class KitCode(val kit: String, val account: String? = null) {
 
     init {
         val rnd = SecureRandom()
-        first = 1 + rnd.nextInt(7)
-        second = 8 + rnd.nextInt(6)
+        first = 2 + rnd.nextInt(7)
+        second = 9 + rnd.nextInt(6)
     }
 
-    private val groups = kit.split("-").drop(1)
+    /** Numbered as the kit is written: `RP1` is group 1, so the two asked are never the prefix. */
+    private val groups = kit.split("-")
 
     fun matches(a: String, b: String) = !check ||
         a.trim().uppercase() == groups.getOrNull(first - 1) && b.trim().uppercase() == groups.getOrNull(second - 1)
