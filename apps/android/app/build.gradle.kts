@@ -57,7 +57,7 @@ android {
             initWith(getByName("debug"))
             applicationIdSuffix = ".e2e"
             isMinifyEnabled = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro", "proguard-e2e.pro")
             buildConfigField("boolean", "E2E", "true")
             matchingFallbacks += listOf("debug")
         }
