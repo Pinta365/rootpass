@@ -18,7 +18,10 @@ object Http {
 
     private fun loopback(u: URL) = loopbackForTests && u.protocol == "http" && u.host == "127.0.0.1"
 
-    fun call(url: String, method: String, body: String? = null, token: String? = null, limit: Int = Int.MAX_VALUE): String {
+    /** The most a response may hold ([LIM-1]); a larger one is `too_large`, never read whole into memory. */
+    const val RESPONSE_LIMIT = 64 * 1024 * 1024
+
+    fun call(url: String, method: String, body: String? = null, token: String? = null, limit: Int = RESPONSE_LIMIT): String {
         val u = URL(url)
         if (u.protocol != "https" && !loopback(u)) throw HttpError("bad_url", 0)
         val c = u.openConnection() as HttpURLConnection
@@ -57,7 +60,7 @@ object Http {
         }
     }
 
-    private fun read(stream: java.io.InputStream, limit: Int): String {
+    internal fun read(stream: java.io.InputStream, limit: Int): String {
         val out = java.io.ByteArrayOutputStream()
         val buf = ByteArray(8192)
         while (true) {
