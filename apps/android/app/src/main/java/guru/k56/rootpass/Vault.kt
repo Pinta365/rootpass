@@ -994,11 +994,21 @@ object Vault {
     @Volatile
     private var directAgain = false
 
-    /** The server's mode for this identity ([SRV-16]); offline, the last one known. */
+    /**
+     * The mode this phone syncs in ([SRV-16], [CLI-13]), from the server's, as [adoptMode] decides: a switch back to
+     * `copy` is only offered (review E5). Offline, the last one known.
+     */
     private suspend fun refreshMode(cfg: JSONObject): String = withContext(Dispatchers.IO) {
         try {
-            val mode = serverApi(cfg).call("GET", "/settings").optString("mode", "copy")
-            if (mode != cfg.optString("mode", "copy")) db.put("meta", "sync", cfg.put("mode", mode).toString())
+            val server = serverApi(cfg).call("GET", "/settings").optString("mode", "copy")
+            val local = cfg.optString("mode", "copy")
+            val wasOffered = cfg.optString("offered") == "copy"
+            val (mode, offered) = adoptMode(local, wasOffered, server)
+            if (mode != local || offered != wasOffered) {
+                cfg.put("mode", mode)
+                if (offered) cfg.put("offered", "copy") else cfg.remove("offered")
+                db.put("meta", "sync", cfg.toString())
+            }
             mode
         } catch (_: Exception) {
             cfg.optString("mode", "copy")
@@ -1333,7 +1343,9 @@ object Vault {
     suspend fun setMode(mode: String) {
         val cfg = syncConfig()?.takeIf { it.optBoolean("registered") } ?: throw IllegalStateException("Turn on sync first.")
         if (mode != "copy" && mode != "direct") throw IllegalStateException("bad_field")
-        if (mode == cfg.optString("mode", "copy")) return
+        // Keeping direct while another device's switch to copy is offered tells the server again (review E5).
+        val offered = cfg.optString("offered") == "copy"
+        if (mode == cfg.optString("mode", "copy") && !(mode == "direct" && offered)) return
         if (mode == "direct") syncOnce() // a failure here stops the switch: the server's copy may hold what this phone lacks
         withContext(Dispatchers.IO) {
             mutex.withLock {
@@ -1351,7 +1363,9 @@ object Vault {
                     }
                 }
                 a.call("PUT", "/settings", JSONObject().put("mode", mode).toString())
-                db.put("meta", "sync", (syncConfig() ?: cfg).put("mode", mode).toString())
+                val next = (syncConfig() ?: cfg).put("mode", mode)
+                next.remove("offered")
+                db.put("meta", "sync", next.toString())
             }
         }
         scheduleSync(0)
@@ -1466,3 +1480,14 @@ object Vault {
 
 /** Whether the idle time has passed since `lastTouch` (both from `SystemClock.elapsedRealtime`) ([CLI-3], review A8). */
 internal fun idleExpired(lastTouch: Long, now: Long, idleMs: Long): Boolean = lastTouch > 0 && now - lastTouch >= idleMs
+
+/**
+ * The mode a phone in `local` mode takes when the server reports `server` ([SRV-16], [CLI-13], review E5), and whether a
+ * switch to `copy` stands offered. A switch to `direct` is taken at once: the server keeps less. A switch from direct
+ * back to copy would upload the stores, which a server or a stolen session could ask for, so it is only offered: the
+ * phone stays direct until the user ticks the box here.
+ */
+internal fun adoptMode(local: String, offered: Boolean, server: String): Pair<String, Boolean> = when {
+    local == "direct" && server == "copy" -> "direct" to true
+    else -> server to false
+}
