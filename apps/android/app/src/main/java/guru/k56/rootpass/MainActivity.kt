@@ -1252,6 +1252,30 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
                     Checkbox(!direct, null)
                     Text("Keep an encrypted copy of the stores on the server")
                 }
+                // Review E5: another device (or the server) asked for a copy again; nothing is uploaded until the box is ticked.
+                if (direct && cfg?.optString("offered") == "copy") {
+                    Banner(
+                        "Another device asked the server to keep an encrypted copy again. This phone keeps syncing directly and " +
+                            "uploads nothing until you tick the box above.",
+                        Tone.WARNING,
+                    )
+                    OutlinedButton(enabled = !busy, onClick = {
+                        busy = true
+                        status = "Telling the server to keep no copy…"
+                        error = ""
+                        scope.launch {
+                            try {
+                                Vault.setMode("direct")
+                                status = "The server keeps no copy."
+                            } catch (e: Exception) {
+                                status = ""
+                                error = "Could not tell the server: ${friendly(e)}"
+                            }
+                            cfg = Vault.syncConfig()
+                            busy = false
+                        }
+                    }) { Text("Keep no copy on the server") }
+                }
                 Text(
                     "This applies to every device of this Rootpass." + if (direct) {
                         " Devices sync only while both are unlocked, and the server cannot restore your stores. If you lose " +
