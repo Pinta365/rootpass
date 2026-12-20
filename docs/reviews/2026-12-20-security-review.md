@@ -6,7 +6,7 @@
 | Subject | The whole repository at commit `1fe640b` (version 0.3.1): the core, the bindings, `rootpassd`, the extension, the Android app, CI and release workflows |
 | Read against | [SPEC.md](../../spec/SPEC.md), [THREAT_MODEL.md](../THREAT_MODEL.md), [DECISIONS.md](../DECISIONS.md), [ARCHITECTURE.md](../ARCHITECTURE.md) and [REVIEW.md](../REVIEW.md) at the same commit; the `rootcard` crate 0.3.6 as vendored by Cargo |
 | Reviewer | **Claude Fable 5.2**, an AI model by Anthropic, asked by the owner. This is an AI review: every part of it (plan, reading, tests, this text) was done by the model, and no human has checked the findings |
-| Status | SY1 and A1 are fixed in the change that adds this report, at the owner's request; each says how. Fixed since: A2. Everything else is open. File and line references are to `1fe640b` |
+| Status | SY1 and A1 are fixed in the change that adds this report, at the owner's request; each says how. Fixed since: A2, A3. Everything else is open. File and line references are to `1fe640b` |
 | Kind | Internal code and design review. It does not replace the external review ([#4](https://github.com/rootcard/rootpass/issues/4)), and it is not evidence that rootpass is safe to use |
 
 ## Verdict
@@ -79,7 +79,7 @@ Severity is judged against the threat model, not against a generic scale:
 | SY3 | medium | extension, Android | Epoch records from the server are stored before they are verified | open |
 | E1 | medium | extension | The clipboard is not cleared when the vault page is not focused or is closed | open |
 | A2 | medium | Android | The clipboard is not cleared when rootpass is not in front | fixed ([#72](https://github.com/rootcard/rootpass/issues/72)) |
-| A3 | medium | Android | The web origin comes from the first node that has one, not from the fields that are filled | open |
+| A3 | medium | Android | The web origin comes from the first node that has one, not from the fields that are filled | fixed ([#73](https://github.com/rootcard/rootpass/issues/73)) |
 | CI2 | low | CI | Gradle dependencies are pinned by version only | open |
 | S2 | low | server | A stolen session token can remove every device of a password identity | open |
 | S3 | low | server | Unauthenticated strings become keys of the rate table | open |
@@ -582,6 +582,14 @@ shapes the structure for frames was not determined.
 *Recommendation:* take domain and scheme per field (nearest node that carries one); fill only fields whose origin is
 the matched origin; refuse to match by origin when the structure holds more than one domain. Related: Android reports
 no port, so [ITM-4]'s "port exactly" cannot hold on Android; say so in the spec.
+
+*Status: fixed* ([#73](https://github.com/rootcard/rootpass/issues/73)). `walkDocuments` gives every field the
+document of its nearest node with a domain and finds the page's document only when it can be told (the outermost
+document holds all others, or there is one); `browserFields` keeps only the page's fields, or, when the page cannot be
+told, matches no login by origin and keeps the fields of one document. A trusted browser is no longer matched through
+Digital Asset Links. `FramesTest` covers one origin, a cross-origin frame after and before the page's form, a hidden
+field of the page beside a frame, and fields outside any document. [CLI-9] says so, and that Android checks no port.
+Not yet checked on a device with a page that frames another origin.
 
 #### A4. Cards and identities are offered to any app and on http pages (low)
 

@@ -827,6 +827,13 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   rootpass's own screen (unlocking first if needed) returns it. A page's origin is taken from the reported web domain
   and scheme only when the requesting app is a browser on the client's list of trusted browsers and is signed by one
   of the certificates the list pins for it, because any app can report a web domain for its own views; a login is then offered and filled only for that origin ([ITM-4], [CLI-5]).
+  A browser reports the forms of every frame in one structure, each node with its own document's domain, so the
+  origin is taken per field, from the nearest node (itself or an ancestor) that reports a domain. The page's origin is
+  that of the outermost node reporting one when every other such node is inside it, or the only one reported; only
+  fields of that document are filled, never those of a frame of another origin. When the page cannot be told (two
+  documents side by side), no login is matched by origin, and one fill reaches only the fields of one document (the
+  focused field's). A trusted browser is never matched through Digital Asset Links. Android reports no port, so on
+  Android `origin` matching ([ITM-4]) compares scheme and host only, and the port is not checked.
   In any other app a login is suggested by match only for a website bound to the app by Digital Asset Links in both
   directions: the app's manifest names the site (`asset_statements`), and the site's
   `/.well-known/assetlinks.json`, fetched over https without redirects and at most 64 KiB, grants the app's package,

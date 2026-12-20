@@ -37,8 +37,9 @@ class RootpassAutofillService : AutofillService() {
         val response = FillResponse.Builder()
         var n = 0
         // An app's logins are offered by match only for websites bound to it by Digital Asset Links (AR-P15); an
-        // unknown app is checked in the background, for its next request.
-        val appOrigins = if (target.webOrigin != null) emptyList() else AssetLinks.cached(Vault.db, this, target.packageName) ?: run {
+        // unknown app is checked in the background, for its next request. A browser's own bindings never count: its
+        // page is the only address it fills.
+        val appOrigins = if (target.webOrigin != null || target.browser) emptyList() else AssetLinks.cached(Vault.db, this, target.packageName) ?: run {
             val pkg = target.packageName
             Thread { AssetLinks.verify(Vault.db, applicationContext, pkg) }.start()
             emptyList()
