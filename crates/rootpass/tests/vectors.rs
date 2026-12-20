@@ -167,6 +167,10 @@ fn password() -> Map {
             "forget_sig",
             b64(&dev.sign(&server::forget_input(&account, &dev.id, &nonce, url))),
         )
+        .with(
+            "remove_sig",
+            b64(&dev.sign(&server::remove_input(&account, &dev.id, &[4; 16], &nonce, url))),
+        )
 }
 
 #[test]

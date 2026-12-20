@@ -940,7 +940,7 @@ object Vault {
                         once(true)
                     }
                     records = res.records
-                    sync.finishRevocations(a, sid)
+                    sync.finishRevocations(a, sid, d, account, a.origin)
                     sync.finishKit(sid)
                     val what = when (res.outcome) {
                         "uploaded" -> "Uploaded this phone's copy"
@@ -1194,7 +1194,10 @@ object Vault {
         val sid = storeId ?: return
         withContext(Dispatchers.IO) {
             try {
-                sync.finishRevocations(serverApi(cfg), sid)
+                val d = device ?: throw IllegalStateException("locked")
+                val account = account() ?: throw IllegalStateException("not_set_up")
+                val origin = Http.origin(cfg.getString("url")) ?: throw SyncError("bad_url")
+                sync.finishRevocations(serverApi(cfg), sid, d, account, origin)
             } catch (_: Exception) {
             }
             if (done.isNotEmpty() && away.isEmpty()) sync.finishKit(sid)

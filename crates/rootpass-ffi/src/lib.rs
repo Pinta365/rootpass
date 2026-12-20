@@ -212,6 +212,20 @@ impl Device {
         })
     }
 
+    /// Sign the request to remove the device `remove` at the server ([SRV-23]).
+    pub fn sign_remove(&self, account: String, remove: Vec<u8>, nonce: Vec<u8>, url: String) -> R<Vec<u8>> {
+        self.with(|k| {
+            Ok(k.sign(&rootpass::server::remove_input(
+                &account,
+                &k.id,
+                &arr(&remove)?,
+                &arr(&nonce)?,
+                &url,
+            ))
+            .to_vec())
+        })
+    }
+
     /// Sign a server sign-in challenge ([SRV-5]).
     pub fn sign_login(&self, account: String, nonce: Vec<u8>, url: String) -> R<Vec<u8>> {
         self.with(|k| {

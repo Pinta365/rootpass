@@ -1573,7 +1573,9 @@ async function directOnce(cfg) {
       if (links.get(peer) === l) links.delete(peer);
     }
   }
-  await finishRevocations({ call: (...args) => call(cfg, ...args) }, storeId);
+  await finishRevocations({ call: (...args) => call(cfg, ...args) }, storeId, {
+    account: JSON.parse(store.head()).account, device, origin: new URL(cfg.url).origin,
+  });
   if (done.length > 0 && away.length === 0) await finishKit(storeId);
   const t = new Date().toLocaleTimeString();
   // [PER-4]: changes that no device took yet are offered again while unlocked.
@@ -1612,7 +1614,7 @@ async function runSync() {
     }
     const { s, r } = res;
     took(r);
-    await finishRevocations(s, storeId);
+    await finishRevocations(s, storeId, { account: meta.account, device, origin: s.origin });
     await finishKit(storeId);
     syncState(`with ${cfg.url}: ${r.outcome} at ${new Date().toLocaleTimeString()}`);
   } catch (e) {

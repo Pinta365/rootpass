@@ -1019,3 +1019,64 @@ fn password_identity() {
     assert_eq!(t.call("POST", "/v0/forget", Some(&ta), Some(good)).0, 200);
     assert!(!t.server.state.identities.contains_key(&account));
 }
+
+/// A signed removal of `remove`, by `signer`'s key, for the session's device `by` ([SRV-23]).
+fn remove_body(t: &mut T, account: &str, by: &DeviceKeys, signer: &DeviceKeys, remove: &[u8; 16]) -> Value {
+    let nonce = t.challenge(account);
+    let sig = signer.sign(&server::remove_input(account, &by.id, remove, &nonce, ORIGIN));
+    Map::new()
+        .with("nonce", base64url_encode(&nonce))
+        .with("sig", base64url_encode(&sig))
+        .into()
+}
+
+/// [SRV-23] (review S2): a session token alone removes no device of a password identity; the session's device signs
+/// a fresh challenge naming the device removed. A rootcard identity may still send `{}`, and a signature it sends is
+/// checked.
+#[test]
+fn remove_needs_signature() {
+    let mut t = T::new(b"server-remove");
+    t.server.config.password_accounts = true;
+    let account = rootpass::account::generate(&mut t.rng);
+    let (a, _) = device(&mut t.rng, &account);
+    let (b, _) = device(&mut t.rng, &account);
+    let (s, v) = register_password(&mut t, Registrar::Device, &account, &a, |m| a.sign(m));
+    assert_eq!(s, 200);
+    let ta = str_of(&v, "token").to_string();
+    let ok = signed(&mut t, Registrar::Approver, &account, &b.id, &b.auth_public, |m| {
+        a.sign(m)
+    })
+    .with("device", base64url_encode(&b.id));
+    assert_eq!(t.call("POST", "/v0/devices", Some(&ta), Some(ok.into())).0, 200);
+    let path = format!("/v0/devices/{}/remove", base64url_encode(&b.id));
+
+    // A token alone, another device's signature, or a signature for another device: refused.
+    let (s, v) = t.call("POST", &path, Some(&ta), Some(Map::new().into()));
+    assert_eq!((s, code(&v)), (400, "bad_field"));
+    let wrong_signer = remove_body(&mut t, &account, &a, &b, &b.id);
+    assert_eq!(t.call("POST", &path, Some(&ta), Some(wrong_signer)).0, 401);
+    let wrong_target = remove_body(&mut t, &account, &a, &a, &a.id);
+    assert_eq!(t.call("POST", &path, Some(&ta), Some(wrong_target)).0, 401);
+    assert!(t.server.state.identities[&account].devices.contains_key(&b.id));
+    // A used challenge is not taken twice.
+    let good = remove_body(&mut t, &account, &a, &a, &b.id);
+    assert_eq!(t.call("POST", &path, Some(&ta), Some(good.clone())).0, 200);
+    assert!(!t.server.state.identities[&account].devices.contains_key(&b.id));
+    assert_eq!(t.call("POST", &path, Some(&ta), Some(good)).0, 401);
+
+    // A rootcard identity: `{}` as before, and a signature that is sent must verify.
+    let who = identity(&mut t.rng);
+    let (c, _) = device(&mut t.rng, &who.account);
+    let (d, _) = device(&mut t.rng, &who.account);
+    let (e, _) = device(&mut t.rng, &who.account);
+    let (_, v) = t.register(&who, &c);
+    let tc = str_of(&v, "token").to_string();
+    assert_eq!(t.register(&who, &d).0, 200);
+    assert_eq!(t.register(&who, &e).0, 200);
+    let path = |x: &DeviceKeys| format!("/v0/devices/{}/remove", base64url_encode(&x.id));
+    let bad = remove_body(&mut t, &who.account, &c, &d, &d.id);
+    assert_eq!(t.call("POST", &path(&d), Some(&tc), Some(bad)).0, 401);
+    let good = remove_body(&mut t, &who.account, &c, &c, &d.id);
+    assert_eq!(t.call("POST", &path(&d), Some(&tc), Some(good)).0, 200);
+    assert_eq!(t.call("POST", &path(&e), Some(&tc), Some(Map::new().into())).0, 200);
+}

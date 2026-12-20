@@ -139,7 +139,7 @@ class SyncFlowTest {
         a.commit()
         a.sync.saveRecords(a.sid, a.records, a.store.head())
         assertEquals("pushed", a.sync(account))
-        a.sync.finishRevocations(a.api, a.sid)
+        a.sync.finishRevocations(a.api, a.sid, a.device, account, a.api.origin)
         assertEquals(2, a.items().size)
         val refused = runCatching { b.sync(account) }.exceptionOrNull()
         assertTrue(

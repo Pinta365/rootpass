@@ -578,9 +578,23 @@ impl Server {
         Ok(Map::new().with("devices", list).into())
     }
 
-    /// `POST /v0/devices/<id>/remove`: the device's sessions end with it ([SRV-4], [SRV-12]).
-    pub fn remove_device(&mut self, auth: &Auth, device: &str) -> ApiResult<Value> {
+    /// `POST /v0/devices/<id>/remove`: the device's sessions end with it ([SRV-4], [SRV-12]). The session's device
+    /// signs a fresh challenge ([SRV-23]), so that a stolen session token alone cannot remove a device; a rootcard
+    /// identity may still send `{}`, since its devices come back with a rootcard proof.
+    pub fn remove_device(&mut self, auth: &Auth, device: &str, body: &Value, now: i64) -> ApiResult<Value> {
         let device = fixed::<16>(device).map_err(|_| NOT_FOUND)?;
+        let m = obj(body)?;
+        members(m, &["nonce", "sig"])?;
+        let password = rootpass::account::source(&auth.account)? == Source::Password;
+        if password || !m.is_empty() {
+            let nonce = fixed::<32>(string(m, "nonce")?)?;
+            let sig = fixed::<64>(string(m, "sig")?)?;
+            self.take_challenge(&nonce, &auth.account, now)?;
+            let key = *self.identity(auth)?.devices.get(&auth.device).ok_or(UNAUTHORIZED)?;
+            let input =
+                rootpass::server::remove_input(&auth.account, &auth.device, &device, &nonce, &self.config.origin);
+            rootcard::crypto::ed25519_verify(&key, &input, &sig).map_err(|_| UNAUTHORIZED)?;
+        }
         let id = self.identity(auth)?;
         id.devices.remove(&device).ok_or(NOT_FOUND)?;
         let account = auth.account.clone();

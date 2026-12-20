@@ -130,7 +130,7 @@ pub fn route(server: &mut Server, req: &Request, now: i64, random: Random) -> Re
         ("GET", ["devices"]) => (server.devices(&auth), false),
         ("POST", ["devices"]) => (body().and_then(|b| server.add_device(&auth, &b, now)), true),
         ("PUT", ["kit"]) => (body().and_then(|b| server.put_kit(&auth, &b, now)), true),
-        ("POST", ["devices", id, "remove"]) => (server.remove_device(&auth, id), true),
+        ("POST", ["devices", id, "remove"]) => (body().and_then(|b| server.remove_device(&auth, id, &b, now)), true),
         ("GET", ["stores"]) => (server.stores(&auth), false),
         ("GET", ["stores", s]) => (server.get_store(&auth, s), false),
         ("PUT", ["stores", s]) => (body().and_then(|b| server.put_store(&auth, s, &b)), true),
