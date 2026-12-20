@@ -109,7 +109,7 @@ Severity is judged against the threat model, not against a generic scale:
 | C6 | info | core | The CSV export does not guard against spreadsheet formulas | fixed ([#65](https://github.com/rootcard/rootpass/issues/65)) |
 | B2 | info | bindings | Small wiping gaps in the FFI | fixed ([#65](https://github.com/rootcard/rootpass/issues/65)) |
 | E7 | info | extension | Smaller observations | partly fixed; rest in #82–#84 |
-| A9 | info | Android | Smaller observations | open |
+| A9 | info | Android | Smaller observations | fixed ([#67](https://github.com/rootcard/rootpass/issues/67)) |
 
 The details follow by part, not by severity.
 
@@ -752,7 +752,10 @@ matched through Digital Asset Links (with A3); the kit code field uses a passwor
 the save screen names the package beside the app's label; `signIn` compares the log's account with the lookup's; new
 Keystore keys require an unlocked device, and any `ProviderException` from StrongBox falls back; in a browser
 without an origin the picker checks no asset links, warns that the page is unknown and marks every login "not
-verified for this page". Open: minified, non-debuggable builds.
+verified for this page". The release build is minified with R8 and, like every release APK published from CI, not
+debuggable; the emulator tests run against the minified `e2e` build, so they check the R8 rules
+(`app/proguard-rules.pro`, [#67](https://github.com/rootcard/rootpass/issues/67)). Only the CI artifact
+`rootpass-android-debug` stays a debuggable debug build, for development.
 
 ## Checked and found sound
 
