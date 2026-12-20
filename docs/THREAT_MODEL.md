@@ -272,7 +272,7 @@ removed here) or accepted (and moved to section 7), read the rows above with the
 | G-P7, T-P10, AR-P2: a revoked device can race the rotation at the server | With the server's help it can also keep a device that has not seen the rotation writing under a key it reads, until that device meets the real head | C1 |
 | T-P9, T-P20: only visible fields, only the top frame, cards and identities only on https | The extension's visibility test and origin test have gaps, and it falls back to same-origin frames; the Android app offers cards and identities to any app and on http | E3, E4, A4 |
 | T-P25: a captured login is held for at most five minutes | It stays in session storage until an unlocked vault page reads it | E6 |
-| [CLI-3]: keys are in memory only while unlocked; the client locks with the screen | An open vault page in the extension does not lock with the screen; on Android a lock can race a sync, and the timers need a running process | E2, A8 |
+| [CLI-3]: keys are in memory only while unlocked; the client locks with the screen | On Android a lock can race a sync, and the timers need a running process | A8 |
 | AR-P8: a compromised developer or store account | The Android signing key is also readable by every CI run of a branch in the repository | CI1 |
 
 The findings that touch no statement here (limits, hardening of `rootpassd`, the bindings' random source, spec

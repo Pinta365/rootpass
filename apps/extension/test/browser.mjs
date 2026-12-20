@@ -212,6 +212,18 @@ try {
       await a.waitFor(tabA, "!document.getElementById('open').hidden && 'open'", 30000);
     }
 
+    // [CLI-3]: an open vault page locks with the screen. The lock comes from the service worker, as on a real screen
+    // lock (background.js), and the worker's sender has no origin.
+    {
+      const sw = (await a.send('Target.getTargets')).targetInfos.find((t) => t.type === 'service_worker' && t.url.startsWith(`chrome-extension://${idA}/`));
+      const { sessionId: bg } = await a.send('Target.attachToTarget', { targetId: sw.targetId, flatten: true });
+      await a.evaluate(bg, "chrome.runtime.sendMessage({ to: 'all', kind: 'lock' }).catch(() => {}); 0");
+      const locked = await a.waitFor(tabA, "document.getElementById('open').hidden && document.getElementById('status').textContent", 10000);
+      check('an open vault page locks with the screen', locked === 'Locked with the screen.', String(locked));
+      await a.evaluate(tabA, "document.getElementById('unlock').requestSubmit()");
+      await a.waitFor(tabA, "!document.getElementById('open').hidden && 'open'", 30000);
+    }
+
     const pwServer = process.env.ROOTPASS_TEST_PW_SERVER;
     if (!pwServer) {
       console.log('skip - password identity sync: set ROOTPASS_TEST_PW_SERVER to a rootpassd with ROOTPASSD_PASSWORD_ACCOUNTS=1');

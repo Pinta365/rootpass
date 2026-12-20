@@ -8,7 +8,7 @@ import { compareLogs, fetchLog, signIn } from './rootcard-client.js';
 import { REASONS, REENTRY_DAYS, passwordReason } from './instance.js';
 import { S1_ERRORS, isPassword, kitSheet, secretName, typedR } from './s1.js';
 import { generatePassword } from './generator.js';
-import { ASKS, IDLE_MS, answer } from './answer.js';
+import { ASKS, IDLE_MS, answer, ownPage } from './answer.js';
 import { CLIPBOARD_MS } from './clipboard.js';
 import { SAVE_WAIT_MS, savePlan } from './autofill.js';
 import {
@@ -1972,7 +1972,8 @@ window.addEventListener('pagehide', lock);
 // Autofill requests from the popup ([CLI-5]). Only this extension's own pages may ask (not content scripts or other
 // extensions), and only while a store is unlocked. The keeper answers the same questions once this page is closed.
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
-  if (sender.id !== chrome.runtime.id || sender.origin !== location.origin || sender.tab) return false;
+  // [CLI-3]: the screen lock comes from the service worker, which has no `origin`; ownPage checks its URL.
+  if (!ownPage(sender) || sender.tab) return false;
   if (msg?.to === 'all' && msg.kind === 'lock' && store) {
     lock('locked with the screen');
     status('Locked with the screen.');

@@ -91,7 +91,7 @@ Severity is judged against the threat model, not against a generic scale:
 | B1 | low | bindings | A random source that fails in the middle of an operation gives zeros | open |
 | SY4 | low | extension, Android | Store-level changes are lost in a merge; a manual key rotation is undone | open |
 | SY5 | low | extension, Android | Local writes are not atomic, and one unreadable record blocks unlock | open |
-| E2 | low | extension | An open vault page does not lock with the screen | open |
+| E2 | low | extension | An open vault page does not lock with the screen | fixed ([#66](https://github.com/rootcard/rootpass/issues/66)) |
 | E3 | low | extension | The origin check passes sandboxed documents, and fills are not limited to the top frame | open |
 | E4 | low | extension | "Visible" looks at the field's own style only | open |
 | E5 | low | extension | The server can move an identity from direct mode back to copy mode unnoticed | open |
@@ -466,6 +466,10 @@ the branch cannot be reached. The keeper locks; the page keeps its decrypted ite
 ([CLI-3]).
 
 *Recommendation:* use the keeper's `ownPage` test in the vault page.
+
+*Status: fixed* ([#66](https://github.com/rootcard/rootpass/issues/66)). `ownPage` moved to `answer.js`, and the
+vault page and the keeper both use it. Regression tests: `test/browser.mjs` sends the lock from the service worker to
+an open vault page; `test/answer.test.mjs` checks that content scripts and other extensions are still refused.
 
 #### E3. The origin check passes sandboxed documents, and fills are not limited to the top frame (low)
 

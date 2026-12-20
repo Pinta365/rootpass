@@ -6,7 +6,7 @@
 import { loadCore } from './core.js';
 import * as db from './db.js';
 import { b64, unb64 } from './device.js';
-import { ASKS, IDLE_MS, answer } from './answer.js';
+import { ASKS, IDLE_MS, answer, ownPage } from './answer.js';
 import { CLIPBOARD_MS, clearClipboard } from './clipboard.js';
 
 let core;
@@ -45,9 +45,6 @@ async function withItems(f) {
 }
 
 const vaultPage = chrome.runtime.getURL('src/vault.html');
-// This extension's own documents only: not a content script (which runs in a web page's tab and origin), not another
-// extension. The service worker reports no `origin`, so its URL is checked instead.
-const ownPage = (sender) => sender.id === chrome.runtime.id && (sender.origin ?? new URL(sender.url ?? 'about:blank').origin) === location.origin;
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (!ownPage(sender)) return false;
