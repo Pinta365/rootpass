@@ -400,6 +400,33 @@ try {
       const items = await second.b.waitFor(second.tabB, "!document.getElementById('open').hidden && [...document.querySelectorAll('#items li button.link')].map((x) => x.textContent).join(',')");
       check('the second browser reads the items', items === 'Example', items || await text(second.b, second.tabB));
 
+      // [SRV-16], review E5: a switch to direct is learnt from the server, a switch back to copy only offered; this
+      // browser uploads nothing until the user chooses copy here.
+      {
+        const { b, tabB } = second;
+        const choose = async (br, t, mode) => {
+          await br.evaluate(t, `(() => { document.getElementById('status').textContent = ''; const f = document.getElementById('mode');
+            document.getElementById('settings-toggle').click(); f.querySelector('input[value=${mode}]').click(); f.requestSubmit(); })()`);
+          return br.waitFor(t, "/server keeps|no longer keeps|Could not/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 30000);
+        };
+        const relock = async (br, t) => {
+          await br.evaluate(t, "document.getElementById('lock').click()");
+          await br.evaluate(t, "document.getElementById('unlock').requestSubmit()");
+          await br.waitFor(t, "!document.getElementById('open').hidden && 'open'", 30000);
+          await sleep(1500);
+        };
+        const mode = (br, t) => br.evaluate(t, "import('./db.js').then((d) => d.get('meta', 'sync')).then((c) => `${c.mode ?? 'copy'}/${c.offered ?? '-'}/${document.getElementById('mode-offer').hidden ? 'quiet' : 'offer'}`)");
+        const toDirect = await choose(a, tabA, 'direct');
+        await relock(b, tabB);
+        check('the other browser learns a switch to direct', /no longer keeps/.test(toDirect ?? '') && await mode(b, tabB) === 'direct/-/quiet', `${toDirect} ${await mode(b, tabB)}`);
+        const toCopy = await choose(b, tabB, 'copy');
+        await relock(a, tabA);
+        const offeredMode = await mode(a, tabA);
+        check('a switch back to copy is only offered', /server keeps an encrypted copy/.test(toCopy ?? '') && offeredMode === 'direct/copy/offer', `${toCopy} ${offeredMode}`);
+        const accepted = await choose(a, tabA, 'copy');
+        check('the user takes the offer on this device', /server keeps an encrypted copy/.test(accepted ?? '') && await mode(a, tabA) === 'copy/-/quiet', `${accepted} ${await mode(a, tabA)}`);
+      }
+
       // [UNL-4], [KIT-5], [SRV-21]: with every device lost, the kit and the master password register a new one.
       const recoverWith = async (pw) => {
         const c = launch();

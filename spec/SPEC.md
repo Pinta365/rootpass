@@ -697,7 +697,10 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
 - **[SRV-16]** **Mode.** Each identity has a mode at the server, `copy` or `direct` → `bad_field`. In `direct` the
   server refuses head writes → 409 `direct`. A switch to `direct` is accepted only when the identity holds no store →
   409 `not_empty`: the device first deletes each store with a signed delete ([SRV-9]), so that a session alone cannot
-  remove the copy. A switch back to `copy` is always accepted, and devices then upload as in [SRV-6].
+  remove the copy. A switch back to `copy` is always accepted, and devices then upload as in [SRV-6]. A device takes
+  a switch to `direct` that the server reports at once. A switch from `direct` back to `copy` it only offers: it stays
+  `direct` and uploads nothing until the user chooses `copy` on that device, since a server or a session token could
+  otherwise get the stores back unasked.
 - **[SRV-17]** **Signals.** With a session, a device may post an opaque signal of at most 16 KiB to another device
   registered for the identity (not itself) → 404 `not_found`, 413 `too_large`. The server keeps signals in memory only,
   at most 16 per receiving device → 429 `rate_limited`, for 60 seconds, and hands each out once, with the sender's

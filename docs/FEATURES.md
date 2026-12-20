@@ -87,6 +87,7 @@ Legend: ✓ done · `#n` missing, tracked in that issue · n/a not relevant, wit
 | Turn on sync with a server (rootcard password registers the device) | §11, [CLI-8] | ✓ | ✓ |
 | Sync now, and the last sync's state | [CLI-8] | ✓ | ✓ |
 | Choose where stores are kept: on the server, or directly between devices | [SRV-16], §11.5 | ✓ | ✓ |
+| A switch back to a server copy is only offered until the user chooses it on the device | [SRV-16] | ✓ | [#79](https://github.com/rootcard/rootpass/issues/79) |
 | Direct sync between devices while unlocked | §11.5 | ✓ | ✓ |
 | List devices, with added date and weaker ones marked | §9 | ✓ | ✓ |
 | Add a device: type the code, approve after seeing its name | [ENR-2] | ✓ | ✓ |

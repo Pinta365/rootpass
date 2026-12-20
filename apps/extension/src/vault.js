@@ -1351,6 +1351,7 @@ async function showSync() {
   const direct = cfg?.mode === 'direct';
   $('mode').elements.mode.value = direct ? 'direct' : 'copy';
   $('mode-note').hidden = !direct;
+  $('mode-offer').hidden = !(direct && cfg?.offered === 'copy');
   syncState(cfg?.registered ? `${direct ? 'directly, introduced by' : 'with'} ${cfg.url}` : '(off)');
 }
 
@@ -1381,13 +1382,22 @@ async function call(cfg, ...args) {
   }
 }
 
-/** Learn the mode from the server, since another device may have changed it ([SRV-16]). */
+/**
+ * Learn the mode from the server, since another device may have changed it ([SRV-16]). A switch to direct is taken at
+ * once: the server keeps less. A switch from direct back to copy would upload the store to the server, so it is only
+ * offered: this device stays direct until the user chooses copy here (review E5).
+ */
 async function refreshMode() {
   const cfg = await db.get('meta', 'sync');
   if (!cfg?.registered || !store) return;
   try {
     const { mode } = await call(cfg, 'GET', '/settings');
-    if (mode !== (cfg.mode ?? 'copy')) await db.put('meta', 'sync', { ...cfg, mode });
+    const { offered, ...rest } = cfg;
+    if (mode === 'copy' && cfg.mode === 'direct') {
+      if (offered !== 'copy') await db.put('meta', 'sync', { ...rest, offered: 'copy' });
+    } else if (mode !== (cfg.mode ?? 'copy') || offered) {
+      await db.put('meta', 'sync', { ...rest, mode });
+    }
   } catch {
     // Offline: keep the last known mode.
   }
@@ -1613,7 +1623,8 @@ $('mode').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const cfg = await db.get('meta', 'sync');
   const mode = ev.target.elements.mode.value;
-  if (!cfg?.registered || !store || mode === (cfg.mode ?? 'copy')) return;
+  // Choosing direct again while copy is offered tells the server so (it deletes the copy as on any switch to direct).
+  if (!cfg?.registered || !store || (mode === (cfg.mode ?? 'copy') && !cfg.offered)) return;
   try {
     if (mode === 'direct') {
       await runSync();
@@ -1625,7 +1636,8 @@ $('mode').addEventListener('submit', async (ev) => {
       }
     }
     await call(cfg, 'PUT', '/settings', { mode });
-    await db.put('meta', 'sync', { ...cfg, mode });
+    const { offered, ...rest } = cfg;
+    await db.put('meta', 'sync', { ...rest, mode });
     await refreshMode();
     status(mode === 'direct'
       ? 'The server no longer keeps a copy. Your devices sync with each other while unlocked.'
