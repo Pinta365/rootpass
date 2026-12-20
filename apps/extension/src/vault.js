@@ -237,8 +237,8 @@ function renderFolders(folders) {
   const keep = $('filter').value;
   // [FLD-9]: password health is a filter of the list, computed here from the decrypted logins.
   $('filter').replaceChildren(option('', 'All items'),
-    ...sorted.map(([id, f]) => option(id, f.name)), option('health:weak', '⚠ Weak passwords'),
-    option('health:reused', '⚠ Reused passwords'), option('health:old', '⚠ Old passwords'));
+    ...sorted.map(([id, f]) => option(id, f.name)), option('health:weak', 'Weak passwords'),
+    option('health:reused', 'Reused passwords'), option('health:old', 'Old passwords'));
   $('filter').value = [...$('filter').options].some((o) => o.value === keep) ? keep : '';
   $('editor').elements.folder.replaceChildren(option('', 'No folder'), ...sorted.map(([id, f]) => option(id, f.name)));
   const target = $('move-to').value;
@@ -461,8 +461,10 @@ function render() {
       mark.title = `Another device changed this item at the same time. This is the version that was replaced (${new Date(item.fields.conflict.at * 1000).toLocaleString()}).`;
       li.append(mark);
     }
+    // [FLD-9]: only a reused password marks the row; weak and old ones show in the item and the filters, so a list of
+    // imported logins is not a wall of warnings.
     const problems = healthLabels(checked.get(id));
-    if (problems.length) {
+    if (checked.get(id)?.reused) {
       const mark = Object.assign(document.createElement('span'), { className: 'health', title: problems.join('. ') });
       mark.append(icon('warn'));
       mark.setAttribute('role', 'img');
@@ -815,6 +817,7 @@ function showCode(value) {
 function show(id, focus = true) {
   const item = items.get(id);
   if (!item) return closeDetail();
+  if (focus) showSettings(false); // a refresh after a sync leaves Settings open
   if (editing) closeEditor(false);
   viewing = id;
   viewed = item;
@@ -971,6 +974,7 @@ function detailTotp(item) {
 }
 
 function edit(id, type) {
+  showSettings(false);
   const item = id ? items.get(id) : undefined;
   if (viewing) {
     clearInterval(detailTimer);
@@ -1228,13 +1232,15 @@ $('detail-edit').addEventListener('click', () => viewing && edit(viewing));
 $('detail-back').append(icon('back'));
 $('detail-back').addEventListener('click', () => closeDetail());
 
-// Settings: the sections below the list, out of the way until asked for.
+// Settings: a view of their own that replaces the list and the item until Done or the Settings button again.
 function showSettings(on) {
   $('settings').hidden = !on;
+  $('workspace').hidden = on;
   $('settings-toggle').setAttribute('aria-pressed', String(on));
-  if (on) $('settings').scrollIntoView({ block: 'start', behavior: 'smooth' });
+  if (on) window.scrollTo({ top: 0 });
 }
 $('settings-toggle').addEventListener('click', () => showSettings($('settings').hidden));
+$('settings-close').addEventListener('click', () => showSettings(false));
 $('sync-pill').addEventListener('click', () => {
   $('sync').open = true;
   showSettings(true);
@@ -1246,11 +1252,13 @@ document.addEventListener('keydown', (ev) => {
   const typing = ev.target instanceof HTMLElement && ev.target.matches('input, textarea, select, [contenteditable]');
   if (ev.key === '/' && !typing) {
     ev.preventDefault();
+    showSettings(false);
     $('search').focus();
     $('search').select();
   } else if (ev.key === 'Escape') {
     if (ev.target === $('search') && $('search').value) return; // the search field clears itself
-    if (editing) closeEditor();
+    if (!$('settings').hidden) showSettings(false);
+    else if (editing) closeEditor();
     else if (viewing) closeDetail();
   }
 });

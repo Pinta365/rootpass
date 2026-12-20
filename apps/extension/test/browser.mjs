@@ -511,6 +511,12 @@ try {
         healthy === 'Health A,Health B | Health A,Health B |  | Weak password · Reused in 1 other login', healthy);
       await evaluate(tab, "document.getElementById('status').textContent = ''");
 
+      // Settings are a view of their own: they replace the list and the item until Done.
+      const views = await evaluate(tab, `(() => { const seen = () => [document.getElementById('workspace').hidden,
+        document.getElementById('settings').hidden].join('/'); document.getElementById('settings-toggle').click(); const open = seen();
+        document.getElementById('settings-close').click(); return [open, seen()].join(' '); })()`);
+      check('Settings replace the list until Done', views === 'true/false false/true', views);
+
       // [FLD-10]: search, select every shown item, move them to a folder, then delete them after a second click.
       await evaluate(tab, `(() => { document.getElementById('folders').open = true; const f = document.getElementById('folder-add');
         f.elements.name.value = 'Batch'; f.requestSubmit(); })()`);

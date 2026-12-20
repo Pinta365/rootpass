@@ -27,7 +27,7 @@
       <button type="button" id="settings-toggle" class="quiet" aria-pressed="false" aria-controls="settings">Settings</button>
       <button id="lock" class="quiet">Lock</button>
     </div>
-    <div class="workspace">
+    <div id="workspace" class="workspace">
       <div class="list-col">
         <div class="tools-bar">
           <div class="bar">
@@ -100,7 +100,10 @@
       </div>
     </div>
     <div id="settings" hidden>
-    <h2 class="settings-title">Settings</h2>
+    <div class="settings-head">
+      <h2 class="settings-title">Settings</h2>
+      <button type="button" id="settings-close" class="quiet">Done</button>
+    </div>
     <details id="folders">
       <summary>Folders</summary>
       <ul id="folder-list"></ul>
