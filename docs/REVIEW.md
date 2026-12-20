@@ -90,3 +90,9 @@ built yet (#16).
 Listed so nobody spends time rediscovering them: the accepted risks in THREAT_MODEL.md (AR-P1…), the known gaps in
 DECISIONS.md and the open `security` issues, and plaintext copies the core cannot wipe (AR-P10). Reports go to the
 owner as described in the repository's security policy.
+
+## Internal reviews
+
+Concept reviews written before the external review are in [reviews/](reviews/):
+
+- [2026-12-20: passkey + master password as an alternative to rootcard for S1](reviews/2026-12-20-master-password.md) (#50)
