@@ -113,6 +113,8 @@ pub struct Mailbox {
     pub msg: Vec<u8>,
     /// When it expires.
     pub expires: i64,
+    /// Whether it was posted without a session ([SRV-22]); those do not count against the identity's cap.
+    pub open: bool,
 }
 
 /// Everything the server holds.

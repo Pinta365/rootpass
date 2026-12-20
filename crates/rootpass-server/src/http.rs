@@ -83,12 +83,14 @@ pub fn route(server: &mut Server, req: &Request, now: i64, random: Random) -> Re
         Ok(parse_limited(&req.body, MAX_BODY)?)
     };
     let method = req.method.as_str();
-    // Sign-in endpoints are rate limited per address too ([SRV-10]).
+    // Sign-in endpoints are rate limited per address ([SRV-10]); an address is at most 45 characters, so a longer
+    // client string (from a proxy header) is cut rather than kept whole as a key.
     if matches!(
         parts.as_slice(),
         ["challenge"] | ["register"] | ["login"] | ["forget"] | ["accounts", ..]
     ) {
-        let key = format!("client:{}", req.client);
+        let client: String = req.client.chars().take(64).collect();
+        let key = format!("client:{client}");
         if let Err(e) = server.rate(&key, now) {
             return answer(Err(e), false);
         }

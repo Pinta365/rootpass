@@ -12,7 +12,8 @@
 //!   ([SRV-18]); without it devices find each other only on the same network
 //! - `ROOTPASSD_MAX_STORES`, `ROOTPASSD_MAX_MIB`: the quotas per identity, stores and MiB of heads and records
 //!   (default 16 and 64) ([SRV-10])
-//! - `ROOTPASSD_TRUST_PROXY=1`: take the client address from `X-Forwarded-For` (only behind your own proxy)
+//! - `ROOTPASSD_TRUST_PROXY=1`: take the client address from `X-Forwarded-For`, its last element, the one your proxy
+//!   added (only behind your own proxy)
 //!
 //! Request bodies are never logged ([SRV-10]).
 
@@ -140,10 +141,35 @@ fn random(b: &mut [u8]) {
     }
 }
 
+/// Longest request line or header line, and most header lines, before the request is refused with 431 (review S6).
+const MAX_LINE: usize = 8 * 1024;
+const MAX_HEADERS: usize = 64;
+
+/// Read one line of at most [`MAX_LINE`] bytes. `None` on a read error or end of input, `Some(Err(431))` when longer.
+fn read_line_limited(reader: &mut impl BufRead) -> Option<Result<String, u16>> {
+    let mut line = Vec::new();
+    let n = reader.take(MAX_LINE as u64 + 1).read_until(b'\n', &mut line).ok()?;
+    if n == 0 {
+        return None;
+    }
+    if line.len() > MAX_LINE || !line.ends_with(b"\n") {
+        return Some(Err(431));
+    }
+    Some(String::from_utf8(line).map_err(|_| 400))
+}
+
+/// The client address from `X-Forwarded-For`: the last element, the one the trusted proxy added. Every element
+/// before it came from the client, which could otherwise pick its own rate-limit bucket (review S4).
+fn forwarded_client(v: &str) -> &str {
+    v.rsplit(',').next().unwrap_or("").trim()
+}
+
 fn read_request(stream: &TcpStream, trust_proxy: bool) -> Option<Result<Request, u16>> {
     let mut reader = BufReader::new(stream.try_clone().ok()?);
-    let mut line = String::new();
-    reader.read_line(&mut line).ok()?;
+    let line = match read_line_limited(&mut reader)? {
+        Ok(l) => l,
+        Err(status) => return Some(Err(status)),
+    };
     let mut parts = line.split_whitespace();
     let mut req = Request {
         method: parts.next()?.to_string(),
@@ -152,19 +178,25 @@ fn read_request(stream: &TcpStream, trust_proxy: bool) -> Option<Result<Request,
         ..Request::default()
     };
     let mut length = 0usize;
+    let mut count = 0usize;
     loop {
-        let mut h = String::new();
-        if reader.read_line(&mut h).ok()? == 0 || h.trim().is_empty() {
+        let h = match read_line_limited(&mut reader)? {
+            Ok(h) => h,
+            Err(status) => return Some(Err(status)),
+        };
+        if h.trim().is_empty() {
             break;
+        }
+        count += 1;
+        if count > MAX_HEADERS {
+            return Some(Err(431));
         }
         let Some((k, v)) = h.split_once(':') else { continue };
         let (k, v) = (k.trim().to_ascii_lowercase(), v.trim());
         match k.as_str() {
             "content-length" => length = v.parse().ok()?,
             "authorization" => req.bearer = v.strip_prefix("Bearer ").map(str::to_string),
-            "x-forwarded-for" if trust_proxy => {
-                req.client = v.split(',').next().unwrap_or("").trim().to_string();
-            }
+            "x-forwarded-for" if trust_proxy => req.client = forwarded_client(v).to_string(),
             _ => {}
         }
     }
@@ -297,5 +329,31 @@ fn main() {
             server.take_touched();
         }
         write_response(&stream, &res);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Review S4: the proxy's own element counts, not one the client sent ahead of it.
+    #[test]
+    fn forwarded_client_is_the_last_element() {
+        assert_eq!(forwarded_client("203.0.113.9"), "203.0.113.9");
+        assert_eq!(forwarded_client("1.2.3.4, 203.0.113.9"), "203.0.113.9");
+        assert_eq!(forwarded_client("spoofed,  2001:db8::1 "), "2001:db8::1");
+    }
+
+    /// Review S6: a line longer than [`MAX_LINE`] is refused with 431, one at the limit is read.
+    #[test]
+    fn lines_are_bounded() {
+        let mut ok = vec![b'a'; MAX_LINE - 1];
+        ok.push(b'\n');
+        assert_eq!(read_line_limited(&mut &ok[..]).unwrap().unwrap().len(), MAX_LINE);
+        let mut long = vec![b'a'; MAX_LINE];
+        long.push(b'\n');
+        assert_eq!(read_line_limited(&mut &long[..]), Some(Err(431)));
+        assert_eq!(read_line_limited(&mut &b"no end"[..]), Some(Err(431)));
+        assert_eq!(read_line_limited(&mut &b""[..]), None);
     }
 }

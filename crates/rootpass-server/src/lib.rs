@@ -42,12 +42,15 @@ pub const SIGNAL_SECONDS: i64 = 60;
 pub const SIGNAL_QUEUE: usize = 16;
 /// Largest request body ([SRV-11]).
 pub const MAX_BODY: usize = 8 * 1024 * 1024;
-/// Rate limit window and the requests per window per identity and per address for sign-in endpoints ([SRV-10]).
+/// Rate limit window and the requests per window per address for sign-in endpoints ([SRV-10]). An identity is never
+/// charged for a request that proves nothing, so that whoever knows an account id cannot lock it out.
 pub const RATE_WINDOW: i64 = 60;
 /// See [`RATE_WINDOW`].
 pub const RATE_LIMIT: u32 = 30;
-/// Most devices a password identity registers ([SRV-22]): as many as a head has key entries ([HED-5]).
+/// Most devices an identity registers ([SRV-21], [SRV-22], [SRV-4]): as many as a head has key entries ([HED-5]).
 pub const MAX_DEVICES: usize = 32;
+/// Most mailboxes an identity's sessions hold at once ([SRV-8]); enrollment needs one or two.
+pub const MAX_MAILBOXES: usize = 8;
 
 /// The server's configuration.
 #[derive(Debug, Clone)]
@@ -270,7 +273,6 @@ impl Server {
         members(m, &["account"])?;
         let account = string(m, "account")?;
         self.check_kind(account)?;
-        self.rate(&format!("account:{account}"), now)?;
         let mut c = [0u8; 32];
         random(&mut c);
         let expires = now + CHALLENGE_SECONDS;
@@ -483,13 +485,12 @@ impl Server {
         {
             return Err(NOT_FOUND);
         }
-        self.rate(&format!("account:{account}"), now)?;
         let auth = Auth {
             account: account.to_string(),
             device: [0; 16],
             token_hash: [0; 32],
         };
-        self.put_mailbox(&auth, name, body, now)
+        self.store_mailbox(&auth, name, body, now, true)
     }
 
     /// `POST /v0/register` ([SRV-3], [SRV-4]; [SRV-21] for a password identity).
@@ -503,6 +504,9 @@ impl Server {
         let auth = parse_key(string(m, "auth")?, KeyType::Ed25519)?;
         let account = self.check_proof(m, now)?;
         if let Some(id) = self.state.identities.get_mut(&account) {
+            if id.devices.len() >= MAX_DEVICES && !id.devices.contains_key(&device) {
+                return Err(ApiError::new(507, "quota"));
+            }
             id.devices.insert(device, auth);
             self.touched.insert(account.clone());
         }
@@ -514,10 +518,10 @@ impl Server {
         let m = obj(body)?;
         members(m, &["account", "device", "nonce", "sig"])?;
         let account = string(m, "account")?.to_string();
+        rootpass::account::source(&account)?;
         let device = fixed::<16>(string(m, "device")?)?;
         let nonce = fixed::<32>(string(m, "nonce")?)?;
         let sig = fixed::<64>(string(m, "sig")?)?;
-        self.rate(&format!("account:{account}"), now)?;
         self.take_challenge(&nonce, &account, now)?;
         let auth = self
             .state
@@ -765,8 +769,14 @@ impl Server {
         Ok((auth.account.clone(), fixed::<32>(name).map_err(|_| NOT_FOUND)?))
     }
 
-    /// `PUT /v0/mailbox/<name>` ([SRV-8]).
+    /// `PUT /v0/mailbox/<name>` ([SRV-8]): at most [`MAX_MAILBOXES`] at once per identity. → 429 `rate_limited`
     pub fn put_mailbox(&mut self, auth: &Auth, name: &str, body: &Value, now: i64) -> ApiResult<Value> {
+        self.store_mailbox(auth, name, body, now, false)
+    }
+
+    /// Store a mailbox message. One posted without a session (`open`) is bounded by the per-address rate limit of
+    /// the router instead of the identity's cap, so that a stranger cannot fill the cap ([SRV-10]).
+    fn store_mailbox(&mut self, auth: &Auth, name: &str, body: &Value, now: i64, open: bool) -> ApiResult<Value> {
         let key = Self::mailbox_key(auth, name)?;
         let m = obj(body)?;
         members(m, &["msg"])?;
@@ -774,11 +784,23 @@ impl Server {
         if msg.is_empty() || msg.len() > MAILBOX_LIMIT {
             return Err(ApiError::new(413, "too_large"));
         }
+        if !open && !self.state.mailboxes.get(&key).is_some_and(|x| !x.open) {
+            let held = self
+                .state
+                .mailboxes
+                .iter()
+                .filter(|((a, _), x)| *a == auth.account && !x.open && x.expires > now)
+                .count();
+            if held >= MAX_MAILBOXES {
+                return Err(ApiError::new(429, "rate_limited"));
+            }
+        }
         self.state.mailboxes.insert(
             key,
             Mailbox {
                 msg,
                 expires: now + MAILBOX_SECONDS,
+                open,
             },
         );
         Ok(Map::new().into())
@@ -808,6 +830,10 @@ impl Server {
             auth.account.clone()
         } else {
             members(m, &["log", "proof"])?;
+            // A proof for another identity is refused before it can change that identity's log (review S7).
+            if string(obj(field(m, "proof")?)?, "account")? != auth.account {
+                return Err(UNAUTHORIZED);
+            }
             self.check_proof(m, now)?
         };
         if account != auth.account {
