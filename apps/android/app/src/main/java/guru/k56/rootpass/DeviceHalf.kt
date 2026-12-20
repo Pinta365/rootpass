@@ -8,7 +8,6 @@ import android.os.CancellationSignal
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
-import android.security.keystore.StrongBoxUnavailableException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.security.KeyStore
 import java.security.SecureRandom
@@ -47,6 +46,8 @@ object DeviceHalf {
         .setUserAuthenticationRequired(true)
         .setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL)
         .setInvalidatedByBiometricEnrollment(true)
+        // Usable only while the phone is unlocked (review A9).
+        .setUnlockedDeviceRequired(true)
         .setIsStrongBoxBacked(strongBox)
         .build()
 
@@ -58,7 +59,8 @@ object DeviceHalf {
             gen.init(spec(true))
             gen.generateKey()
             true
-        } catch (_: StrongBoxUnavailableException) {
+        } catch (_: java.security.ProviderException) {
+            // StrongBoxUnavailableException, or a StrongBox that refuses these parameters (review A9).
             gen.init(spec(false))
             gen.generateKey()
             false

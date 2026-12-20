@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- The system prompt that opens the Keystore key ([DEV-4]). -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- Hides other apps' overlays over rootpass's screens (API 31+, review A5). A normal permission, granted at install. -->
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
     <!-- Only to scan an enrollment QR code, asked for when the user taps Scan ([ENR-2]). -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />

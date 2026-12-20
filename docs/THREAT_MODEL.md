@@ -268,7 +268,7 @@ removed here) or accepted (and moved to section 7), read the rows above with the
 | T-P18: an attacker with many addresses can slow sign-ins down | One address that knows the account id can stop new sign-ins for an identity; a session token can remove every device of a password identity | S1, S2 |
 | T-P8: the enrollment code defends against the server | It is also, for ten minutes, a second half: whoever holds the first half and sees the code can enroll a device of their own | C2 |
 | G-P7, T-P10, AR-P2: a revoked device can race the rotation at the server | With the server's help it can also keep a device that has not seen the rotation writing under a key it reads, until that device meets the real head | C1 |
-| T-P20: cards and identities only on https | The Android app offers cards and identities to any app and on http | A4 |
+| T-P20: cards and identities only on https | The Android app offers cards and identities to any app | A4 |
 | [CLI-3]: keys are in memory only while unlocked; the client locks with the screen | On Android a lock can race a sync, and the timers need a running process | A8 |
 | AR-P8: a compromised developer or store account | The Android signing key is also readable by every CI run of a branch in the repository | CI1 |
 

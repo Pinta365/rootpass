@@ -232,8 +232,17 @@ fun parse(structure: AssistStructure, signers: (String) -> List<ByteArray>): Tar
     if (pw < 0 && Kind.USERNAME !in fields && fields.keys == setOf(Kind.EMAIL)) fields[Kind.USERNAME] = fields.getValue(Kind.EMAIL)
     if (fields.isEmpty()) return null
     val origin = doc?.let { webOrigin(pkg, it.substringBefore('|'), it.substringAfter('|')) }
-    return Target(pkg, origin, fields, browser = trusted)
+    val allowed = if (trusted) browserKinds(fields, origin) else fields
+    if (allowed.isEmpty()) return null
+    return Target(pkg, origin, allowed, browser = trusted)
 }
+
+/**
+ * In a trusted browser, cards and identities only on an `https` page whose origin is known ([CLI-9], [CLI-10], review
+ * A4); logins keep their own rule (matched by origin).
+ */
+internal fun <V> browserKinds(fields: Map<Kind, V>, origin: String?): Map<Kind, V> =
+    if (origin?.startsWith("https://") == true) fields else fields.filterKeys { it.type == "login" }
 
 /** Whether `pkg` is a listed browser signed by one of its certificates (`signers`: DER certificates) ([CLI-9]). */
 fun trustedBrowser(pkg: String, signers: List<ByteArray>, list: Map<String, Set<String>> = TRUSTED_BROWSERS): Boolean {
