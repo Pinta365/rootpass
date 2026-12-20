@@ -292,3 +292,16 @@ test('[ROT-5] epoch records a server sends are not kept unless they verify as a 
   assert.ok(file.length > 0);
   void device; void head; void records;
 });
+
+test('[PER-2] a peer\'s direct successor of the device\'s head is adopted although an edit is pending', async () => {
+  // What a pull ends in: the peer rebased this device's head and puts the result back, one revision on.
+  const { ctx, device } = await deviceWithLocalChange();
+  const view = rp.Store.open(ctx.store.head(), device);
+  const rec = view.putItem(new Uint8Array(), item('peer', 'pw-peer'), random);
+  const next = view.commit(random);
+  view.free();
+  const records = [...ctx.records.values(), rec].map((r) => JSON.parse(r));
+  const res = await acceptPut(ctx, { head: JSON.parse(next), epochs: [], records });
+  assert.equal(res.store.head(), next);
+  assert.deepEqual(passwords(await unlock(device)), [...expected, 'pw-peer'].sort());
+});

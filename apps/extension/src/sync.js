@@ -384,8 +384,8 @@ export async function storeReply(ctx) {
 /**
  * A peer's `put` ([PER-2]): checked like a server write ([SRV-6], [SRV-7]) against this device's newest head, then
  * opened and checked record by record ([HED-11]) before it is adopted ([HED-3]). While this device has changes the
- * agreed head lacks, a newer head is answered with `fork`, so that the peer asks for a pull and this device rebases
- * ([CLI-8]). Returns `{ store, records, reply }`; the passed store must not be used afterwards if it changed.
+ * agreed head lacks, a newer head that is not the direct successor of this device's is answered with `fork`, so that
+ * the peer asks for a pull and this device rebases ([CLI-8]). Returns `{ store, records, reply }`; the passed store must not be used afterwards if it changed.
  * → SyncError `stale`, `fork` and verification codes.
  */
 export async function acceptPut(ctx, body) {
@@ -403,7 +403,8 @@ export async function acceptPut(ctx, body) {
   } catch (e) {
     throw new SyncError(e.message);
   }
-  if (await hasPending(storeId, local)) throw new SyncError('fork');
+  // A direct successor ([HED-2] step 1 checked its `prev`) holds everything here; any other newer head may not.
+  if (body.head.rev !== JSON.parse(local).rev + 1 && (await hasPending(storeId, local))) throw new SyncError('fork');
   const sent = new Map((body.records ?? []).map((r) => [r.id, canonicalString(r)]));
   // Check the records with a separate view first: adopting consumes the open store.
   const probe = core.Store.open(head, device);

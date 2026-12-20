@@ -445,8 +445,8 @@ class Sync(private val db: Kv) {
     /**
      * A peer's `put` ([PER-2]): checked like a server write ([SRV-6], [SRV-7]) against this device's newest head, then
      * opened and checked record by record ([HED-11]) before it is adopted in place ([HED-3]). While this device has
-     * changes the agreed head lacks, a newer head is answered with `fork`, so that the peer asks for a pull and this
-     * device rebases ([CLI-8]). Returns the records the store lists and the reply. → SyncError `stale`, `fork`, `incomplete` and verification codes. On a failed adopt
+     * changes the agreed head lacks, a newer head that is not the direct successor of this device's is answered
+     * with `fork`, so that the peer asks for a pull and this device rebases ([CLI-8]). Returns the records the store lists and the reply. → SyncError `stale`, `fork`, `incomplete` and verification codes. On a failed adopt
      * the store is closed.
      */
     fun acceptPut(
@@ -475,7 +475,10 @@ class Sync(private val db: Kv) {
         } catch (e: CoreException) {
             throw SyncError(e.code())
         }
-        if (hasPending(storeId, local)) throw SyncError("fork")
+        // A direct successor ([HED-2] step 1 checked its `prev`) holds everything here; any other newer head may not.
+        if (sentHead.getLong("rev") != JSONObject(local).getLong("rev") + 1 && hasPending(storeId, local)) {
+            throw SyncError("fork")
+        }
         val given = mutableMapOf<String, String>()
         val rr = body.optJSONArray("records") ?: JSONArray()
         for (i in 0 until rr.length()) {

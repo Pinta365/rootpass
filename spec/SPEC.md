@@ -832,8 +832,9 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   chooses by its own state: it fast-forwards only when its head is the agreed head and nothing is pending (no changed
   items, no pending revocation or kit, [ROT-1], [KIT-4]); otherwise it uploads (the server checks that its head extends
   the server's) or, when the server's head is newer or diverged, re-applies its changes on top of the server's head as
-  above. The same holds for a peer's `put` ([PER-2]: answered `fork` while the device has pending changes) and for an
-  export file ([EXP-6]: treated as diverged).
+  above. The same holds for a peer's `put` ([PER-2]: answered `fork` while the device has pending changes, unless the
+  head is the direct successor of the device's, whose `prev` links it) and for an export file ([EXP-6]: treated as
+  diverged).
 - **[CLI-9]** **Android autofill.** The app fills through the Android Autofill Service, and every suggestion it offers
   is an authenticated dataset without values: a value reaches the other app only after the user taps a suggestion and
   rootpass's own screen (unlocking first if needed) returns it. A page's origin is taken from the reported web domain

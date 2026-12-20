@@ -1422,7 +1422,7 @@ async function serve(peer, req) {
   const head = JSON.parse(store.head());
   if (req.t === 'stores') return { stores: [{ store: storeId, epoch: head.epoch, rev: head.rev }] };
   if (req.store !== storeId) throw new SyncError('not_found');
-  if (req.t === 'get') return storeReply({ store, storeId, records });
+  if (req.t === 'get') return storeReply({ core, store, storeId, records });
   if (req.t !== 'put' && req.t !== 'pull') throw new SyncError('bad_field');
   if (syncing) throw new SyncError('busy');
   syncing = true;
@@ -1542,7 +1542,7 @@ async function directOnce(cfg) {
   }
   syncState(done.length > 0
     ? `directly with ${done.length} device${done.length === 1 ? '' : 's'} at ${t}`
-    : `directly: no other device reachable at ${t} (they sync when both are unlocked)`);
+    : `directly: no other device reachable at ${t} (they sync when both are unlocked)${away.length ? ` [${away.join(',')}]` : ''}`);
 }
 
 async function runSync() {

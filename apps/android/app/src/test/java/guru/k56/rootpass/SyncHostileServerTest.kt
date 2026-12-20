@@ -315,4 +315,22 @@ class SyncHostileServerTest {
         val stores = JSONArray().put(JSONObject().put("head", JSONObject(local)).put("epochs", epochs).put("items", items))
         exportBuild(p.account, now(), canon(stores))
     }
+
+    @Test
+    fun aPeersDirectSuccessorIsAdoptedAlthoughAnEditIsPending() {
+        // What a pull ends in: the peer rebased this phone's head and puts the result back, one revision on.
+        val (p, _, _) = phoneWithLocalChangeOnHonest()
+        val view = Store.open(p.store.head(), p.device)
+        val item = JSONObject().put("v", 1).put("type", "login").put("created", 1).put("modified", 300)
+            .put("fields", JSONObject().put("title", "peer").put("password", "pw-peer"))
+        val rec = view.putItem(ByteArray(0), item.toString())
+        val next = view.commit()!!
+        view.erase()
+        view.destroy()
+        val body = JSONObject().put("head", JSONObject(next)).put("epochs", JSONArray())
+            .put("records", JSONArray((p.records.values + rec).map(::JSONObject)))
+        p.records = p.sync.acceptPut(p.device, p.account, p.sid, p.store, p.records, body).first
+        assertEquals(next, p.store.head())
+        assertEquals((expected + "pw-peer").sorted(), p.savedPasswords())
+    }
 }
