@@ -388,6 +388,23 @@ fn parse_epochs(s: &str) -> Result<Vec<rootpass::head::EpochRecord>, JsError> {
         .collect()
 }
 
+/// The epoch records to keep for a verified head ([ROT-5]): those of `epochs` (a JSON array; entries that do not parse
+/// are skipped) that verify as a chain back from `head`, with the head's own, as a canonical JSON array.
+#[wasm_bindgen(js_name = chainEpochs)]
+pub fn chain_epochs(head: &str, epochs: &str) -> Result<String, JsError> {
+    let h = head_from(head)?;
+    let list: Vec<_> = match json(epochs)? {
+        Value::Array(a) => a
+            .iter()
+            .filter_map(|e| rootpass::head::EpochRecord::from_value(e).ok())
+            .collect(),
+        _ => Vec::new(),
+    };
+    Ok(to_string(&Value::Array(
+        h.chain_epochs(&list).iter().map(|r| r.to_value()).collect(),
+    )))
+}
+
 /// Verify a head against the newest one held (`previous` empty for first contact) ([HED-2], [HED-3]).
 #[wasm_bindgen(js_name = verifyHead)]
 pub fn verify_head(head: &str, previous: &str, epochs: &str, account: &str, store: &[u8]) -> Result<(), JsError> {

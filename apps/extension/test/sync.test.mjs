@@ -37,11 +37,12 @@ globalThis.indexedDB = {
 const { default: init, ...rp } = await import('../src/wasm/rootpass_wasm.js');
 await init({ module_or_path: readFileSync(new URL('../src/wasm/rootpass_wasm_bg.wasm', import.meta.url)) });
 const db = await import('../src/db.js');
-const { SyncError, syncStore, markDirty } = await import('../src/sync.js');
+const { SyncError, syncStore, markDirty, acceptPut, knownEpochs, rotateStore } = await import('../src/sync.js');
 const { canonicalString } = await import('../src/vendor/rootcard/src/index.js');
 
 const random = (buf) => webcrypto.getRandomValues(buf);
 const rand = (n) => webcrypto.getRandomValues(new Uint8Array(n));
+const b64 = (a) => btoa(String.fromCharCode(...a)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const unb64 = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 const b32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 const now = 1_800_000_000;
@@ -117,7 +118,24 @@ async function deviceWithLocalChange() {
   assert.equal(first.outcome, 'uploaded');
   ctx = { ...ctx, store: first.store, records: first.records };
   await save(ctx, ids[0], item('bank', 'new-bank-password', now + 10));
-  return { ctx, device, ...honest.state() };
+  return { ctx, device, honest, ...honest.state() };
+}
+
+/**
+ * Another device writes `n` new items to the server, one revision each, from the server's head: the store then stands
+ * `n` revisions ahead of the head this device agreed on, with no link to this device's own head ([HED-2]).
+ */
+async function otherDeviceWrites(honest, device, n) {
+  for (let i = 0; i < n; i++) {
+    const { head, records } = honest.state();
+    const view = rp.Store.open(head, device);
+    const rec = view.putItem(new Uint8Array(), item(`other-${i}`, `pw-other-${i}`), random);
+    const next = view.commit(random);
+    const present = Object.keys(JSON.parse(view.body()).items);
+    view.free();
+    const h = JSON.parse(next);
+    await honest.call('PUT', `/stores/${h.store}`, { head: h, present, records: [...records.values(), rec].map((r) => JSON.parse(r)) });
+  }
 }
 
 /** A server that answers the read with `records`, the first upload with `fork`, and accepts what comes after. */
@@ -187,4 +205,90 @@ test('[HED-11] a fast-forward with a damaged record is refused before the head i
   // The open store was not consumed and still stands at the device's own head.
   assert.equal(res.store.head(), mine);
   assert.deepEqual(passwords(await unlock(device)), expected);
+});
+
+test('[CLI-8] an edit not yet uploaded survives a server head several revisions ahead (SY2)', async () => {
+  const { ctx, device, honest } = await deviceWithLocalChange();
+  await otherDeviceWrites(honest, device, 3);
+  const res = await syncStore(honest, ctx);
+  // Not a fast-forward: the server's head verifies as newer, but it does not hold the edit made here.
+  assert.equal(res.outcome, 'merged');
+  const u = await unlock(device);
+  assert.equal(u.listed, 7);
+  assert.deepEqual(passwords(u), [...expected, 'pw-other-0', 'pw-other-1', 'pw-other-2'].sort());
+  // The server holds the edit too, and the next sync agrees with nothing left to do.
+  assert.equal((await syncStore(honest, { ...ctx, store: res.store, records: res.records })).outcome, 'current');
+});
+
+test('[CLI-8] a device with nothing pending still fast-forwards to a head several revisions ahead', async () => {
+  const { ctx, device, honest } = await deviceWithLocalChange();
+  const first = await syncStore(honest, ctx);
+  assert.equal(first.outcome, 'pushed');
+  await otherDeviceWrites(honest, device, 3);
+  const res = await syncStore(honest, { ...ctx, store: first.store, records: first.records });
+  assert.equal(res.outcome, 'pulled');
+  assert.equal((await unlock(device)).listed, 7);
+});
+
+test('[ROT-1] a revocation made here reaches a server that is several revisions ahead (SY2)', async () => {
+  for (const t of tables.values()) t.clear();
+  const account = Array.from({ length: 52 }, (_, i) => (i === 51 ? '0' : b32[rand(1)[0] % 32])).join('');
+  const device = rp.Device.create(rp.seedGenerate(random), rand(32), account, random);
+  const other = rp.Device.create(rp.seedGenerate(random), rand(32), account, random);
+  const store = rp.Store.create(account, 'Personal', device, 'Laptop', false, new Uint8Array(), now, random);
+  const storeId = JSON.parse(store.head()).store;
+  const t = rp.enrollmentCode(random);
+  store.addDevice(t, other.enrollmentRequest(t, account, 'Phone', false, random), device.id, now, random);
+  await db.put('heads', storeId, store.commit(random));
+  let ctx = { core: rp, device, account, store, storeId, records: new Map() };
+  await save(ctx, undefined, item('bank', 'pw-bank'));
+  const honest = honestServer();
+  const up = await syncStore(honest, ctx);
+  assert.equal(up.outcome, 'uploaded');
+  ctx = { ...ctx, store: up.store, records: up.records };
+  await otherDeviceWrites(honest, device, 3);
+  // Revoke the phone here: a new epoch one revision after the agreed head, as the vault page does it.
+  const otherId = b64(other.id);
+  const rotated = rotateStore(ctx.store, [otherId], ctx.records);
+  const head = ctx.store.commit(random);
+  for (const [id, r] of rotated) await db.put('records', `${storeId}/${id}`, r);
+  await db.put('heads', storeId, head);
+  await db.put('meta', `revoke:${storeId}`, [otherId]);
+  const res = await syncStore(honest, { ...ctx, records: rotated });
+  assert.equal(res.outcome, 'merged');
+  const server = rp.Store.open(honest.state().head, device);
+  const body = JSON.parse(server.body());
+  server.free();
+  assert.equal(JSON.parse(honest.state().head).epoch, 2);
+  assert.equal(body.devices[otherId], undefined);
+  assert.equal(Object.keys(body.items).length, 4);
+  // The epoch record of the new epoch is kept for peers and export files ([ROT-5]).
+  assert.deepEqual((await knownEpochs(rp, storeId, res.store.head())).map((e) => e.epoch), [2]);
+});
+
+test('[PER-2] a peer\'s newer head is answered with fork while an edit here is pending (SY2)', async () => {
+  const { ctx, device, honest } = await deviceWithLocalChange();
+  // Two revisions ahead of the head with the edit: one ahead would already be a fork by [HED-2] step 1.
+  await otherDeviceWrites(honest, device, 3);
+  const { head, records } = honest.state();
+  const body = { head: JSON.parse(head), epochs: [], records: [...records.values()].map((r) => JSON.parse(r)) };
+  await assert.rejects(acceptPut(ctx, body), (e) => e instanceof SyncError && e.code === 'fork');
+  assert.deepEqual(passwords(await unlock(device)), expected);
+});
+
+test('[ROT-5] epoch records a server sends are not kept unless they verify as a chain from the head (SY3)', async () => {
+  const { ctx, device, head, records } = await deviceWithLocalChange();
+  const first = await syncStore(honestServer(), ctx);
+  const local = first.store.head();
+  const junk = { call: async () => ({ head: JSON.parse(local), epochs: [{ x: 1 }], records: [...first.records.values()].map((r) => JSON.parse(r)) }) };
+  assert.equal((await syncStore(junk, { ...ctx, store: first.store, records: first.records })).outcome, 'current');
+  assert.deepEqual(await db.get('epochs', ctx.storeId), []);
+  // A list stored by an older version is checked again when it is read, and the export still builds.
+  await db.put('epochs', ctx.storeId, [{ x: 1 }, 'junk']);
+  const epochs = await knownEpochs(rp, ctx.storeId, local);
+  assert.deepEqual(epochs, []);
+  const items = [...first.records.values()].map((r) => JSON.parse(r));
+  const file = rp.exportBuild(ctx.account, now, canonicalString([{ head: JSON.parse(local), epochs, items }]));
+  assert.ok(file.length > 0);
+  void device; void head; void records;
 });

@@ -9,6 +9,7 @@ import org.json.JSONObject
 import guru.k56.rootpass.core.CoreException
 import guru.k56.rootpass.core.Device
 import guru.k56.rootpass.core.Store
+import guru.k56.rootpass.core.chainEpochs
 import guru.k56.rootpass.core.accountGenerate
 import guru.k56.rootpass.core.accountParse
 import guru.k56.rootpass.core.kitAuth
@@ -290,6 +291,8 @@ class Setup(private val db: Kv) {
         val store = Store.create(k.owner, "Personal", k.device, k.label, false, k.kitBox, now())
         val head = store.head()
         db.put("heads", JSONObject(head).getString("store"), head)
+        // Every later head of the store extends this one: the base a first rebase starts from ([CLI-8]).
+        db.put("meta", "base:${JSONObject(head).getString("store")}", head)
         store.erase()
         store.destroy()
         k.device.erase()
@@ -456,7 +459,7 @@ class Setup(private val db: Kv) {
             if (!complete) continue // a damaged or missing record: not adopted ([HED-11], [SRV-7])
             for ((id, c) in keep) db.put("records", "$sid/$id", c)
             db.put("heads", sid, head)
-            db.put("epochs", sid, epochs)
+            db.put("epochs", sid, chainEpochs(head, epochs)) // [ROT-5]
             db.put("meta", "base:$sid", head)
             db.put("meta", "dirty:$sid", "{}")
             joined++
@@ -513,7 +516,7 @@ class Setup(private val db: Kv) {
                 }
                 for ((id, c) in records) db.put("records", "$sid/$id", c)
                 db.put("heads", sid, next)
-                db.put("epochs", sid, canon(epochs))
+                db.put("epochs", sid, chainEpochs(next, epochs.toString())) // [ROT-5]
                 db.put("meta", "dirty:$sid", "{}")
                 n++
             } finally {

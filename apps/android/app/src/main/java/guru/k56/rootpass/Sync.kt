@@ -5,6 +5,7 @@ import org.json.JSONObject
 import guru.k56.rootpass.core.CoreException
 import guru.k56.rootpass.core.Device
 import guru.k56.rootpass.core.Store
+import guru.k56.rootpass.core.chainEpochs
 import guru.k56.rootpass.core.kitSignRegister
 import guru.k56.rootpass.core.verifyHead
 
@@ -136,23 +137,40 @@ class Sync(private val db: Kv) {
         for ((id, r) in records) db.put("records", "$storeId/$id", r)
     }
 
-    /** The epoch records known for a store, with the head's own ([ROT-4]); sent with an upload ([SRV-6]). */
-    fun knownEpochs(storeId: String, head: String): JSONArray {
-        val known = db.get("epochs", storeId)?.let(::JSONArray) ?: JSONArray()
-        val h = JSONObject(head)
-        val rotated = h.optJSONObject("rotated") ?: return known
-        val epoch = h.getLong("epoch")
-        for (i in 0 until known.length()) if (known.getJSONObject(i).getLong("epoch") == epoch) return known
-        val list = (0 until known.length()).map { known.getJSONObject(it) }.toMutableList()
-        list.add(
-            JSONObject().put("epoch", epoch).put("key", h.get("key")).put("prev_key", rotated.get("prev_key"))
-                .put("from", rotated.get("from")).put("sig", rotated.get("sig")),
-        )
-        return JSONArray(list.sortedBy { it.getLong("epoch") })
+    /**
+     * The epoch records kept for a store, with the head's own ([ROT-4]); passed on to the server, peers and export
+     * files ([EXP-1]). Only those that verify as a chain back from `head`, a head this device has verified ([ROT-5]):
+     * the stored list is checked again here, and `extra` (records that came with `head`) can only add links to it.
+     */
+    fun knownEpochs(storeId: String, head: String, extra: JSONArray? = null): JSONArray {
+        val list = JSONArray()
+        val stored = try {
+            db.get("epochs", storeId)?.let(::JSONArray)
+        } catch (_: org.json.JSONException) {
+            null
+        }
+        for (a in listOfNotNull(stored, extra)) for (i in 0 until a.length()) list.put(a.get(i))
+        return try {
+            JSONArray(chainEpochs(head, list.toString()))
+        } catch (_: CoreException) {
+            JSONArray(chainEpochs(head, "[]"))
+        }
     }
 
-    private fun agreed(storeId: String, head: String) {
-        db.put("epochs", storeId, canon(knownEpochs(storeId, head)))
+    /**
+     * Whether this device holds changes the agreed head lacks ([CLI-8]): a head of its own, changed items, or a pending
+     * revocation or kit. Only a device with none may fast-forward to a newer head; a newer head is not shown to extend
+     * the device's own ([HED-2]).
+     */
+    fun hasPending(storeId: String, local: String): Boolean {
+        val base = db.get("meta", "base:$storeId")
+        val dirty = db.get("meta", "dirty:$storeId")?.let(::JSONObject) ?: JSONObject()
+        return (base != null && base != local) || dirty.length() > 0 || pendingRevocations(storeId).isNotEmpty() ||
+            db.get("meta", "kit:$storeId") != null
+    }
+
+    private fun agreed(storeId: String, head: String, extra: JSONArray? = null) {
+        db.put("epochs", storeId, canon(knownEpochs(storeId, head, extra)))
         db.put("meta", "base:$storeId", head)
         db.put("meta", "dirty:$storeId", "{}")
         db.put("heads", storeId, head)
@@ -287,9 +305,7 @@ class Sync(private val db: Kv) {
             val remoteHead = canon(remote.getJSONObject("head"))
             val remoteEpochs = remote.getJSONArray("epochs")
             val epochs = canon(remoteEpochs)
-            // Epoch records are public; keep them for export files ([EXP-1]).
-            val known = db.get("epochs", storeId)?.let(::JSONArray)?.length() ?: 0
-            if (remoteEpochs.length() > known) db.put("epochs", storeId, epochs)
+            // The server's epoch records are kept only once the head they come with is verified ([ROT-5]).
             val remoteRecords = mutableMapOf<String, String>()
             val remoteRevs = mutableMapOf<String, String>()
             val rr = remote.getJSONArray("records")
@@ -299,7 +315,7 @@ class Sync(private val db: Kv) {
                 remoteRevs[r.getString("id")] = "${r.get("epoch")}/${r.get("rev")}"
             }
             if (remoteHead == local) {
-                agreed(storeId, local)
+                agreed(storeId, local, remoteEpochs)
                 return Result(records, "current")
             }
             var order = try {
@@ -308,13 +324,15 @@ class Sync(private val db: Kv) {
             } catch (e: CoreException) {
                 e.code()
             }
-            if (order == "newer") {
-                // Fast-forward: the server's head extends ours, so it holds every local change ([HED-3]). The
+            // A newer head is not shown to extend ours ([HED-2]): the path follows from this device's own state.
+            val pending = hasPending(storeId, local)
+            if (order == "newer" && !pending) {
+                // Fast-forward: nothing here since the agreed head, so the server's head loses nothing ([HED-3]). The
                 // records are checked with a separate view first, so a refused head leaves the open store as it was.
                 val recs = listedRecords(Store.open(remoteHead, device), remoteRecords, records, close = true)
                 store.adopt(remoteHead, device, epochs)
                 saveRecords(storeId, recs)
-                agreed(storeId, remoteHead)
+                agreed(storeId, remoteHead, remoteEpochs)
                 return Result(recs, "pulled")
             }
             if (order == "stale") {
@@ -328,11 +346,19 @@ class Sync(private val db: Kv) {
                     else -> order = "fork"
                 }
             }
-            if (order != "fork") throw SyncError(order)
+            // With changes here, a head that is newer than ours, or that does not follow from ours (a rotation made
+            // here, a fork), is checked against the agreed head instead and the changes are re-applied on top of it.
+            if (order != "fork" && !pending) throw SyncError(order)
 
             // Both changed since the last agreed head: rebase the local changes onto the server's head ([CLI-8]).
-            val base = db.get("meta", "base:$storeId") ?: throw SyncError("fork")
-            verifyHead(remoteHead, base, epochs, account, sid)
+            // A device that never agreed on a head rebases a newer head on its own: a conflict copy too many at
+            // worst, never a lost edit.
+            val base = db.get("meta", "base:$storeId") ?: (if (order == "newer") local else throw SyncError(order))
+            try {
+                verifyHead(remoteHead, base, epochs, account, sid)
+            } catch (e: CoreException) {
+                throw SyncError(e.code())
+            }
             val baseStore = Store.open(base, device)
             val baseItems = listed(baseStore)
             baseStore.erase()
@@ -359,6 +385,8 @@ class Sync(private val db: Kv) {
                         recs[id] = fresh.putItem(unb64(id), mine.toString())
                         continue
                     }
+                    // The same edit on both sides (an upload that was not recorded here as agreed): nothing to merge.
+                    if (canon(mine) == canon(theirs)) continue
                     // Two edits of one item: the later `modified` wins (the server's on a tie); the other version is
                     // kept as a marked conflict copy ([CLI-8], [FLD-6]).
                     val mineWins = mine.optLong("modified") > theirs.optLong("modified")
@@ -394,12 +422,13 @@ class Sync(private val db: Kv) {
             if (head != remoteHead && push(head, recs, remoteRevs) != "ok") {
                 // Someone wrote in between: keep the rebased state locally and go again.
                 saveRecords(storeId, recs)
+                db.put("epochs", storeId, canon(knownEpochs(storeId, head, remoteEpochs)))
                 db.put("heads", storeId, head)
                 db.put("meta", "base:$storeId", remoteHead)
                 return@repeat
             }
             saveRecords(storeId, recs)
-            agreed(storeId, head)
+            agreed(storeId, head, remoteEpochs)
             return Result(recs, "merged")
         }
         throw SyncError("busy")
@@ -415,8 +444,9 @@ class Sync(private val db: Kv) {
 
     /**
      * A peer's `put` ([PER-2]): checked like a server write ([SRV-6], [SRV-7]) against this device's newest head, then
-     * opened and checked record by record ([HED-11]) before it is adopted in place ([HED-3]). Returns the records the
-     * store lists and the reply. → SyncError `stale`, `fork`, `incomplete` and verification codes. On a failed adopt
+     * opened and checked record by record ([HED-11]) before it is adopted in place ([HED-3]). While this device has
+     * changes the agreed head lacks, a newer head is answered with `fork`, so that the peer asks for a pull and this
+     * device rebases ([CLI-8]). Returns the records the store lists and the reply. → SyncError `stale`, `fork`, `incomplete` and verification codes. On a failed adopt
      * the store is closed.
      */
     fun acceptPut(
@@ -445,6 +475,7 @@ class Sync(private val db: Kv) {
         } catch (e: CoreException) {
             throw SyncError(e.code())
         }
+        if (hasPending(storeId, local)) throw SyncError("fork")
         val given = mutableMapOf<String, String>()
         val rr = body.optJSONArray("records") ?: JSONArray()
         for (i in 0 until rr.length()) {
@@ -454,9 +485,8 @@ class Sync(private val db: Kv) {
         // Check the records with a separate view first ([HED-11]).
         val recs = listedRecords(Store.open(head, device), given, records, close = true)
         store.adopt(head, device, epochs)
-        db.put("epochs", storeId, epochs)
         saveRecords(storeId, recs)
-        agreed(storeId, head)
+        agreed(storeId, head, JSONArray(epochs))
         return recs to reply
     }
 }

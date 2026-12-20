@@ -174,7 +174,7 @@ async function adopt(core, device, account, copies) {
     if (recs.size !== Object.keys(listed).length) continue; // incomplete ([HED-11])
     for (const [id, rec] of recs) await db.put('records', `${sid}/${id}`, rec);
     await db.put('heads', sid, head);
-    await db.put('epochs', sid, remote.epochs);
+    await db.put('epochs', sid, JSON.parse(core.chainEpochs(head, JSON.stringify(remote.epochs)))); // [ROT-5]
     await db.put('meta', `base:${sid}`, head);
     await db.put('meta', `dirty:${sid}`, {});
     joined++;
@@ -226,7 +226,7 @@ async function recover(core, api, copies, device, account, label, kit, r) {
     store.free();
     for (const [id, c] of records) await db.put('records', `${sid}/${id}`, c);
     await db.put('heads', sid, next);
-    await db.put('epochs', sid, copy.epochs);
+    await db.put('epochs', sid, JSON.parse(core.chainEpochs(next, JSON.stringify(copy.epochs)))); // [ROT-5]
     await db.put('meta', `dirty:${sid}`, {});
     n++;
   }
@@ -261,6 +261,8 @@ function showKit(core, { account, kit, kitBox, device, label, text, check }) {
     const store = core.Store.create(account, 'Personal', device, label, false, kitBox, now(), random);
     const head = store.head();
     await db.put('heads', JSON.parse(head).store, head);
+    // Every later head of the store extends this one: the base a first rebase starts from ([CLI-8]).
+    await db.put('meta', `base:${JSON.parse(head).store}`, head);
     store.free();
     device.free();
     $('kit-code').textContent = '';

@@ -283,6 +283,43 @@ impl Head {
         })
     }
 
+    /// The epoch records of this head's store that a device keeps ([ROT-5]): from `epochs`, the ones that verify as a
+    /// chain back from this head, which must itself be verified. Starting with the head's own record, the record of
+    /// epoch `e − 1` is one whose key is the `prev_key` of the record of epoch `e` and whose rotation verifies with its
+    /// own `prev_key` ([ROT-2]); the walk stops at the first epoch with no such record. Records of other epochs, of
+    /// another chain or with a bad signature are left out. Returned in ascending epoch order, ending with the head's
+    /// own record; empty at epoch 1.
+    pub fn chain_epochs(&self, epochs: &[EpochRecord]) -> Vec<EpochRecord> {
+        let mut out = Vec::new();
+        let Some(own) = self.epoch_record() else {
+            return out;
+        };
+        let follows = |r: &EpochRecord| {
+            r.epoch >= 2
+                && r.verify_after(&self.account, &self.store, r.epoch - 1, &r.rotation.prev_key)
+                    .is_ok()
+        };
+        if !follows(&own) {
+            return out;
+        }
+        out.push(own);
+        let mut expected = own.rotation.prev_key;
+        let mut epoch = own.epoch;
+        while epoch > 2 {
+            epoch -= 1;
+            let Some(r) = epochs
+                .iter()
+                .find(|r| r.epoch == epoch && r.key == expected && follows(r))
+            else {
+                break;
+            };
+            out.push(*r);
+            expected = r.rotation.prev_key;
+        }
+        out.reverse();
+        out
+    }
+
     /// `verify_head` ([HED-2]) after parsing: account, store, chain, rotation, signature. `previous` is the newest
     /// head the verifier holds, `epochs` the epoch records after it ([ROT-4]). → `account_mismatch`,
     /// `store_mismatch`, `stale`, `fork`, `bad_rotation`, `bad_signature`

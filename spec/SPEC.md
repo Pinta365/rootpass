@@ -346,6 +346,7 @@ Wrap { "epk": "x25519:<ephemeral key>", "nonce": "<b64u 12 bytes>", "ct": "<b64u
 
   *Note:* a head more than one `rev` ahead is accepted without its intermediate heads: within an epoch only holders of
   `VK` can sign, and across epochs the epoch records carry the authority. The server keeps only the newest head.
+  Such a head is not shown to extend `previous`: it may lack changes made after `previous` ([CLI-8]).
 - **[HED-3]** **Monotonicity.** Every party that stores a head (each device, the server) keeps the newest one it has
   verified and replaces it only with one that verifies against it ([HED-2] with `previous` = the stored head): it
   never moves backwards (`stale`) and never switches to a fork (`fork`).
@@ -552,6 +553,14 @@ and cannot be ground offline.
 - **[ROT-4]** An **epoch record** `{ "epoch": e, "key": …, "prev_key": …, "from": …, "sig": … }` is the `rotated` of
   epoch `e` with its key. The server ([SRV-6]) and export files ([EXP-1]) keep one for every epoch after the first,
   so that a device that missed whole epochs can follow them ([HED-2] step 2).
+- **[ROT-5]** **Which epoch records a device keeps.** Only records that verify as a chain back from a head the device
+  has verified and holds: the head's own `rotated`; then the record of epoch `e − 1` whose `key` is the `prev_key` of
+  the record of epoch `e` and whose signature verifies with its own `prev_key` ([ROT-2]); and so on down to epoch 2,
+  stopping at the first epoch with no such record. Records of other epochs, of another chain or with a bad signature
+  are dropped, when they arrive and again when the stored list is read. A device never stores the `epochs` a server,
+  a peer or a file sends before the head they come with is verified. *Rationale:* the device passes these records on
+  to the server, peers and export files ([EXP-1]); a list it never checked would let one bad answer break every later
+  export.
 - **[ROT-3]** A rotation is also made after a kit is replaced because it may be exposed ([KIT-4]) and whenever the user
   asks.
 
@@ -818,7 +827,13 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   changed on one side only takes that change; an item changed on both sides keeps the version with the later
   `modified` (the server's on a tie) and saves the other version as a new item, a **conflict copy** marked as such
   (docs/ITEMS.md [FLD-6]) and shown with a visible mark, so no edit is lost; an edit on one side wins over a delete on
-  the other. The result is a new head that extends the server's.
+  the other. The result is a new head that extends the server's. A head that verifies as newer ([HED-2]) is not
+  thereby a descendant of the device's head: a head two or more revisions ahead carries no link to it. So the device
+  chooses by its own state: it fast-forwards only when its head is the agreed head and nothing is pending (no changed
+  items, no pending revocation or kit, [ROT-1], [KIT-4]); otherwise it uploads (the server checks that its head extends
+  the server's) or, when the server's head is newer or diverged, re-applies its changes on top of the server's head as
+  above. The same holds for a peer's `put` ([PER-2]: answered `fork` while the device has pending changes) and for an
+  export file ([EXP-6]: treated as diverged).
 - **[CLI-9]** **Android autofill.** The app fills through the Android Autofill Service, and every suggestion it offers
   is an authenticated dataset without values: a value reaches the other app only after the user taps a suggestion and
   rootpass's own screen (unlocking first if needed) returns it. A page's origin is taken from the reported web domain
