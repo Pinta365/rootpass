@@ -6,7 +6,7 @@
 | Subject | The whole repository at commit `1fe640b` (version 0.3.1): the core, the bindings, `rootpassd`, the extension, the Android app, CI and release workflows |
 | Read against | [SPEC.md](../../spec/SPEC.md), [THREAT_MODEL.md](../THREAT_MODEL.md), [DECISIONS.md](../DECISIONS.md), [ARCHITECTURE.md](../ARCHITECTURE.md) and [REVIEW.md](../REVIEW.md) at the same commit; the `rootcard` crate 0.3.6 as vendored by Cargo |
 | Reviewer | **Claude Fable 5.2**, an AI model by Anthropic, asked by the owner. This is an AI review: every part of it (plan, reading, tests, this text) was done by the model, and no human has checked the findings |
-| Status | SY1 and A1 are fixed in the change that adds this report, at the owner's request; each says how. Fixed since: A2, A3, A5, A6 (Android), A7, E1, E2, E3, E4, E5 (extension), E6, SY2, SY3. Everything else is open. File and line references are to `1fe640b` |
+| Status | SY1 and A1 are fixed in the change that adds this report, at the owner's request; each says how. Fixed since: A2, A3, A5, A6 (Android), A7, A8, E1, E2, E3, E4, E5 (extension), E6, SY2, SY3. Everything else is open. File and line references are to `1fe640b` |
 | Kind | Internal code and design review. It does not replace the external review ([#4](https://github.com/rootcard/rootpass/issues/4)), and it is not evidence that rootpass is safe to use |
 
 ## Verdict
@@ -100,7 +100,7 @@ Severity is judged against the threat model, not against a generic scale:
 | A5 | low | Android | The confirmation screens have no protection against overlays | fixed ([#67](https://github.com/rootcard/rootpass/issues/67)) |
 | A6 | low | Android | Responses from the server and the home have no size limit | fixed ([#67](https://github.com/rootcard/rootpass/issues/67)) |
 | A7 | low | Android | An asset-links cache key can exceed the file-name limit and end the process | fixed ([#67](https://github.com/rootcard/rootpass/issues/67)) |
-| A8 | low | Android | Locking is not serialised with sync, and the timers need a running process | open |
+| A8 | low | Android | Locking is not serialised with sync, and the timers need a running process | fixed ([#67](https://github.com/rootcard/rootpass/issues/67)) |
 | S7 | info | server | `forget` with another identity's proof loses that identity's log update | open |
 | S8 | info | server | The signed store delete names neither the server nor a nonce | open |
 | C3 | info | core | The item limit is not enforced by the core | open |
@@ -711,6 +711,12 @@ the process is frozen, so keys and decrypted items can stay in memory past the i
 needs a device test.
 
 *Recommendation:* take the mutex (or check a generation counter) in `lock()`; also lock from the process lifecycle.
+
+*Status: fixed* ([#67](https://github.com/rootcard/rootpass/issues/67)). `lock()` counts locks; a sync takes a store it
+opened only if no lock came since it started (`adopt`, erasing it otherwise), `reopenSaved` keeps nothing open after a
+lock, and `publish` shows nothing a lock has cleared. Every screen and fill request first checks the idle time by
+`elapsedRealtime` (`lockIfIdle`, `IdleTest`), so a frozen process locks before it shows anything. A screen-off while
+the process is frozen still locks when the system delivers the broadcast, which it holds for a frozen process.
 
 #### A9. Smaller observations (info)
 

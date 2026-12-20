@@ -28,6 +28,7 @@ import guru.k56.rootpass.Vault
 class RootpassAutofillService : AutofillService() {
     override fun onFillRequest(request: FillRequest, cancellationSignal: CancellationSignal, callback: FillCallback) {
         Vault.init(this)
+        Vault.lockIfIdle()
         val structure = request.fillContexts.lastOrNull()?.structure
         val target = structure?.let { parse(it) { pkg -> installedSigners(this, pkg) } }
         if (target == null || target.packageName == packageName || target.ids.isEmpty()) {
