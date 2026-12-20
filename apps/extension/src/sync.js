@@ -164,12 +164,41 @@ export async function markDirty(storeId, id) {
 
 const listed = (store) => JSON.parse(store.body()).items;
 
-async function saveRecords(storeId, records) {
-  for (const r of await db.all('records')) {
-    const rec = JSON.parse(r);
-    if (rec.store === storeId && !records.has(rec.id)) await db.del('records', `${storeId}/${rec.id}`);
+/**
+ * Keep a store's new state in one transaction (SY5): `records` (all the head lists, or undefined to leave them as
+ * they are), the head, and the meta that goes with it (`base`, `dirty`, `epochs` where given). A page that ends
+ * half-way never leaves a head without its records.
+ */
+export async function keep(storeId, records, head, { base, dirty, epochs } = {}) {
+  const ops = [];
+  if (records) {
+    for (const r of await db.all('records')) {
+      const rec = JSON.parse(r);
+      if (rec.store === storeId && !records.has(rec.id)) ops.push(['del', 'records', `${storeId}/${rec.id}`]);
+    }
+    for (const [id, r] of records) ops.push(['put', 'records', `${storeId}/${id}`, r]);
   }
-  for (const [id, r] of records) await db.put('records', `${storeId}/${id}`, r);
+  if (epochs) ops.push(['put', 'epochs', storeId, epochs]);
+  if (base) ops.push(['put', 'meta', `base:${storeId}`, base]);
+  if (dirty) ops.push(['put', 'meta', `dirty:${storeId}`, dirty]);
+  ops.push(['put', 'heads', storeId, head]);
+  await db.batch(ops);
+}
+
+/**
+ * Keep a change made on this device in one transaction (SY5): the item records written (`id → record`) or removed
+ * (`id → null`), the new head if there is one, and the changed-item marks for the next sync ([CLI-8]).
+ */
+export async function saveChange(storeId, head, changed) {
+  const dirty = (await db.get('meta', `dirty:${storeId}`)) ?? {};
+  const ops = [];
+  for (const [id, rec] of changed) {
+    ops.push(rec === null ? ['del', 'records', `${storeId}/${id}`] : ['put', 'records', `${storeId}/${id}`, rec]);
+    dirty[id] = true;
+  }
+  ops.push(['put', 'meta', `dirty:${storeId}`, dirty]);
+  if (head) ops.push(['put', 'heads', storeId, head]);
+  await db.batch(ops);
 }
 
 /**
@@ -200,11 +229,10 @@ export async function hasPending(storeId, local) {
   return (base !== undefined && base !== local) || Object.keys(dirty).length > 0 || revoke.length > 0 || Boolean(kit);
 }
 
-async function agreed(core, storeId, head, extra) {
-  await db.put('epochs', storeId, await knownEpochs(core, storeId, head, extra));
-  await db.put('meta', `base:${storeId}`, head);
-  await db.put('meta', `dirty:${storeId}`, {});
-  await db.put('heads', storeId, head);
+/** Keep a head both sides agreed on, with its records if they changed, in one transaction. */
+async function agreed(core, storeId, head, extra, records) {
+  const epochs = await knownEpochs(core, storeId, head, extra);
+  await keep(storeId, records, head, { base: head, dirty: {}, epochs });
 }
 
 function readOr(store, rec) {
@@ -251,6 +279,7 @@ export async function syncStore(api, ctx) {
       const body = JSON.parse(store.body()).items;
       const present = Object.keys(body);
       // A record the server lacks, or holds at another revision or epoch (a rotation re-encrypts at the same rev).
+      if (present.some((id) => !recs.has(id))) throw new SyncError('incomplete');
       const send = present.map((id) => JSON.parse(recs.get(id))).filter((r) => have?.get(r.id) !== `${r.epoch}/${r.rev}`);
       try {
         // The epoch records go along: a server that lacks the store needs them from epoch 2 on ([SRV-6]).
@@ -273,6 +302,20 @@ export async function syncStore(api, ctx) {
     // The server's epoch records are kept only once the head they come with is verified ([ROT-5]).
     const remoteRecords = new Map(remote.records.map((r) => [r.id, canonicalString(r)]));
     const remoteRevs = new Map(remote.records.map((r) => [r.id, `${r.epoch}/${r.rev}`]));
+    // Records the device lacks (unlock leaves out one it cannot read: an interrupted write, a damaged disk) are taken
+    // from the server where they match the device's own head ([HED-11], SY5); nothing else changes.
+    const missing = Object.keys(listed(store)).filter((id) => !records.has(id));
+    if (missing.length > 0) {
+      const fixed = new Map(records);
+      for (const id of missing) {
+        const r = remoteRecords.get(id);
+        if (r !== undefined && readOr(store, r) !== undefined) fixed.set(id, r);
+      }
+      if (fixed.size > records.size) {
+        records = fixed;
+        await keep(storeId, records, local);
+      }
+    }
     if (remoteHead === local) {
       await agreed(core, storeId, local, remote.epochs);
       return { store, records, outcome: 'current' };
@@ -297,8 +340,7 @@ export async function syncStore(api, ctx) {
         probe.free();
       }
       const next = store.adopt(remoteHead, device, epochs);
-      await saveRecords(storeId, recs);
-      await agreed(core, storeId, remoteHead, remote.epochs);
+      await agreed(core, storeId, remoteHead, remote.epochs, recs);
       return { store: next, records: recs, outcome: 'pulled' };
     }
     if (order === 'stale') {
@@ -327,7 +369,8 @@ export async function syncStore(api, ctx) {
       throw new SyncError(e.message);
     }
     const baseStore = core.Store.open(base, device);
-    const baseItems = listed(baseStore);
+    const baseBody = JSON.parse(baseStore.body());
+    const baseItems = baseBody.items;
     baseStore.free();
     const dirty = (await db.get('meta', `dirty:${storeId}`)) ?? {};
     const fresh = core.Store.open(remoteHead, device);
@@ -365,13 +408,33 @@ export async function syncStore(api, ctx) {
         recs.delete(id);
       }
     }
+    // Store-level changes made here since the agreed head are made again on top ([CLI-8]): a device approved here,
+    // and a folder added, renamed or removed here where the server's side left it as it was (the server's wins when
+    // both changed it, as on a tie).
+    const pendingRevoke = (await db.get('meta', `revoke:${storeId}`)) ?? [];
+    const localBody = JSON.parse(store.body());
+    const freshBody = JSON.parse(fresh.body());
+    for (const id of Object.keys(localBody.devices)) {
+      if (!baseBody.devices[id] && !freshBody.devices[id] && !pendingRevoke.includes(id)) fresh.carryDevice(store, id, random);
+    }
+    const name = (body, id) => body.folders?.[id]?.name;
+    const folderIds = new Set([...Object.keys(localBody.folders ?? {}), ...Object.keys(baseBody.folders ?? {})]);
+    for (const id of folderIds) {
+      const mine = name(localBody, id);
+      if (mine === name(baseBody, id) || name(freshBody, id) !== name(baseBody, id)) continue;
+      if (mine === undefined) fresh.removeFolder(unb64(id));
+      else fresh.setFolder(unb64(id), mine, random);
+    }
     let head = fresh.commit(random) ?? remoteHead;
     for (const id of [...recs.keys()]) if (!listed(fresh)[id]) recs.delete(id);
-    // A revocation or a new kit made here is made again on top of the server's head ([ROT-1], [KIT-4]).
-    const revoke = ((await db.get('meta', `revoke:${storeId}`)) ?? []).filter((d) => JSON.parse(fresh.body()).devices[d]);
+    // A revocation, a new kit or a new store key made here is made again on top of the server's head ([ROT-1],
+    // [KIT-4], [ROT-3]); a rotation there since the agreed head already gave the store a key the old one does not open.
+    const revoke = pendingRevoke.filter((d) => JSON.parse(fresh.body()).devices[d]);
     const kit = await db.get('meta', `kit:${storeId}`);
     const kitBox = kit && !fresh.hasKit(unb64(kit)) ? unb64(kit) : undefined;
-    if (revoke.length > 0 || kitBox) {
+    const baseEpoch = JSON.parse(base).epoch;
+    const rotatedHere = JSON.parse(local).epoch > baseEpoch && JSON.parse(remoteHead).epoch === baseEpoch;
+    if (revoke.length > 0 || kitBox || rotatedHere) {
       const rotated = rotateStore(fresh, revoke, recs);
       if (kitBox) fresh.setKit(kitBox, Math.floor(Date.now() / 1000), random);
       recs.clear();
@@ -383,14 +446,11 @@ export async function syncStore(api, ctx) {
     records = recs;
     if (head !== remoteHead && (await push(head, recs, remoteRevs)) !== true) {
       // Someone wrote in between: keep the rebased state locally and go again.
-      await saveRecords(storeId, recs);
-      await db.put('epochs', storeId, await knownEpochs(core, storeId, head, remote.epochs));
-      await db.put('heads', storeId, head);
-      await db.put('meta', `base:${storeId}`, remoteHead);
+      const kept = await knownEpochs(core, storeId, head, remote.epochs);
+      await keep(storeId, recs, head, { base: remoteHead, epochs: kept });
       continue;
     }
-    await saveRecords(storeId, recs);
-    await agreed(core, storeId, head, remote.epochs);
+    await agreed(core, storeId, head, remote.epochs, recs);
     return { store, records, outcome: 'merged' };
   }
   throw new SyncError('busy');
@@ -402,7 +462,8 @@ export async function storeReply(ctx) {
   return {
     head: JSON.parse(head),
     epochs: await knownEpochs(ctx.core, ctx.storeId, head),
-    records: Object.keys(listed(ctx.store)).map((id) => JSON.parse(ctx.records.get(id))),
+    // A record this device could not read is left out; the peer keeps its own ([HED-11]).
+    records: Object.keys(listed(ctx.store)).filter((id) => ctx.records.has(id)).map((id) => JSON.parse(ctx.records.get(id))),
   };
 }
 
@@ -440,7 +501,6 @@ export async function acceptPut(ctx, body) {
     probe.free();
   }
   const next = store.adopt(head, device, canonicalString(epochs));
-  await saveRecords(storeId, recs);
-  await agreed(core, storeId, head, epochs);
+  await agreed(core, storeId, head, epochs, recs);
   return { store: next, records: recs, reply: { rev: body.head.rev } };
 }

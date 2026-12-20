@@ -263,7 +263,7 @@ class SyncHostileServerTest {
         val otherId = b64(other.id())
         val rotated = p.sync.rotate(p.store, listOf(otherId), p.records)
         val head = p.store.commit()!!
-        p.sync.saveRecords(p.sid, rotated)
+        p.sync.saveRecords(p.sid, rotated, head)
         p.kv.put("heads", p.sid, head)
         p.records = rotated
         p.sync.addRevocation(p.sid, otherId)
@@ -332,5 +332,73 @@ class SyncHostileServerTest {
         p.records = p.sync.acceptPut(p.device, p.account, p.sid, p.store, p.records, body).first
         assertEquals(next, p.store.head())
         assertEquals((expected + "pw-peer").sorted(), p.savedPasswords())
+    }
+
+    @Test
+    fun aMergeKeepsTheStoreLevelChangesMadeHere() {
+        // SY4: an approved device, a folder and a new store key made here survive a merge.
+        val (p, server, _) = phoneWithLocalChangeOnHonest()
+        val folder = p.store.setFolder(ByteArray(0), "Work")
+        val other = Device.create(seedGenerate(), ByteArray(32) { 9 }, p.account)
+        val t = enrollmentCode()
+        p.store.addDevice(t, other.enrollmentRequest(t, p.account, "Tablet", false), p.device.id(), now())
+        p.store.commit()
+        val rotated = p.sync.rotate(p.store, emptyList(), p.records)
+        val head = p.store.commit()!!
+        p.sync.saveRecords(p.sid, rotated, head)
+        p.kv.put("heads", p.sid, head)
+        p.records = rotated
+        server.otherDeviceWrites(p.device, 3)
+        assertEquals("merged", p.sync(server))
+        val onServer = Store.open(server.head!!, p.device)
+        val body = JSONObject(onServer.body())
+        onServer.erase()
+        onServer.destroy()
+        assertEquals("Tablet", body.getJSONObject("devices").getJSONObject(b64(other.id())).getString("label"))
+        assertEquals("Work", body.getJSONObject("folders").getJSONObject(b64(folder)).getString("name"))
+        assertEquals(2L, JSONObject(server.head!!).getLong("epoch"))
+        assertEquals(7, body.getJSONObject("items").length())
+        val onTablet = Store.open(server.head!!, other)
+        onTablet.erase()
+        onTablet.destroy()
+        assertEquals((expected + others).sorted(), p.savedPasswords())
+    }
+
+    @Test
+    fun aFolderChangeThereWinsAndAFolderRemovedHereStaysRemoved() {
+        val (p, server, _) = phoneWithLocalChangeOnHonest()
+        val a = p.store.setFolder(ByteArray(0), "A")
+        val b = p.store.setFolder(ByteArray(0), "B")
+        p.kv.put("heads", p.sid, p.store.commit()!!)
+        assertEquals("pushed", p.sync(server))
+        p.store.setFolder(a, "A here")
+        p.store.removeFolder(b)
+        p.kv.put("heads", p.sid, p.store.commit()!!)
+        p.put(null, "here", "pw-here", 300)
+        val view = Store.open(server.head!!, p.device)
+        view.setFolder(a, "A there")
+        val next = view.commit()!!
+        view.erase()
+        view.destroy()
+        server.call("PUT", "", "{\"head\":$next,\"present\":${JSONArray(server.records.keys.toList())},\"records\":[]}")
+        server.otherDeviceWrites(p.device, 2)
+        assertEquals("merged", p.sync(server))
+        val body = JSONObject(p.store.body())
+        assertEquals("A there", body.getJSONObject("folders").getJSONObject(b64(a)).getString("name"))
+        assertEquals(false, body.getJSONObject("folders").has(b64(b)))
+        assertEquals(7, body.getJSONObject("items").length())
+    }
+
+    @Test
+    fun aRecordThePhoneLacksIsTakenFromTheServerWhereItMatches() {
+        // SY5: unlock left out a record it could not read; the server holds the same one.
+        val (p, server, _) = phoneWithLocalChangeOnHonest()
+        assertEquals("pushed", p.sync(server))
+        val lost = p.records.keys.first()
+        p.records.remove(lost)
+        p.kv.del("records", "${p.sid}/$lost")
+        assertEquals("current", p.sync(server))
+        assertEquals(4, p.records.size)
+        assertEquals(expected, p.savedPasswords())
     }
 }

@@ -182,9 +182,17 @@ object Vault {
         val s = store ?: return
         val body = JSONObject(s.body())
         val decrypted = mutableMapOf<String, JSONObject>()
+        // A record that does not read under the head (an interrupted write, a damaged disk) does not block unlock
+        // (SY5): it is left out here, and the next sync takes it from the server or a peer where they hold it.
+        var unreadable = 0
         for (id in body.getJSONObject("items").keyList()) {
             val rec = records[id] ?: continue
-            decrypted[id] = JSONObject(s.read(rec))
+            try {
+                decrypted[id] = JSONObject(s.read(rec))
+            } catch (_: CoreException) {
+                records.remove(id)
+                unreadable++
+            }
         }
         val self = device?.id()?.let(::b64)
         val devs = mutableListOf<DeviceEntry>()
@@ -199,6 +207,10 @@ object Vault {
         withContext(Dispatchers.Main) {
             // A lock since this began has cleared the screen: do not show the items again (review A8).
             if (epoch.get() != gen) return@withContext
+            if (unreadable > 0) {
+                status = (if (unreadable == 1) "1 item" else "$unreadable items") +
+                    " could not be read on this phone. Sync to restore them from your other copies."
+            }
             items = decrypted
             devices = devs
             folders = folderList
@@ -454,23 +466,25 @@ object Vault {
         return Triple(s, d, storeId ?: throw IllegalStateException("Locked."))
     }
 
-    private fun commitHead() {
+    /**
+     * Commit the open store and keep the new head together with the item records it changed (`id → record`, or null
+     * for a removed item) and their changed-item marks, in one batch (SY5, [CLI-8]).
+     */
+    private fun commitHead(changed: Map<String, String?> = emptyMap()) {
         val (s, _, sid) = requireOpen()
         val head = s.commit()
-        if (head != null) db.put("heads", sid, head)
+        if (head != null || changed.isNotEmpty()) sync.saveChange(sid, head, changed)
     }
 
     /** Save an item (`id` null for a new one) ([FLD-5]). Returns its id. */
     suspend fun put(id: String?, item: JSONObject): String {
         val newId = withContext(Dispatchers.IO) {
             mutex.withLock {
-                val (s, _, sid) = requireOpen()
+                val (s, _, _) = requireOpen()
                 val rec = s.putItem(id?.let(::unb64) ?: ByteArray(0), item.toString())
                 val rid = JSONObject(rec).getString("id")
-                db.put("records", "$sid/$rid", rec)
-                commitHead()
+                commitHead(mapOf(rid to rec))
                 records[rid] = rec
-                sync.markDirty(sid, rid)
                 rid
             }
         }
@@ -639,17 +653,20 @@ object Vault {
     suspend fun importItems(plan: ImportPlan): Int {
         val added = withContext(Dispatchers.IO) {
             mutex.withLock {
-                val (s, _, sid) = requireOpen()
+                val (s, _, _) = requireOpen()
                 var n = 0
-                for (i in 0 until plan.items.length()) {
-                    val rec = s.putItem(ByteArray(0), plan.items.getJSONObject(i).toString())
-                    val rid = JSONObject(rec).getString("id")
-                    db.put("records", "$sid/$rid", rec)
-                    records[rid] = rec
-                    sync.markDirty(sid, rid)
-                    n++
+                val changed = mutableMapOf<String, String?>()
+                try {
+                    for (i in 0 until plan.items.length()) {
+                        val rec = s.putItem(ByteArray(0), plan.items.getJSONObject(i).toString())
+                        val rid = JSONObject(rec).getString("id")
+                        changed[rid] = rec
+                        records[rid] = rec
+                        n++
+                    }
+                } finally {
+                    if (n > 0) commitHead(changed)
                 }
-                commitHead()
                 n
             }
         }
@@ -665,22 +682,22 @@ object Vault {
     suspend fun moveItems(ids: Collection<String>, folder: String): Int {
         val moved = withContext(Dispatchers.IO) {
             mutex.withLock {
-                val (s, _, sid) = requireOpen()
+                val (s, _, _) = requireOpen()
                 val folders = (JSONObject(s.body()).optJSONObject("folders") ?: JSONObject()).keyList().toSet()
                 val at = now()
                 var n = 0
+                val changed = mutableMapOf<String, String?>()
                 try {
                     for (id in ids) {
                         val rec = records[id] ?: continue
                         val next = Items.moveTo(JSONObject(s.read(rec)), folder, folders, at) ?: continue
                         val out = s.putItem(unb64(id), next.toString())
-                        db.put("records", "$sid/$id", out)
+                        changed[id] = out
                         records[id] = out
-                        sync.markDirty(sid, id)
                         n++
                     }
                 } finally {
-                    if (n > 0) commitHead() // one commit for the batch, also for what was written before an error
+                    if (n > 0) commitHead(changed) // one commit for the batch, also for what was written before an error
                 }
                 n
             }
@@ -694,7 +711,7 @@ object Vault {
     suspend fun deleteItems(ids: Collection<String>): Int {
         val gone = withContext(Dispatchers.IO) {
             mutex.withLock {
-                val (s, _, sid) = requireOpen()
+                val (s, _, _) = requireOpen()
                 val removed = mutableListOf<String>()
                 try {
                     for (id in ids) {
@@ -704,12 +721,8 @@ object Vault {
                     }
                 } finally {
                     if (removed.isNotEmpty()) {
-                        commitHead()
-                        for (id in removed) {
-                            db.del("records", "$sid/$id")
-                            records.remove(id)
-                            sync.markDirty(sid, id)
-                        }
+                        commitHead(removed.associateWith { null })
+                        for (id in removed) records.remove(id)
                     }
                 }
                 removed.size
@@ -723,12 +736,10 @@ object Vault {
     suspend fun delete(id: String) {
         withContext(Dispatchers.IO) {
             mutex.withLock {
-                val (s, _, sid) = requireOpen()
+                val (s, _, _) = requireOpen()
                 s.removeItem(unb64(id))
-                commitHead()
-                db.del("records", "$sid/$id")
+                commitHead(mapOf(id to null))
                 records.remove(id)
-                sync.markDirty(sid, id)
             }
         }
         publish()
@@ -745,10 +756,8 @@ object Vault {
                 val (s, _, sid) = requireOpen()
                 sync.addRevocation(sid, deviceId)
                 val rotated = sync.rotate(s, listOf(deviceId), records)
-                val head = s.commit()
-                for ((rid, r) in rotated) db.put("records", "$sid/$rid", r)
-                sync.saveRecords(sid, rotated)
-                if (head != null) db.put("heads", sid, head)
+                val head = s.commit() ?: s.head()
+                sync.saveRecords(sid, rotated, head) // the new head with every re-encrypted record, at once (SY5)
                 records = rotated
             }
         }
@@ -825,9 +834,8 @@ object Vault {
         val (s, _, sid) = requireOpen()
         val rotated = sync.rotate(s, emptyList(), records)
         if (kitBox != null) s.setKit(kitBox, now())
-        val head = s.commit()
-        sync.saveRecords(sid, rotated)
-        if (head != null) db.put("heads", sid, head)
+        val head = s.commit() ?: s.head()
+        sync.saveRecords(sid, rotated, head) // the new head with every re-encrypted record, at once (SY5)
         records = rotated
     }
 

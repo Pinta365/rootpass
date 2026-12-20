@@ -301,6 +301,13 @@ impl Store {
         self.0.read(&record_from(record)?).map(|v| plain_out(&v)).map_err(err)
     }
 
+    /// Carry the device `id` over from `from`, another view of this store, as it was added there ([CLI-8]).
+    #[wasm_bindgen(js_name = carryDevice)]
+    pub fn carry_device(&mut self, from: &Store, id: &str, random: &js_sys::Function) -> Result<(), JsError> {
+        let body = from.0.body().clone();
+        self.0.carry_device(id, &body, &mut checked(random)?).map_err(err)
+    }
+
     /// Enroll a device from a decrypted request ([ENR-4]). `by` is the approving device's id, or empty after a kit
     /// unlock.
     #[wasm_bindgen(js_name = addDevice)]

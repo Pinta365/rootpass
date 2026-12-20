@@ -551,6 +551,26 @@ try {
       const again = await waitFor(tab, "!document.getElementById('open').hidden && document.querySelector('#items li button.link')?.textContent");
       check('item survives lock and unlock', again === 'Example', again || await evaluate(tab, "document.getElementById('status').textContent"));
 
+      // SY5: a record that does not read under the head does not block unlock; the vault opens and says so.
+      {
+        const idb = (fn) => `new Promise((ok, no) => { const r = indexedDB.open('rootpass'); r.onerror = () => no(r.error);
+          r.onsuccess = () => { const t = r.result.transaction('records', 'readwrite'); const s = t.objectStore('records');
+          const all = s.getAll(); const keys = s.getAllKeys(); t.oncomplete = () => ok(window.__rec);
+          all.onsuccess = () => keys.onsuccess = () => { ${fn} }; }; })`;
+        await evaluate(tab, "document.getElementById('lock').click()");
+        await evaluate(tab, idb(`window.__rec = [keys.result[0], all.result[0]]; const r = JSON.parse(all.result[0]);
+          r.ct = r.ct.slice(0, -4) + (r.ct.endsWith('AAAA') ? 'BBBB' : 'AAAA'); s.put(JSON.stringify(r), keys.result[0]);`));
+        const saved = await evaluate(tab, 'window.__rec');
+        await evaluate(tab, "document.getElementById('unlock').requestSubmit()");
+        const damaged = await waitFor(tab, "!document.getElementById('open').hidden && /could not be read/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent");
+        check('a damaged record does not block unlock', !!damaged, String(damaged) + ' ' + await evaluate(tab, "document.getElementById('status').textContent"));
+        await evaluate(tab, "document.getElementById('lock').click()");
+        await evaluate(tab, idb(`s.put(${JSON.stringify(saved?.[1])}, ${JSON.stringify(saved?.[0])});`));
+        await evaluate(tab, "document.getElementById('unlock').requestSubmit()");
+        const back = await waitFor(tab, "!document.getElementById('open').hidden && document.querySelector('#items li button.link')?.textContent");
+        check('the repaired record reads again', back === 'Example', String(back));
+      }
+
       // [CLI-3], [CLI-5]: the keeper answers the popup after the vault page is gone, and locks with it on Lock.
       {
         const { targetInfos } = await send('Target.getTargets');
