@@ -116,6 +116,7 @@ it still lacks `D` (G-P1).
 | T-P6 | Swap items between stores, epochs or revisions | Y5 | AAD and item key context include store, epoch, id and rev | ITM-2 | – |
 | T-P7 | Replace `R` in the rootcard vault to lock the user out or split devices | Y2, Y3, Y4 | Devices pin `R` and refuse a changed value; they never replace their `R` | RC-3, RC-4 | New devices without a pin read the replaced value; enrollment then fails to open anything, which is a denial of service, not a disclosure |
 | T-P8 | Substitute the server's own key during enrollment | Y5 | The request is encrypted under a 128-bit code that travels over a channel the server does not see | ENR-2, ENR-3 | – |
+| T-P8b | Someone who sees the enrollment code (over the shoulder, a photo) enrolls a device of their own | Y4, Y12 | The applicant posts its request before the code is shown and the mailbox keeps the first message (409 `taken`); the approver sees the applicant's label before approving; the clients say to keep the code from others | SRV-8, ENR-3 | A server that is itself the attacker can still swap the request, but needs the code, which it does not see (T-P8) |
 | T-P9 | Phishing page or hidden form harvests credentials through autofill | Y9 | Exact origin match by default, user action required, visible fields only, no cross-origin frames, no http unless saved | ITM-4, CLI-5 | A site compromised at its own origin receives what the user fills there |
 | T-P10 | Revoked device keeps reading new data | Y8 | Revocation rotates `VK`, re-encrypts items and removes the device at the server; the new epoch is signed by the old head key | ROT-1, ROT-2 | It keeps what it already read; it can race the rotation (AR-P2) |
 | T-P11 | Inject a store of the attacker's choosing that a device opens (phishing entries, a store the user then fills with secrets) | Y2+Y5, Y8 | Box keys never appear in the clear, so an outsider cannot wrap to a device; new stores need the user's confirmation | HED-12 | A revoked device that learned box keys, together with a server session, can offer a store; the user confirmation is the last line (AR-P7) |
@@ -147,7 +148,11 @@ it still lacks `D` (G-P1).
   password is never written on it. The client says so at setup and prints it on the kit ([KIT-2]).
 - **AR-P2: A stolen device that is not yet revoked can race the revocation.** It holds `VK` and can sign a new epoch of
   its own. The server keeps whichever head arrives first; the owner then sees `fork` and moves the items to a new store
-  from a trusted device.
+  from a trusted device. With the server's help a revoked device can also give a device that has not yet seen the real
+  rotation an epoch of its own, since the epoch record is signed with the previous head key it holds ([ROT-2]); that
+  device then writes under a key the revoked device reads, until it meets the real head and sees `fork` (SPEC §17
+  question 10, review C1). *Advice:* revoke a lost device at once from another device ([SRV-23]); the device list shows
+  when each device last signed in ([SRV-24]).
 - **AR-P3: Metadata.** The server and anyone with an export see store count, item count, padded size classes, change
   times, device count and the identity's account id. Item names, sites and device labels are encrypted.
 - **AR-P4: Everyday mode trusts user verification.** In everyday mode `R` is cached under `D`, so passing the device's
@@ -267,16 +272,13 @@ it still lacks `D` (G-P1).
 
 The [security review of 2026-12-20](reviews/2026-12-20-security-review.md) found places where the code does less than
 this document says. Two of them were fixed with the review (its SY1 and A1), and SY2 to SY5 (#69, #70, #66) and S1
-and S2 (#64) since.
+and S2 (#64), CI1 and CI2 (#63), C2 and the bindings' findings (#65) since; C1 is accepted (AR-P2).
 Until each of the others is fixed (and removed here) or accepted (and moved to section 7), read the rows above with
 these exceptions:
 
 | Stated here | What the review found | Finding |
 |---|---|---|
-| T-P8: the enrollment code defends against the server | It is also, for ten minutes, a second half: whoever holds the first half and sees the code can enroll a device of their own | C2 |
-| G-P7, T-P10, AR-P2: a revoked device can race the rotation at the server | With the server's help it can also keep a device that has not seen the rotation writing under a key it reads, until that device meets the real head | C1 |
 | T-P20: cards and identities only on https | The Android app offers cards and identities to any app | A4 |
-| AR-P8: a compromised developer or store account | The Android signing key is also readable by every CI run of a branch in the repository, until its secrets are moved from the repository into the environment `android-signing` limited to main (docs/ANDROID.md); CI itself signs only on main since #63 | CI1 |
 
 The findings that touch no statement here (limits, hardening of `rootpassd`, the bindings' random source, spec
 wording) are in the review only. The issues that track the hardening work are #63 to #67.

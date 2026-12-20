@@ -486,6 +486,37 @@ fn mailbox() {
     assert_eq!(t.call("PUT", &path, Some(&token), Some(big)).0, 413);
 }
 
+/// [SRV-8] (review C2): the first message in a mailbox stays until it is read or expires; another one under the same
+/// name is refused, with or without a session, and the same one again is accepted.
+#[test]
+fn mailbox_first_write_wins() {
+    let mut t = T::new(b"server-mailbox-first");
+    t.server.config.password_accounts = true;
+    let account = rootpass::account::generate(&mut t.rng);
+    let (a, _) = device(&mut t.rng, &account);
+    let (s, v) = register_password(&mut t, Registrar::Device, &account, &a, |m| a.sign(m));
+    assert_eq!(s, 200);
+    let token = str_of(&v, "token").to_string();
+    let name = base64url_encode(&[9u8; 32]);
+    let open = format!("/v0/accounts/{account}/mailbox/{name}");
+    let msg = |b: &[u8]| -> Value { Map::new().with("msg", base64url_encode(b)).into() };
+    assert_eq!(t.call("PUT", &open, None, Some(msg(b"applicant"))).0, 200);
+    assert_eq!(t.call("PUT", &open, None, Some(msg(b"applicant"))).0, 200);
+    let (s, v) = t.call("PUT", &open, None, Some(msg(b"someone else")));
+    assert_eq!((s, code(&v)), (409, "taken"));
+    let with_session = format!("/v0/mailbox/{name}");
+    assert_eq!(
+        t.call("PUT", &with_session, Some(&token), Some(msg(b"someone else"))).0,
+        409
+    );
+    let (s, v) = t.call("GET", &with_session, Some(&token), None);
+    assert_eq!((s, str_of(&v, "msg")), (200, base64url_encode(b"applicant").as_str()));
+    // Read or expired, the name is free again.
+    assert_eq!(t.call("PUT", &open, None, Some(msg(b"next"))).0, 200);
+    t.now += rootpass_server::MAILBOX_SECONDS;
+    assert_eq!(t.call("PUT", &open, None, Some(msg(b"after"))).0, 200);
+}
+
 /// Review S5: an identity's sessions hold at most `MAX_MAILBOXES` at once; one held is replaced, an expired one does
 /// not count.
 #[test]

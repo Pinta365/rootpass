@@ -357,8 +357,7 @@ class Setup(private val db: Kv) {
                 val joined = withContext(Dispatchers.IO) {
                     if (!api.signedIn) {
                         // The approver registers this device ([SRV-22]); until then the sign-in is refused. Sign-ins
-                        // count against the identity's rate limit ([SRV-10]), which the approver needs too: try only
-                        // every fourth round.
+                        // count against this address's rate limit ([SRV-10]): try only every fourth round.
                         if (round++ % 4 != 0) return@withContext 0
                         try {
                             api.login(account, device)

@@ -118,6 +118,29 @@ fn csv_round_trip() {
     assert_eq!(field(&back.items[1], "note"), "secret text");
 }
 
+/// [EXP-7]: text a spreadsheet would run as a formula starts with `'` in the CSV, except the password and TOTP, which
+/// stay exact; rootpass's import takes the `'` off again.
+#[test]
+fn csv_guards_formulas() {
+    let text = r#"[{"v":1,"type":"login","created":1,"modified":1,
+      "fields":{"title":"=HYPERLINK(\"https://evil.example\")","username":"@me","password":"=pw","note":"+1",
+        "totp":"-x"}}]"#;
+    let items = parse_json(text.as_bytes()).unwrap().as_array().unwrap().clone();
+    let out = build(&items, &[], PlainFormat::BitwardenCsv);
+    let csv = std::str::from_utf8(&out.bytes).unwrap();
+    let row = csv.lines().nth(1).unwrap();
+    assert!(
+        row.starts_with(",,login,\"'=HYPERLINK(\"\"https://evil.example\"\")\",'+1,,0,,'@me,=pw,-x"),
+        "{row}"
+    );
+    let back = import::parse(&out.bytes, 2_000_000_000).unwrap();
+    let login = &back.items[0];
+    assert_eq!(field(login, "title"), "=HYPERLINK(\"https://evil.example\")");
+    assert_eq!(field(login, "username"), "@me");
+    assert_eq!(field(login, "note"), "+1");
+    assert_eq!(field(login, "password"), "=pw");
+}
+
 #[test]
 fn formats_by_name() {
     assert_eq!(

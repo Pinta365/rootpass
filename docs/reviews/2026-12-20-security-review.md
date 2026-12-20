@@ -74,21 +74,21 @@ Severity is judged against the threat model, not against a generic scale:
 | SY1 | high | extension, Android | The merge path stores the server's records unchecked and deletes local ones | fixed |
 | SY2 | high | extension, Android | A newer head is taken as a fast-forward without proof that it extends the local one: unsynced edits are lost | fixed (#69) |
 | A1 | high | Android | The trusted-browser list pins test keys, one of them public | fixed |
-| CI1 | medium | CI | The Android signing key is available to every CI run of a branch in the repository | open |
-| S1 | medium | server | One address can lock an identity out of signing in | open |
+| CI1 | medium | CI | The Android signing key is available to every CI run of a branch in the repository | fixed ([#63](https://github.com/rootcard/rootpass/issues/63)) |
+| S1 | medium | server | One address can lock an identity out of signing in | fixed ([#64](https://github.com/rootcard/rootpass/issues/64)) |
 | SY3 | medium | extension, Android | Epoch records from the server are stored before they are verified | fixed ([#70](https://github.com/rootcard/rootpass/issues/70)) |
 | E1 | medium | extension | The clipboard is not cleared when the vault page is not focused or is closed | fixed ([#71](https://github.com/rootcard/rootpass/issues/71)) |
 | A2 | medium | Android | The clipboard is not cleared when rootpass is not in front | fixed ([#72](https://github.com/rootcard/rootpass/issues/72)) |
 | A3 | medium | Android | The web origin comes from the first node that has one, not from the fields that are filled | fixed ([#73](https://github.com/rootcard/rootpass/issues/73)) |
-| CI2 | low | CI | Gradle dependencies are pinned by version only | open |
-| S2 | low | server | A stolen session token can remove every device of a password identity | open |
-| S3 | low | server | Unauthenticated strings become keys of the rate table | open |
-| S4 | low | server | The client address is the first element of `X-Forwarded-For` | open |
-| S5 | low | server | Memory a signed-in identity can take is not bounded | open |
-| S6 | low | server | The request line and headers have no size limit | open |
-| C1 | low | core, design | A revoked device and the server together can keep a lagging device in the old key's line | open |
-| C2 | low | core, design | The enrollment code admits whoever holds it and the first half | open |
-| B1 | low | bindings | A random source that fails in the middle of an operation gives zeros | open |
+| CI2 | low | CI | Gradle dependencies are pinned by version only | fixed ([#63](https://github.com/rootcard/rootpass/issues/63)) |
+| S2 | low | server | A stolen session token can remove every device of a password identity | fixed ([#64](https://github.com/rootcard/rootpass/issues/64)) |
+| S3 | low | server | Unauthenticated strings become keys of the rate table | fixed ([#64](https://github.com/rootcard/rootpass/issues/64)) |
+| S4 | low | server | The client address is the first element of `X-Forwarded-For` | fixed ([#64](https://github.com/rootcard/rootpass/issues/64)) |
+| S5 | low | server | Memory a signed-in identity can take is not bounded | fixed ([#64](https://github.com/rootcard/rootpass/issues/64)) |
+| S6 | low | server | The request line and headers have no size limit | fixed ([#64](https://github.com/rootcard/rootpass/issues/64)) |
+| C1 | low | core, design | A revoked device and the server together can keep a lagging device in the old key's line | accepted, AR-P2 ([#65](https://github.com/rootcard/rootpass/issues/65)) |
+| C2 | low | core, design | The enrollment code admits whoever holds it and the first half | fixed ([#65](https://github.com/rootcard/rootpass/issues/65)) |
+| B1 | low | bindings | A random source that fails in the middle of an operation gives zeros | fixed ([#65](https://github.com/rootcard/rootpass/issues/65)) |
 | SY4 | low | extension, Android | Store-level changes are lost in a merge; a manual key rotation is undone | fixed ([#66](https://github.com/rootcard/rootpass/issues/66)) |
 | SY5 | low | extension, Android | Local writes are not atomic, and one unreadable record blocks unlock | fixed ([#66](https://github.com/rootcard/rootpass/issues/66)) |
 | E2 | low | extension | An open vault page does not lock with the screen | fixed ([#66](https://github.com/rootcard/rootpass/issues/66)) |
@@ -101,13 +101,13 @@ Severity is judged against the threat model, not against a generic scale:
 | A6 | low | Android | Responses from the server and the home have no size limit | fixed ([#67](https://github.com/rootcard/rootpass/issues/67)) |
 | A7 | low | Android | An asset-links cache key can exceed the file-name limit and end the process | fixed ([#67](https://github.com/rootcard/rootpass/issues/67)) |
 | A8 | low | Android | Locking is not serialised with sync, and the timers need a running process | fixed ([#67](https://github.com/rootcard/rootpass/issues/67)) |
-| S7 | info | server | `forget` with another identity's proof loses that identity's log update | open |
-| S8 | info | server | The signed store delete names neither the server nor a nonce | open |
-| C3 | info | core | The item limit is not enforced by the core | open |
-| C4 | info | core, spec | The kit's written form differs from [KIT-1]'s text | open |
-| C5 | info | core, spec | The item hash is not framed | open |
-| C6 | info | core | The CSV export does not guard against spreadsheet formulas | open |
-| B2 | info | bindings | Small wiping gaps in the FFI | open |
+| S7 | info | server | `forget` with another identity's proof loses that identity's log update | fixed ([#64](https://github.com/rootcard/rootpass/issues/64)) |
+| S8 | info | server | The signed store delete names neither the server nor a nonce | accepted, [SRV-9] ([#64](https://github.com/rootcard/rootpass/issues/64)) |
+| C3 | info | core | The item limit is not enforced by the core | fixed ([#65](https://github.com/rootcard/rootpass/issues/65)) |
+| C4 | info | core, spec | The kit's written form differs from [KIT-1]'s text | fixed ([#65](https://github.com/rootcard/rootpass/issues/65)) |
+| C5 | info | core, spec | The item hash is not framed | fixed ([#65](https://github.com/rootcard/rootpass/issues/65)) |
+| C6 | info | core | The CSV export does not guard against spreadsheet formulas | fixed ([#65](https://github.com/rootcard/rootpass/issues/65)) |
+| B2 | info | bindings | Small wiping gaps in the FFI | fixed ([#65](https://github.com/rootcard/rootpass/issues/65)) |
 | E7 | info | extension | Smaller observations | partly fixed; rest in #82–#84 |
 | A9 | info | Android | Smaller observations | open |
 

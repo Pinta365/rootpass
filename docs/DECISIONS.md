@@ -38,6 +38,8 @@ Settled design decisions. The roadmap and open work are the [GitHub issues](http
 | Item icons | Drawn locally (a letter tile or the type's icon); no favicons are fetched, since a favicon request would tell a third party or the network which sites the user has accounts on ([ITM-5], 2026-12-19) |
 | Extension vault | Opens in a window of its own (a popup window), as a list beside a read-only detail view; secret values enter the page only when shown ([FLD-4], 2026-12-19) |
 | Folder sync (a store as files in a folder synced by Dropbox or Syncthing) | No (owner, 2026-12-20): stores sync through `rootpassd` (copy) or directly between devices; the encrypted export file ([EXP-1]) stays the manual backup. No KDBX (SPEC §17 question 9, #53) |
+| A revoked device and the server misleading a device that missed the rotation | Accepted next to AR-P2 (2026-12-20, #65, review C1): the epoch record is signed with the previous head key, which a revoked device holds; nothing outside the store could sign it instead. The misled device sees `fork` when it meets the real head (SPEC §17 question 10) |
+| Enrollment mailbox | The first message stays until it is read or expires, another one is refused (409 `taken`), and the applicant posts before the code is shown ([SRV-8], 2026-12-20, #65, review C2) |
 
 ## Known gaps
 

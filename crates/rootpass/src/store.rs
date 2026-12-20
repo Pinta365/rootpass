@@ -15,6 +15,9 @@ use std::collections::BTreeMap;
 /// Most folders a client adds to one store ([FLD-8]).
 pub const FOLDERS_MAX: usize = 256;
 
+/// Most items one store lists ([LIM-1]).
+pub const ITEMS_MAX: usize = crate::head::ITEMS_MAX;
+
 /// An unlocked store: the newest head it was opened from or committed, its body, and the store key.
 pub struct OpenStore {
     head: Head,
@@ -229,13 +232,19 @@ impl OpenStore {
 
     /// Check that `records` holds every listed item with its listed hash ([HED-11]). → `incomplete`, `bad_item`
     pub fn check_complete(&self, records: &[ItemRecord]) -> Result<()> {
+        let by_id = Self::by_id(records);
         for (id, r) in &self.body.items {
-            let rec = records.iter().find(|x| &b64(&x.id) == id).ok_or(Error::Incomplete)?;
+            let rec = by_id.get(id.as_str()).ok_or(Error::Incomplete)?;
             if rec.hash() != r.hash {
                 return Err(Error::BadItem);
             }
         }
         Ok(())
+    }
+
+    /// Index records by their id, so a check over every listed item stays linear.
+    fn by_id(records: &[ItemRecord]) -> BTreeMap<String, &ItemRecord> {
+        records.iter().map(|r| (b64(&r.id), r)).collect()
     }
 
     fn epoch_key(&self) -> (&StoreKey, u64) {
@@ -254,6 +263,9 @@ impl OpenStore {
     ) -> Result<ItemRecord> {
         let id = id.unwrap_or_else(|| rng.bytes());
         let key = b64(&id);
+        if !self.body.items.contains_key(&key) && self.body.items.len() >= ITEMS_MAX {
+            return Err(Error::TOO_LARGE);
+        }
         let rev = match self.body.items.get(&key) {
             Some(r) => r
                 .rev
@@ -420,9 +432,10 @@ impl OpenStore {
             return Err(Error::BAD_FIELD);
         }
         let vk = StoreKey::generate(rng, &account, &store, epoch)?;
+        let by_id = Self::by_id(records);
         let mut new_records = Vec::new();
         for (id, listed) in &self.body.items {
-            let r = records.iter().find(|x| &b64(&x.id) == id).ok_or(Error::Incomplete)?;
+            let r = by_id.get(id.as_str()).ok_or(Error::Incomplete)?;
             let item = self.read(r)?;
             new_records.push(ItemRecord::seal(
                 &vk, &account, &store, epoch, r.id, listed.rev, &item, rng,

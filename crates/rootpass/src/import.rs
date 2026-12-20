@@ -11,7 +11,7 @@ use rootcard::json::{Map, Value, parse_response_json};
 pub const IMPORT_LIMIT: usize = 64 * 1024 * 1024;
 
 /// The most items one import returns ([LIM-1], items per store).
-pub const ITEM_LIMIT: usize = 10_000;
+pub const ITEM_LIMIT: usize = crate::head::ITEMS_MAX;
 
 /// Longest title, in UTF-16 code units as the extension counts them (docs/ITEMS.md [FLD-2]).
 const TITLE_MAX: usize = 256;
@@ -572,6 +572,14 @@ fn folder(d: &mut Draft, name: &str) {
     d.custom("Folder", name, false);
 }
 
+/// Undo the formula guard of rootpass's own CSV export ([EXP-7]).
+fn unguard(v: &str) -> &str {
+    match v.strip_prefix('\'') {
+        Some(rest) if rest.starts_with(crate::plain_export::FORMULA_START) => rest,
+        _ => v,
+    }
+}
+
 fn bitwarden_csv(r: &Row, out: &mut Out) {
     let kind = match r.get("type").trim() {
         "" | "login" => "login",
@@ -582,18 +590,18 @@ fn bitwarden_csv(r: &Row, out: &mut Out) {
         }
     };
     let mut d = out.draft(kind);
-    d.title(r.get("name"));
-    d.set("note", r.get("notes"));
-    folder(&mut d, r.get("folder"));
+    d.title(unguard(r.get("name")));
+    d.set("note", unguard(r.get("notes")));
+    folder(&mut d, unguard(r.get("folder")));
     if kind == "login" {
-        d.set("username", r.get("login_username"));
+        d.set("username", unguard(r.get("login_username")));
         d.set("password", r.get("login_password"));
-        for u in r.get("login_uri").split(',') {
+        for u in unguard(r.get("login_uri")).split(',') {
             d.url(u);
         }
         d.totp(r.get("login_totp"));
     }
-    for line in r.get("fields").lines() {
+    for line in unguard(r.get("fields")).lines() {
         match line.split_once(": ") {
             Some((k, v)) => d.custom(k, v, false),
             None => d.custom("Field", line, false),

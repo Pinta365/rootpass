@@ -186,6 +186,7 @@ private fun SetupScreen(activity: MainActivity, done: () -> Unit) {
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
                     )
+                    Text("The code works once and for 10 minutes. Use it only on your own device and let nobody else see it.", style = MaterialTheme.typography.bodySmall)
                     StatusText(status)
                 }
             }
