@@ -279,7 +279,7 @@ enrolled.
   `SHA-256(frame("rootpass/kit/check/v1", K))`, in groups of four separated by `-`, prefixed `RP1-`. A client accepts it
   case-insensitively with the substitutions of rootcard §3.2 and rejects a bad checksum → `bad_kit`.
 - **[KIT-2]** The kit is created at setup, shown once as printable text and a file, and confirmed by retyping two groups
-  chosen at random. In a password identity the kit also states the account id ([PW-1]), and the user confirms that
+  chosen at random, numbered as the kit is written (`RP1` is group 1 and never asked). In a password identity the kit also states the account id ([PW-1]), and the user confirms that
   it is saved instead of retyping groups, since the master password was confirmed at the start ([PW-3]). There the
   kit and the master password are everything ([KIT-3]): the client says so at setup and on the kit itself, and tells
   the user to keep the kit apart from anything that holds the password and never to write the password on it. It is the
