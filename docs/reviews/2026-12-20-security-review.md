@@ -6,7 +6,7 @@
 | Subject | The whole repository at commit `1fe640b` (version 0.3.1): the core, the bindings, `rootpassd`, the extension, the Android app, CI and release workflows |
 | Read against | [SPEC.md](../../spec/SPEC.md), [THREAT_MODEL.md](../THREAT_MODEL.md), [DECISIONS.md](../DECISIONS.md), [ARCHITECTURE.md](../ARCHITECTURE.md) and [REVIEW.md](../REVIEW.md) at the same commit; the `rootcard` crate 0.3.6 as vendored by Cargo |
 | Reviewer | **Claude Fable 5.2**, an AI model by Anthropic, asked by the owner. This is an AI review: every part of it (plan, reading, tests, this text) was done by the model, and no human has checked the findings |
-| Status | SY1 and A1 are fixed in the change that adds this report, at the owner's request; SY2 and SY3 later (#69, #70). Each says how. Everything else is open. File and line references are to `1fe640b` |
+| Status | SY1 and A1 are fixed in the change that adds this report, at the owner's request; each says how. Fixed since: A2, A3, A5, A6 (Android), A7, E1, E2, E3, E4, E5 (extension), E6, SY2, SY3. Everything else is open. File and line references are to `1fe640b` |
 | Kind | Internal code and design review. It does not replace the external review ([#4](https://github.com/rootcard/rootpass/issues/4)), and it is not evidence that rootpass is safe to use |
 
 ## Verdict
@@ -76,10 +76,10 @@ Severity is judged against the threat model, not against a generic scale:
 | A1 | high | Android | The trusted-browser list pins test keys, one of them public | fixed |
 | CI1 | medium | CI | The Android signing key is available to every CI run of a branch in the repository | open |
 | S1 | medium | server | One address can lock an identity out of signing in | open |
-| SY3 | medium | extension, Android | Epoch records from the server are stored before they are verified | fixed (#70) |
-| E1 | medium | extension | The clipboard is not cleared when the vault page is not focused or is closed | open |
-| A2 | medium | Android | The clipboard is not cleared when rootpass is not in front | open |
-| A3 | medium | Android | The web origin comes from the first node that has one, not from the fields that are filled | open |
+| SY3 | medium | extension, Android | Epoch records from the server are stored before they are verified | fixed ([#70](https://github.com/rootcard/rootpass/issues/70)) |
+| E1 | medium | extension | The clipboard is not cleared when the vault page is not focused or is closed | fixed ([#71](https://github.com/rootcard/rootpass/issues/71)) |
+| A2 | medium | Android | The clipboard is not cleared when rootpass is not in front | fixed ([#72](https://github.com/rootcard/rootpass/issues/72)) |
+| A3 | medium | Android | The web origin comes from the first node that has one, not from the fields that are filled | fixed ([#73](https://github.com/rootcard/rootpass/issues/73)) |
 | CI2 | low | CI | Gradle dependencies are pinned by version only | open |
 | S2 | low | server | A stolen session token can remove every device of a password identity | open |
 | S3 | low | server | Unauthenticated strings become keys of the rate table | open |
@@ -91,15 +91,15 @@ Severity is judged against the threat model, not against a generic scale:
 | B1 | low | bindings | A random source that fails in the middle of an operation gives zeros | open |
 | SY4 | low | extension, Android | Store-level changes are lost in a merge; a manual key rotation is undone | open |
 | SY5 | low | extension, Android | Local writes are not atomic, and one unreadable record blocks unlock | open |
-| E2 | low | extension | An open vault page does not lock with the screen | open |
-| E3 | low | extension | The origin check passes sandboxed documents, and fills are not limited to the top frame | open |
-| E4 | low | extension | "Visible" looks at the field's own style only | open |
-| E5 | low | extension | The server can move an identity from direct mode back to copy mode unnoticed | open |
-| E6 | low | extension | A captured login waits in session storage with no deadline of its own | open |
-| A4 | low | Android | Cards and identities are offered to any app and on http pages | open |
-| A5 | low | Android | The confirmation screens have no protection against overlays | open |
-| A6 | low | Android | Responses from the server and the home have no size limit | open |
-| A7 | low | Android | An asset-links cache key can exceed the file-name limit and end the process | open |
+| E2 | low | extension | An open vault page does not lock with the screen | fixed ([#66](https://github.com/rootcard/rootpass/issues/66)) |
+| E3 | low | extension | The origin check passes sandboxed documents, and fills are not limited to the top frame | fixed ([#66](https://github.com/rootcard/rootpass/issues/66)) |
+| E4 | low | extension | "Visible" looks at the field's own style only | fixed ([#66](https://github.com/rootcard/rootpass/issues/66)) |
+| E5 | low | extension | The server can move an identity from direct mode back to copy mode unnoticed | fixed ([#66](https://github.com/rootcard/rootpass/issues/66)); Android [#79](https://github.com/rootcard/rootpass/issues/79) |
+| E6 | low | extension | A captured login waits in session storage with no deadline of its own | fixed ([#66](https://github.com/rootcard/rootpass/issues/66)) |
+| A4 | low | Android | Cards and identities are offered to any app and on http pages | partly fixed ([#67](https://github.com/rootcard/rootpass/issues/67)) |
+| A5 | low | Android | The confirmation screens have no protection against overlays | fixed ([#67](https://github.com/rootcard/rootpass/issues/67)) |
+| A6 | low | Android | Responses from the server and the home have no size limit | fixed ([#67](https://github.com/rootcard/rootpass/issues/67)) |
+| A7 | low | Android | An asset-links cache key can exceed the file-name limit and end the process | fixed ([#67](https://github.com/rootcard/rootpass/issues/67)) |
 | A8 | low | Android | Locking is not serialised with sync, and the timers need a running process | open |
 | S7 | info | server | `forget` with another identity's proof loses that identity's log update | open |
 | S8 | info | server | The signed store delete names neither the server nor a nonce | open |
@@ -108,7 +108,7 @@ Severity is judged against the threat model, not against a generic scale:
 | C5 | info | core, spec | The item hash is not framed | open |
 | C6 | info | core | The CSV export does not guard against spreadsheet formulas | open |
 | B2 | info | bindings | Small wiping gaps in the FFI | open |
-| E7 | info | extension | Smaller observations | open |
+| E7 | info | extension | Smaller observations | partly fixed; rest in #82–#84 |
 | A9 | info | Android | Smaller observations | open |
 
 The details follow by part, not by severity.
@@ -467,6 +467,13 @@ password in the clipboard. [CLI-4] and T-P15 say it is cleared after 30 s.
 *Recommendation:* clear from the offscreen document (it exists already, as the keeper) with a method that needs no
 focus, started at copy time so that it outlives the page; test with the vault tab in the background.
 
+*Status: fixed* ([#71](https://github.com/rootcard/rootpass/issues/71)). The vault page still writes the copied value,
+then asks the keeper to clear it; the keeper (offscreen reason `CLIPBOARD` next to `LOCAL_STORAGE`, no new
+permission) replaces the clipboard with empty text through a `copy` event after 30 s, whether the page has focus, has
+closed or the device has locked (`clipboard.js`). The page's own timer remains only as a fallback when the keeper does
+not start. Regression tests in `apps/extension/test/browser.mjs`: copy with the vault tab in the background, and copy
+then close the vault page.
+
 #### E2. An open vault page does not lock with the screen (low)
 
 `vault.js:1969–1975` requires `sender.origin === location.origin`. The lock message comes from the service worker
@@ -475,6 +482,10 @@ the branch cannot be reached. The keeper locks; the page keeps its decrypted ite
 ([CLI-3]).
 
 *Recommendation:* use the keeper's `ownPage` test in the vault page.
+
+*Status: fixed* ([#66](https://github.com/rootcard/rootpass/issues/66)). `ownPage` moved to `answer.js`, and the
+vault page and the keeper both use it. Regression tests: `test/browser.mjs` sends the lock from the service worker to
+an open vault page; `test/answer.test.mjs` checks that content scripts and other extensions are still refused.
 
 #### E3. The origin check passes sandboxed documents, and fills are not limited to the top frame (low)
 
@@ -489,6 +500,12 @@ from the top frame to same-origin frames for capturing a login and for cards and
 *Recommendation:* compare `self.origin` and refuse `"null"`; run the card, identity and capture functions in frame 0
 only.
 
+*Status: fixed* ([#66](https://github.com/rootcard/rootpass/issues/66)). Every page function compares `self.origin`
+as well as the URL's origin, so an opaque origin never matches. `capturePage` and `fillFields` refuse any frame but
+the top one, and the popup runs them in frame 0 only. [CLI-5] now says that the origin is the document's own.
+Regression tests in `test/browser.mjs`, on pages served from 127.0.0.1 in isolated worlds: a document sandboxed by its
+policy, a sandboxed frame of the same site, and cards and Save login in a same-origin frame.
+
 #### E4. "Visible" looks at the field's own style only (low)
 
 `autofill.js:34–39`: a field counts as visible if its own box is non-empty and its own `visibility`, `display` and
@@ -499,6 +516,12 @@ card ([CLI-10], T-P20) any https page on which the user fills one visible field 
 *Recommendation:* `el.checkVisibility({ opacityProperty: true, visibilityProperty: true })`, a rectangle that
 intersects the viewport with a minimum size, and a hit test with `elementFromPoint`.
 
+*Status: fixed* ([#66](https://github.com/rootcard/rootpass/issues/66)). The test in every page function is now the
+recommended one: `checkVisibility` with opacity and visibility, at least 4 by 4 pixels, the centre in the viewport
+after scrolling the field into view, and the field or its label on top there. [CLI-5] defines it. Regression tests in
+`test/browser.mjs`: a login form under `opacity: 0`, off screen, clipped, covered and tiny is not filled, a card field
+under `opacity: 0` gets nothing, and a form below the fold still fills.
+
 #### E5. The server can move an identity from direct mode back to copy mode unnoticed (low)
 
 `vault.js:1380–1394` adopts whatever mode `GET /settings` reports. A server, or a session token through
@@ -507,6 +530,13 @@ broken, but AR-P20's point (the server holds no copy) is lost without the user c
 
 *Recommendation:* treat direct → copy as a decision the user makes on that device.
 
+*Status: fixed in the extension* ([#66](https://github.com/rootcard/rootpass/issues/66)); Android has the same
+behaviour (`Vault.kt`, `refreshMode`) and is tracked in [#79](https://github.com/rootcard/rootpass/issues/79).
+`refreshMode` takes a switch to direct at once but only offers a switch back to copy: the device stays direct,
+uploads nothing and shows a notice under Sync until the user chooses copy there. [SRV-16] now says so. Regression
+test in `test/browser.mjs` (password identity against rootpassd): B switches back to copy, A keeps direct with the
+offer, then accepts it.
+
 #### E6. A captured login waits in session storage with no deadline of its own (low)
 
 `popup.js:74` writes the page's username and password to `chrome.storage.session`; `vault.js:100–105` removes it only
@@ -514,6 +544,12 @@ when an unlocked vault page reads it, and checks the five minutes then. If no va
 the browser exits. T-P25 says "at most five minutes".
 
 *Recommendation:* remove it by a timer in the keeper or an alarm, and at lock.
+
+*Status: fixed* ([#66](https://github.com/rootcard/rootpass/issues/66)). After a capture the popup starts the keeper
+and gives it the capture time; the keeper's timer asks the service worker to drop the login five minutes after it,
+unless a newer capture replaced it (the keeper cannot reach storage, and an alarm would need a new permission). The
+service worker also drops it when the screen locks. Regression test in `test/browser.mjs` without any vault page: a
+capture dated almost five minutes ago is gone seconds later, and a newer one stays.
 
 #### E7. Smaller observations (info)
 
@@ -529,6 +565,15 @@ the browser exits. T-P25 says "at most five minutes".
 - A peer can grow the receive buffer with frames that carry no payload (`peer.js:98–107`); authenticated peers only.
 - `scripts/build-wasm.sh` and Android's `scripts/build-rust.sh` build without `--locked`.
 - The vault and the keeper open only the first store a device holds.
+
+*Status: partly fixed* ([#66](https://github.com/rootcard/rootpass/issues/66)). The sync client refuses a server
+that is not https (http only on this machine) and does not follow redirects; a rootcard home's answer is capped at
+8 MiB; the 409 `direct` loop stops when the server still reports copy mode; the peer link refuses a message in more
+than 16 384 chunks; both build scripts pass `--locked`. Tests: `test/transport.test.mjs`, `test/peer.test.mjs`. The
+sync server's answers have no fixed cap (a whole store may be large, [LIM-1]). Open: the kit's box key
+([#82](https://github.com/rootcard/rootpass/issues/82)), the store after `incomplete`
+([#83](https://github.com/rootcard/rootpass/issues/83)) and the first store only
+([#84](https://github.com/rootcard/rootpass/issues/84)).
 
 ### Android
 
@@ -579,6 +624,12 @@ the platform's own clearing (about an hour on Android 13 and later, none before)
 *Recommendation:* treat an unreadable description as "still ours" and clear; schedule the clearing so that it
 survives the process; test with the app in the background.
 
+*Status: fixed* ([#72](https://github.com/rootcard/rootpass/issues/72)). `Clip.clear` clears when the clipboard is
+unreadable and leaves only a readable clip that is not rootpass's (`clipStillOurs`, `ClipTest`); an inexact alarm
+(`ClipClearReceiver`) backs the timer when the process ends. `ClipboardTest` on the emulator copies, goes to the home
+screen, checks that the clipboard is hidden from the app, and finds it cleared on return, by the timer and by the
+alarm alone; it fails on the old code. [CLI-4] now says so.
+
 #### A3. The web origin comes from the first node that has one, not from the fields that are filled (medium)
 
 `autofill/Fields.kt:140–167`: `parse` takes domain and scheme from the first visible node with a web domain and then
@@ -593,6 +644,14 @@ shapes the structure for frames was not determined.
 the matched origin; refuse to match by origin when the structure holds more than one domain. Related: Android reports
 no port, so [ITM-4]'s "port exactly" cannot hold on Android; say so in the spec.
 
+*Status: fixed* ([#73](https://github.com/rootcard/rootpass/issues/73)). `walkDocuments` gives every field the
+document of its nearest node with a domain and finds the page's document only when it can be told (the outermost
+document holds all others, or there is one); `browserFields` keeps only the page's fields, or, when the page cannot be
+told, matches no login by origin and keeps the fields of one document. A trusted browser is no longer matched through
+Digital Asset Links. `FramesTest` covers one origin, a cross-origin frame after and before the page's form, a hidden
+field of the page beside a frame, and fields outside any document. [CLI-9] says so, and that Android checks no port.
+Not yet checked on a device with a page that frames another origin.
+
 #### A4. Cards and identities are offered to any app and on http pages (low)
 
 `autofill/RootpassAutofillService.kt:50–56`, `AutofillActivity.kt:145–150`: the origin rule applies to logins only.
@@ -603,6 +662,11 @@ extension. The user's tap is the only guard.
 *Recommendation:* no card or identity suggestions for a trusted browser that reports `http`; consider filling only
 the group of the focused field.
 
+*Status: partly fixed* ([#67](https://github.com/rootcard/rootpass/issues/67)). In a trusted browser cards and
+identities are offered and filled only on a known `https` page, and only in its own document (A3); `browserKinds`,
+`FramesTest.cardsAndIdentitiesOnlyOnHttps`. Other apps are still offered them for any marked field, and one tap
+still fills every field of the type: that part stays open.
+
 #### A5. The confirmation screens have no protection against overlays (low)
 
 No `filterTouchesWhenObscured` or `setHideOverlayWindows` in the app. An app with the overlay permission can cover
@@ -612,10 +676,19 @@ over the buttons of the save screen and of enrollment approval and revocation (`
 *Recommendation:* `setHideOverlayWindows(true)` from API 31, `filterTouchesWhenObscured` on the confirming buttons
 below it.
 
+*Status: fixed* ([#67](https://github.com/rootcard/rootpass/issues/67)). Every screen (`MainActivity`,
+`AutofillActivity`, `SaveActivity`) calls `Overlays.guard`: `setHideOverlayWindows(true)` from API 31 (with the
+`HIDE_OVERLAY_WINDOWS` permission) and `filterTouchesWhenObscured` on the whole window below it. `OverlayTest` checks
+the main screen on the emulator.
+
 #### A6. Responses from the server and the home have no size limit (low)
 
 `Http.kt:21` defaults `limit` to `Int.MAX_VALUE`; only the asset-links fetch passes one. A server can end the process
 by sending a large body. The extension has the same gap (E7).
+
+*Status: fixed on Android* ([#67](https://github.com/rootcard/rootpass/issues/67)). `Http.call` reads at most
+`RESPONSE_LIMIT` (64 MiB, now a row of [LIM-1]) unless a caller passes less, and stops reading there with `too_large`;
+`HttpLimitTest` checks it against a local server. E7 stays open for the extension.
 
 #### A7. An asset-links cache key can exceed the file-name limit and end the process (low)
 
@@ -625,6 +698,9 @@ throws inside a bare thread (`RootpassAutofillService.kt:43`) and the default ha
 the vault. The cache is never written, so every fill request from that app repeats it. From reading; not run.
 
 *Recommendation:* use a hash of the key as the file name, and catch exceptions in the verification thread.
+
+*Status: fixed* ([#67](https://github.com/rootcard/rootpass/issues/67)). The cache key is the SHA-256 of package and
+signers (`AssetLinksTest.cacheKeyFitsAFileName`), and the verification thread catches its failures.
 
 #### A8. Locking is not serialised with sync, and the timers need a running process (low)
 
@@ -648,6 +724,13 @@ needs a device test.
 - The Keystore key does not set `setUnlockedDeviceRequired(true)`, and the StrongBox fallback catches only
   `StrongBoxUnavailableException` (`DeviceHalf.kt:40–66`).
 - The release build is not minified, and the test builds handed out are debuggable debug builds.
+
+*Status: partly fixed* ([#67](https://github.com/rootcard/rootpass/issues/67)). A trusted browser is no longer
+matched through Digital Asset Links (with A3); the kit code field uses a password keyboard type, shown in the clear;
+the save screen names the package beside the app's label; `signIn` compares the log's account with the lookup's; new
+Keystore keys require an unlocked device, and any `ProviderException` from StrongBox falls back; in a browser
+without an origin the picker checks no asset links, warns that the page is unknown and marks every login "not
+verified for this page". Open: minified, non-debuggable builds.
 
 ## Checked and found sound
 
@@ -768,10 +851,8 @@ These are the things [REVIEW.md](../REVIEW.md) asks about most, and what the rea
   [#64](https://github.com/rootcard/rootpass/issues/64) (server),
   [#65](https://github.com/rootcard/rootpass/issues/65) (core, bindings, spec),
   [#66](https://github.com/rootcard/rootpass/issues/66) (extension, with SY4 and SY5) and
-  [#67](https://github.com/rootcard/rootpass/issues/67) (Android). SY2, SY3, E1, A2 and A3 have one issue each:
-  [#69](https://github.com/rootcard/rootpass/issues/69), [#70](https://github.com/rootcard/rootpass/issues/70),
-  [#71](https://github.com/rootcard/rootpass/issues/71), [#72](https://github.com/rootcard/rootpass/issues/72) and
-  [#73](https://github.com/rootcard/rootpass/issues/73).
+  [#67](https://github.com/rootcard/rootpass/issues/67) (Android). SY2, SY3, E1, A2 and A3 have one issue each,
+  [#69](https://github.com/rootcard/rootpass/issues/69) to [#73](https://github.com/rootcard/rootpass/issues/73).
 - A fix for a finding here needs a regression test ([AGENTS.md](../../AGENTS.md) rule 6). SY1 now has tests that run
   each client's sync against a scripted hostile server; SY2 and SY3 need the same, and they can share the harness.
 - The clients' sync code exists twice. The faults are identical in both, which suggests moving the algorithm into

@@ -39,6 +39,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import androidx.compose.ui.platform.LocalContext
 import guru.k56.rootpass.Clip
+import guru.k56.rootpass.Overlays
 import guru.k56.rootpass.Field
 import guru.k56.rootpass.Items
 import guru.k56.rootpass.R
@@ -56,6 +57,7 @@ class AutofillActivity : ComponentActivity() {
     companion object {
         const val EXTRA_TARGET_PACKAGE = "guru.k56.rootpass.target_package"
         const val EXTRA_ORIGIN = "guru.k56.rootpass.origin"
+        const val EXTRA_BROWSER = "guru.k56.rootpass.browser"
         const val EXTRA_KINDS = "guru.k56.rootpass.kinds"
         const val EXTRA_IDS = "guru.k56.rootpass.ids"
         const val EXTRA_ITEM = "guru.k56.rootpass.item"
@@ -98,9 +100,11 @@ class AutofillActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        Overlays.guard(this)
         Vault.init(this)
         val pkg = intent.getStringExtra(EXTRA_TARGET_PACKAGE) ?: return finish()
         val origin = intent.getStringExtra(EXTRA_ORIGIN)
+        val browser = intent.getBooleanExtra(EXTRA_BROWSER, false)
         val kinds = intent.getStringArrayExtra(EXTRA_KINDS)?.map { Kind.valueOf(it) } ?: return finish()
         @Suppress("DEPRECATION") // the typed overload is API 33
         val ids = intent.getParcelableArrayListExtra<AutofillId>(EXTRA_IDS) ?: return finish()
@@ -115,7 +119,7 @@ class AutofillActivity : ComponentActivity() {
                     if (!Vault.unlocked) {
                         UnlockScreen(this@AutofillActivity)
                     } else {
-                        Picker(pkg, origin, types, item) { id -> fill(id, origin, fields) }
+                        Picker(pkg, origin, browser, types, item) { id -> fill(id, origin, fields) }
                     }
                 }
             }
@@ -163,15 +167,16 @@ class AutofillActivity : ComponentActivity() {
 }
 
 @Composable
-private fun Picker(pkg: String, origin: String?, types: List<String>, item: String?, choose: (String) -> Unit) {
+private fun Picker(pkg: String, origin: String?, browser: Boolean, types: List<String>, item: String?, choose: (String) -> Unit) {
     // A tapped suggestion for one login fills at once once unlocked.
     LaunchedEffect(item) { if (item != null) choose(item) }
     val context = LocalContext.current
     var q by remember { mutableStateOf("") }
-    // In an app: the websites bound to it by Digital Asset Links ([CLI-9], AR-P15), checked once if not cached.
-    var verified by remember { mutableStateOf<List<String>?>(if (origin != null) emptyList() else null) }
+    // In an app: the websites bound to it by Digital Asset Links ([CLI-9], AR-P15), checked once if not cached. Never
+    // for a browser: its own bindings say nothing about the page it shows (review A9).
+    var verified by remember { mutableStateOf<List<String>?>(if (origin != null || browser) emptyList() else null) }
     LaunchedEffect(pkg) {
-        if (origin == null) {
+        if (origin == null && !browser) {
             verified = withContext(Dispatchers.IO) { AssetLinks.cached(Vault.db, context, pkg) ?: AssetLinks.verify(Vault.db, context, pkg) }
         }
     }
@@ -186,6 +191,7 @@ private fun Picker(pkg: String, origin: String?, types: List<String>, item: Stri
         Header("Fill from Rootpass")
         when {
             origin != null -> Banner("On $origin")
+            browser -> Banner("$pkg did not tell which page this is, or the page holds frames of other sites. No login is verified for it: check the address bar before you pick one.", Tone.WARNING)
             verified == null -> Banner("Checking which websites $pkg belongs to…")
             bound.isNotEmpty() -> Banner("The app $pkg is verified for ${bound.joinToString { it.removePrefix("https://") }}. Logins for that site are listed first.")
             else -> Banner("Into the app $pkg, which is not verified for any website. Check that this is the app you expect before you pick a login.", Tone.WARNING)
@@ -197,7 +203,7 @@ private fun Picker(pkg: String, origin: String?, types: List<String>, item: Stri
                 Column(Modifier.fillMaxWidth().clickable { choose(id) }.padding(vertical = 10.dp)) {
                     Text(Items.title(it), style = MaterialTheme.typography.bodyLarge)
                     val sub = AutofillActivity.subtitle(it)
-                    Text(if (origin == null && it.optString("type") == "login" && !forApp(it)) "$sub · not verified for this app".trimStart(' ', '·') else sub,
+                    Text(if (origin == null && it.optString("type") == "login" && !forApp(it)) "$sub · not verified for this ${if (browser) "page" else "app"}".trimStart(' ', '·') else sub,
                         style = MaterialTheme.typography.bodySmall)
                 }
                 HorizontalDivider()

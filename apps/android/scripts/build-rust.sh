@@ -17,8 +17,8 @@ fi
 
 rm -rf "$out/jniLibs" "$out/uniffi"
 mkdir -p "$out/jniLibs" "$out/uniffi"
-(cd "$root" && cargo ndk -t arm64-v8a -t x86_64 --platform 30 -o "apps/android/$out/jniLibs" build -p rootpass-ffi $flag)
-(cd "$root" && cargo run -q -p uniffi-bindgen -- generate --no-format \
+(cd "$root" && cargo ndk -t arm64-v8a -t x86_64 --platform 30 -o "apps/android/$out/jniLibs" build --locked -p rootpass-ffi $flag)
+(cd "$root" && cargo run -q --locked -p uniffi-bindgen -- generate --no-format \
   --library "target/aarch64-linux-android/$profile/librootpass_ffi.so" \
   --language kotlin --out-dir "apps/android/$out/uniffi")
 echo "Rust core and binding in $out"

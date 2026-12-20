@@ -6,6 +6,32 @@ import { deriveLockSecrets, unlockVault, updateContents } from './vendor/rootcar
 export const SEED_KEY = 'app.rootpass.seed';
 const now = () => Math.floor(Date.now() / 1000);
 
+/** The most a rootcard home may answer: a log, a proof or the private data are far smaller. */
+const MAX_RESPONSE = 8 * 1024 * 1024;
+
+/** The response body as text, refused past `max` bytes without reading the rest. */
+export async function readCapped(res, max) {
+  if (Number(res.headers.get('Content-Length')) > max) throw new rc.RootcardError('too_large');
+  if (!res.body) return '';
+  const reader = res.body.getReader();
+  const parts = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > max) {
+      await reader.cancel().catch(() => {});
+      throw new rc.RootcardError('too_large');
+    }
+    parts.push(value);
+  }
+  const all = new Uint8Array(size);
+  let at = 0;
+  for (const p of parts) { all.set(p, at); at += p.length; }
+  return new TextDecoder().decode(all);
+}
+
 function caller(base) {
   rc.checkBaseUrl(base);
   const api = `${base}/${rc.API_VERSION}`;
@@ -14,10 +40,10 @@ function caller(base) {
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (token) headers.Authorization = `Bearer ${token}`;
     const res = await fetch(`${api}${path}`, {
-      method, headers, credentials: 'omit',
+      method, headers, credentials: 'omit', redirect: 'error',
       body: body === undefined ? undefined : rc.canonicalString(body),
     });
-    const text = await res.text();
+    const text = await readCapped(res, MAX_RESPONSE);
     const value = text ? rc.parseJson(text) : null;
     if (!res.ok) throw new rc.RootcardError(value?.error ?? 'fetch_failed');
     return value;

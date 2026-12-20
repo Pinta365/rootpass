@@ -21,6 +21,8 @@ data class Target(
     val packageName: String,
     val webOrigin: String?,
     val fields: Map<Kind, AutofillId>,
+    /** A trusted browser: without `webOrigin` it is still not an app, so no Digital Asset Links for it. */
+    val browser: Boolean = false,
 ) {
     val ids: List<AutofillId> get() = fields.values.distinct()
 
@@ -134,25 +136,89 @@ internal fun kindOf(n: AssistStructure.ViewNode): Kind? {
 private fun isTextField(n: AssistStructure.ViewNode) =
     n.autofillId != null && n.autofillType == View.AUTOFILL_TYPE_TEXT && n.visibility == View.VISIBLE && n.isEnabled
 
+/** A text field found in a structure, and the document it belongs to: the web domain of the nearest node, itself or
+ * an ancestor, that reports one, as "scheme|domain" (null outside any web document). */
+internal class Found<N>(val node: N, val doc: String?)
+
+/**
+ * The text fields of a structure and the page's document, if it can be told ([CLI-9], review A3). A browser reports
+ * the forms of every frame under one tree, each node with the domain of its own document, so the domain of the first
+ * node is not the page's. The page is the document of the outermost node that reports a domain, when every other
+ * such node is inside it (frames nest under the page), or the only document there is. Otherwise (two documents side
+ * by side, e.g. the page's own nodes report none) it cannot be told and `page` is null. Hidden nodes count as
+ * documents but never as fields.
+ */
+internal class Walked<N>(val fields: List<Found<N>>, val page: String?)
+
+internal fun <N> walkDocuments(
+    roots: List<N>,
+    children: (N) -> List<N>,
+    visible: (N) -> Boolean,
+    isField: (N) -> Boolean,
+    docOf: (N) -> String?,
+): Walked<N> {
+    val fields = mutableListOf<Found<N>>()
+    val docs = linkedSetOf<String>()
+    var outer: String? = null
+    var outerOpen = false
+    var outside = 0 // nodes with a document that are not inside the outermost one
+    fun walk(n: N, inherited: String?, shown: Boolean) {
+        val own = docOf(n)
+        var opened = false
+        if (own != null) {
+            docs.add(own)
+            if (outer == null) {
+                outer = own
+                outerOpen = true
+                opened = true
+            } else if (!outerOpen) {
+                outside++
+            }
+        }
+        val doc = own ?: inherited
+        val isShown = shown && visible(n)
+        if (isShown && isField(n)) fields.add(Found(n, doc))
+        for (c in children(n)) walk(c, doc, isShown)
+        if (opened) outerOpen = false
+    }
+    for (r in roots) walk(r, null, true)
+    val page = when {
+        docs.size == 1 -> docs.first()
+        outer != null && outside == 0 -> outer
+        else -> null
+    }
+    return Walked(fields, page)
+}
+
+/**
+ * The fields rootpass may fill for a trusted browser, and the document it matches logins by ([CLI-9], [CLI-5]): when
+ * the page is known, only the fields of the page's document (top frame or same-origin frame), never a field of
+ * another frame. When it is not, no document (logins are then not matched by origin) and only the fields of the
+ * focused field's document, or of the first field's, so that one fill never spans two documents.
+ */
+internal fun <N> browserFields(walked: Walked<N>, focused: (N) -> Boolean): Pair<String?, List<Found<N>>> {
+    walked.page?.let { page -> return page to walked.fields.filter { it.doc == page } }
+    val doc = (walked.fields.firstOrNull { focused(it.node) } ?: walked.fields.firstOrNull())?.doc
+    return null to walked.fields.filter { it.doc == doc }
+}
+
 /**
  * Find the fields of a screen: the first field of each kind. On a login form (a password field), an email field
- * before it counts as the username, and the last unrecognised text field before it too.
+ * before it counts as the username, and the last unrecognised text field before it too. For a trusted browser the
+ * fields and the origin come from one document ([browserFields]); for any other app there is no origin.
  */
 fun parse(structure: AssistStructure, signers: (String) -> List<ByteArray>): Target? {
     val pkg = structure.activityComponent?.packageName ?: return null
-    var domain: String? = null
-    var scheme: String? = null
-    val nodes = mutableListOf<AssistStructure.ViewNode>()
-    fun walk(n: AssistStructure.ViewNode) {
-        if (n.visibility != View.VISIBLE) return
-        if (domain == null && !n.webDomain.isNullOrEmpty()) {
-            domain = n.webDomain
-            scheme = n.webScheme
-        }
-        if (isTextField(n)) nodes.add(n)
-        for (i in 0 until n.childCount) walk(n.getChildAt(i))
-    }
-    for (i in 0 until structure.windowNodeCount) walk(structure.getWindowNodeAt(i).rootViewNode)
+    val walked = walkDocuments(
+        roots = (0 until structure.windowNodeCount).map { structure.getWindowNodeAt(it).rootViewNode },
+        children = { n -> (0 until n.childCount).map { n.getChildAt(it) } },
+        visible = { it.visibility == View.VISIBLE },
+        isField = ::isTextField,
+        docOf = { n -> n.webDomain?.takeIf { it.isNotEmpty() }?.let { "${n.webScheme.orEmpty()}|$it" } },
+    )
+    val trusted = walked.fields.isNotEmpty() && trustedBrowser(pkg, signers(pkg))
+    val (doc, found) = if (trusted) browserFields(walked) { it.isFocused } else null to walked.fields
+    val nodes = found.map { it.node }
     val kinds = nodes.map { it to kindOf(it) }
     val fields = linkedMapOf<Kind, AutofillId>()
     for ((n, k) in kinds) if (k != null && k !in fields) fields[k] = n.autofillId!!
@@ -165,9 +231,18 @@ fun parse(structure: AssistStructure, signers: (String) -> List<ByteArray>): Tar
     // A lone email field on a login screen (first step of a two-step sign-in) is a username too.
     if (pw < 0 && Kind.USERNAME !in fields && fields.keys == setOf(Kind.EMAIL)) fields[Kind.USERNAME] = fields.getValue(Kind.EMAIL)
     if (fields.isEmpty()) return null
-    val trusted = trustedBrowser(pkg, signers(pkg))
-    return Target(pkg, if (trusted) webOrigin(pkg, scheme, domain) else null, fields)
+    val origin = doc?.let { webOrigin(pkg, it.substringBefore('|'), it.substringAfter('|')) }
+    val allowed = if (trusted) browserKinds(fields, origin) else fields
+    if (allowed.isEmpty()) return null
+    return Target(pkg, origin, allowed, browser = trusted)
 }
+
+/**
+ * In a trusted browser, cards and identities only on an `https` page whose origin is known ([CLI-9], [CLI-10], review
+ * A4); logins keep their own rule (matched by origin).
+ */
+internal fun <V> browserKinds(fields: Map<Kind, V>, origin: String?): Map<Kind, V> =
+    if (origin?.startsWith("https://") == true) fields else fields.filterKeys { it.type == "login" }
 
 /** Whether `pkg` is a listed browser signed by one of its certificates (`signers`: DER certificates) ([CLI-9]). */
 fun trustedBrowser(pkg: String, signers: List<ByteArray>, list: Map<String, Set<String>> = TRUSTED_BROWSERS): Boolean {

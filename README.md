@@ -54,6 +54,7 @@ Then turn on autofill under Settings in the app. See [docs/ANDROID.md](docs/ANDR
 | [Issues](https://github.com/rootcard/rootpass/issues) | The roadmap: what is left, by priority and milestone ([docs/TRIAGE.md](docs/TRIAGE.md)) |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Components and dependencies |
 | [docs/REVIEW.md](docs/REVIEW.md) | Guide for the external review |
+| [rootpass.56k.guru](https://rootpass.56k.guru) | The user site: install and how-to guides, explaining and linking these documents ([source](https://github.com/hexagon/rootpass-site)) |
 
 Code: `crates/rootpass` (core), `crates/rootpass-server` (`rootpassd`), `crates/rootpass-wasm` and
 `crates/rootpass-ffi` (bindings), `apps/extension`, `apps/android`. Building and testing: [AGENTS.md](AGENTS.md).

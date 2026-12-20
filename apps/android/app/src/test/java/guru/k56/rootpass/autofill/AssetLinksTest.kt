@@ -45,4 +45,14 @@ class AssetLinksTest {
         assertFalse(AssetLinks.grants("{}", "com.npmjs", listOf(fp)))
         assertEquals(fp.length, AssetLinks.fingerprint(ByteArray(3)).length)
     }
+
+    /** The cache key is a file name: it must stay short for a long package name and several signers (review A7). */
+    @Test
+    fun cacheKeyFitsAFileName() {
+        val pkg = "a." + "b".repeat(240)
+        val key = AssetLinks.key(pkg, listOf(fp, other, fp))
+        assertEquals(64, key.length)
+        assertTrue(key.all { it in '0'..'9' || it in 'a'..'f' })
+        assertFalse(key == AssetLinks.key(pkg, listOf(fp)))
+    }
 }

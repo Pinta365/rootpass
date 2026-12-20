@@ -98,7 +98,13 @@ object AssetLinks {
         null
     }
 
-    private fun key(pkg: String, certs: List<String>) = "$pkg|${certs.joinToString(",")}"
+    /**
+     * The cache key: a SHA-256 of the package and its signers, because the key is a file name ([Db]) and a long
+     * package name or two signers would pass the 255-byte limit (review A7).
+     */
+    internal fun key(pkg: String, certs: List<String>): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest("$pkg|${certs.joinToString(",")}".toByteArray())
+            .joinToString("") { "%02x".format(it) }
 
     /** The verified origins from the cache, or null when unknown or expired. No network. */
     fun cached(db: Kv, context: Context, pkg: String): List<String>? {

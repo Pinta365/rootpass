@@ -81,6 +81,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Vault.init(this)
         Screenshots.apply(this)
+        Overlays.guard(this)
         setContent { Theme { Root(this) } }
     }
 
@@ -253,7 +254,8 @@ private fun SetupScreen(activity: MainActivity, done: () -> Unit) {
                 }
                 if (mode == SetupMode.RECOVER) {
                     SectionCard("Emergency kit") {
-                        Field("Kit code", kit, { kit = it }, placeholder = "RP1-…")
+                        // A password keyboard type (shown in the clear) so the keyboard neither suggests nor learns it (review A9).
+                        Field("Kit code", kit, { kit = it }, keyboard = KeyboardType.Password, placeholder = "RP1-…")
                         OutlinedButton(onClick = { pick.launch(arrayOf("application/json", "*/*")) }, modifier = Modifier.fillMaxWidth()) {
                             Text(if (file == null) "Use an export file instead of the server" else "Export file chosen (${file!!.size} bytes)")
                         }
@@ -1555,6 +1557,18 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
         Spacer(Modifier.height(24.dp))
         Text("Rootpass ${BuildConfig.VERSION_NAME} · test build", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+    }
+}
+
+/**
+ * Other apps' overlays (review A5): an app with the overlay permission could cover the banner that names the
+ * requesting app, or put a decoy over a confirming button. Every rootpass screen hides non-system overlays (API 31+,
+ * `HIDE_OVERLAY_WINDOWS`) and ignores touches that pass through a window covering it.
+ */
+object Overlays {
+    fun guard(activity: android.app.Activity) {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) activity.window.setHideOverlayWindows(true)
+        activity.window.decorView.filterTouchesWhenObscured = true
     }
 }
 
