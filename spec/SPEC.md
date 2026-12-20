@@ -590,7 +590,8 @@ THREAT_MODEL.md AR-P2.
 - **[SRV-4]** In the same request the device registers its `auth` key and its id. The server keeps, per identity, the
   devices registered in the identity's **current rootcard instance**. When the server learns of a newer instance, it
   drops every registration and every session of the identity; each device then signs in again with a rootcard proof
-  ([RC-6]). Removing a device at the server needs a session ([SRV-5]).
+  ([RC-6]). Removing a device at the server needs a session ([SRV-5]). The server keeps at most 32 devices per
+  identity; a new device beyond that → 507 `quota`, while a registered one may sign in again.
 - **[SRV-20]** **Password identities are the operator's choice.** A server accepts account ids of password identities
   ([S1-2]) only if its operator has turned that on → 403 `not_allowed`. It is off by default, so a server that has
   not been told otherwise serves rootcard identities exactly as before.
@@ -637,13 +638,19 @@ THREAT_MODEL.md AR-P2.
   their own copy.
 - **[SRV-8]** **Mailbox.** A session may post an enrollment request (opaque bytes, at most 4 KiB) to a mailbox named by
   `SHA-256(frame("rootpass/enroll/mailbox/v1", t))`; the other device fetches it by the same name. A mailbox holds one
-  message and expires after 10 minutes.
+  message and expires after 10 minutes. An identity's sessions hold at most 8 mailboxes at once → 429 `rate_limited`;
+  one posted without a session ([SRV-22]) does not count against that, and is bounded by the address limit of
+  [SRV-10] instead, so that a stranger cannot fill it.
 - **[SRV-9]** **Deleting a store** needs a session and `Ed25519.sign(head key, frame("rootpass/server/delete/v1",
   canonical({ "account": …, "rev": <current rev>, "store": … })))`. Deleting the identity's data at the server needs a
   session and a fresh rootcard proof; for a password identity, a session and its device's signature on a fresh
   challenge: `Ed25519.sign(device auth, frame("rootpass/server/forget/v1", canonical({ "account": …, "device": …,
   "nonce": …, "url": … })))`.
-- **[SRV-10]** The server rate limits challenges and sign-ins per identity and per address, enforces quotas per identity
+- **[SRV-10]** The server rate limits the sign-in endpoints (challenges, registrations, sign-ins, the mailbox without a
+  session, forgetting) per client address. It charges no identity for a request that proves nothing, such as a
+  challenge, a failed sign-in or a mailbox without a session, so that whoever knows an account id cannot stop that
+  identity's sign-ins. Behind the operator's own proxy the client address is the last element of `X-Forwarded-For`, the
+  one that proxy added. The server enforces quotas per identity
   on stores and on bytes of heads and records, set by the operator (by default 16 stores and 64 MiB) → 507 `quota`,
   and never logs request bodies. It keeps no replaced head and no dropped record ([SRV-7], §17 question 5).
 

@@ -108,6 +108,7 @@ struct T {
     server: Server,
     rng: TestRandom,
     now: i64,
+    client: String,
 }
 
 impl T {
@@ -116,6 +117,7 @@ impl T {
             server: Server::new(Config::new(ORIGIN), State::default()),
             rng: TestRandom::new(seed),
             now: T0,
+            client: "198.51.100.7".into(),
         }
     }
 
@@ -124,7 +126,7 @@ impl T {
             method: method.into(),
             path: path.into(),
             bearer: token.map(str::to_string),
-            client: "198.51.100.7".into(),
+            client: self.client.clone(),
             body: body.map(|b| canonical(&b)).unwrap_or_default(),
         };
         let rng = &mut self.rng;
@@ -484,19 +486,103 @@ fn mailbox() {
     assert_eq!(t.call("PUT", &path, Some(&token), Some(big)).0, 413);
 }
 
-/// [SRV-10]: sign-in endpoints are rate limited per identity and per address.
+/// Review S5: an identity's sessions hold at most `MAX_MAILBOXES` at once; one held is replaced, an expired one does
+/// not count.
+#[test]
+fn mailbox_cap() {
+    let mut t = T::new(b"server-mailbox-cap");
+    let who = identity(&mut t.rng);
+    let (dev, _) = device(&mut t.rng, &who.account);
+    let (_, v) = t.register(&who, &dev);
+    let token = str_of(&v, "token").to_string();
+    let msg: Value = Map::new().with("msg", base64url_encode(b"request")).into();
+    let path = |i: u8| format!("/v0/mailbox/{}", base64url_encode(&[i; 32]));
+    for i in 0..rootpass_server::MAX_MAILBOXES as u8 {
+        assert_eq!(t.call("PUT", &path(i), Some(&token), Some(msg.clone())).0, 200);
+    }
+    let (s, v) = t.call("PUT", &path(100), Some(&token), Some(msg.clone()));
+    assert_eq!((s, code(&v)), (429, "rate_limited"));
+    assert_eq!(t.call("PUT", &path(0), Some(&token), Some(msg.clone())).0, 200);
+    assert_eq!(t.call("GET", &path(1), Some(&token), None).0, 200);
+    assert_eq!(t.call("PUT", &path(100), Some(&token), Some(msg.clone())).0, 200);
+    t.now += rootpass_server::MAILBOX_SECONDS;
+    assert_eq!(t.call("PUT", &path(101), Some(&token), Some(msg)).0, 200);
+}
+
+/// Review S5: a rootcard identity registers at most `MAX_DEVICES`; a device already registered signs in again.
+#[test]
+fn rootcard_device_cap() {
+    let mut t = T::new(b"server-device-cap");
+    let who = identity(&mut t.rng);
+    let mut first = None;
+    for i in 0..rootpass_server::MAX_DEVICES {
+        let (dev, _) = device(&mut t.rng, &who.account);
+        assert_eq!(t.register(&who, &dev).0, 200);
+        if i == 0 {
+            first = Some(dev);
+        }
+        t.now += 5; // two sign-in requests each, under the per-address rate limit
+    }
+    let (extra, _) = device(&mut t.rng, &who.account);
+    let (s, v) = t.register(&who, &extra);
+    assert_eq!((s, code(&v)), (507, "quota"));
+    assert_eq!(t.register(&who, &first.unwrap()).0, 200);
+}
+
+/// [SRV-10]: sign-in endpoints are rate limited per address, and an identity is not charged for requests that prove
+/// nothing: one address that floods an account id's challenges does not stop the owner from signing in (review S1).
 #[test]
 fn rate_limits() {
     let mut t = T::new(b"server-rates");
     let who = identity(&mut t.rng);
+    let (dev, _) = device(&mut t.rng, &who.account);
     let body: Value = Map::new().with("account", who.account.as_str()).into();
+    t.client = "203.0.113.66".into();
     for _ in 0..rootpass_server::RATE_LIMIT {
         assert_eq!(t.call("POST", "/v0/challenge", None, Some(body.clone())).0, 200);
     }
     let (s, v) = t.call("POST", "/v0/challenge", None, Some(body.clone()));
     assert_eq!((s, code(&v)), (429, "rate_limited"));
+    // The same address is refused on every sign-in endpoint, a mailbox without a session included.
+    let open = format!("/v0/accounts/{}/mailbox/{}", who.account, base64url_encode(&[7u8; 32]));
+    assert_eq!(t.call("PUT", &open, None, Some(Map::new().into())).0, 429);
+    assert_eq!(t.call("POST", "/v0/login", None, Some(Map::new().into())).0, 429);
+    // The owner, from another address, signs in in the same minute.
+    t.client = "198.51.100.7".into();
+    let (s, v) = t.register(&who, &dev);
+    assert_eq!(s, 200, "{v:?}");
+    let nonce = t.challenge(&who.account);
+    let sig = dev.sign(&server::login_input(&who.account, &dev.id, &nonce, ORIGIN));
+    let login: Value = Map::new()
+        .with("account", who.account.as_str())
+        .with("device", base64url_encode(&dev.id))
+        .with("nonce", base64url_encode(&nonce))
+        .with("sig", base64url_encode(&sig))
+        .into();
+    assert_eq!(t.call("POST", "/v0/login", None, Some(login)).0, 200);
+    // The flooding address gets in again in the next window.
+    t.client = "203.0.113.66".into();
     t.now += rootpass_server::RATE_WINDOW;
     assert_eq!(t.call("POST", "/v0/challenge", None, Some(body)).0, 200);
+}
+
+/// Review S3: a sign-in names an account id of the right form before anything is kept for it, and a long client
+/// string is cut before it becomes a rate key.
+#[test]
+fn unauthenticated_keys_are_bounded() {
+    let mut t = T::new(b"server-keys");
+    let long = "x".repeat(10_000);
+    let login: Value = Map::new()
+        .with("account", long.as_str())
+        .with("device", base64url_encode(&[1u8; 16]))
+        .with("nonce", base64url_encode(&[2u8; 32]))
+        .with("sig", base64url_encode(&[3u8; 64]))
+        .into();
+    t.client = "y".repeat(10_000);
+    let (s, v) = t.call("POST", "/v0/login", None, Some(login));
+    assert_eq!((s, code(&v)), (400, "bad_field"));
+    assert!(t.server.state.rates.keys().all(|k| k.len() <= 64 + "client:".len()));
+    assert!(t.server.state.rates.keys().all(|k| !k.contains("xxxx")));
 }
 
 /// [SRV-4] [SRV-9]: removing a device ends its sessions; forgetting needs a fresh proof and deletes everything.
@@ -519,11 +605,23 @@ fn devices_and_forget() {
     assert_eq!(s, 200);
     assert_eq!(t.call("GET", "/v0/stores", Some(&tb), None).0, 401);
 
+    // Review S7: a proof for another identity is refused before it touches that identity.
+    let other = identity(&mut t.rng);
+    let (c_dev, _) = device(&mut t.rng, &other.account);
+    assert_eq!(t.register(&other, &c_dev).0, 200);
+    let other2 = next_instance(&other, &mut t.rng);
+    let c = t.challenge(&other.account);
+    let proof = prove(&other2.state, ProofBy::Account, &other2.seed, &c, ORIGIN).unwrap();
+    let body: Value = Map::new().with("log", other2.log.clone()).with("proof", proof).into();
+    assert_eq!(t.call("POST", "/v0/forget", Some(&ta), Some(body)).0, 401);
+    assert_eq!(t.server.state.identities[&other.account].log, other.log);
+    assert!(t.server.state.identities.contains_key(&who.account));
+
     let c = t.challenge(&who.account);
     let proof = prove(&who.state, ProofBy::Account, &who.seed, &c, ORIGIN).unwrap();
     let body: Value = Map::new().with("log", who.log.clone()).with("proof", proof).into();
     assert_eq!(t.call("POST", "/v0/forget", Some(&ta), Some(body)).0, 200);
-    assert!(t.server.state.identities.is_empty());
+    assert!(!t.server.state.identities.contains_key(&who.account));
     assert_eq!(t.call("GET", "/v0/stores", Some(&ta), None).0, 401);
 }
 

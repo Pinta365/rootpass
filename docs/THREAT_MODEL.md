@@ -134,7 +134,7 @@ it still lacks `D` (G-P1).
 | T-P25 | A page gets the user to save a false login or overwrite a saved password through Save login in the extension | Y9 | Read only when the user chooses Save login, in the top frame of the tab's origin; held in session storage (memory, extension pages only) for at most five minutes; nothing is written until the user saves in the vault's editor, which shows whether it is an update and for which origin | CLI-11, ITM-4 | As T-P23: a user who confirms an update typed on a look-alike form of the same origin replaces the old password |
 | T-P26 | Guess a master password | Y5, Y6, Y7, Y11, Y12 | `R` is stored nowhere and nothing derived from it alone is stored or sent, so the server, its storage and a device's files hold nothing to test a guess against; a guess needs `D` (to try the device wrap) or `K` with a ciphertext copy (to try the kit wrap); Argon2id at 64 MiB, at least 12 characters, NFC; `pin(R)` only under the store key and under the 128-bit enrollment code | PW-2, PW-3, PW-4, PW-5, HED-6, ENR-3 | Whoever holds a second secret guesses offline, without a rate limit (AR-P28) |
 | T-P27 | Take over or squat a password identity at the server | Y5, Y9, Y12 | The account id is 128 random bits made by the first device, which registers with its own `auth` key; later devices come in only through an enrolled device's signed request or the kit `auth` key (`K ‖ R`); a session token alone registers nothing; the master password alone registers nothing; password identities are off unless the operator allows them | SRV-20, SRV-21, SRV-22, KIT-5 | A server can refuse or forget an identity (availability, as before); anyone can create identities where the operator allows it, within the quotas; after the owner deletes everything at a server ([CLI-13]) the account id is free there again (AR-P29) |
-| T-P18 | A stolen session token, or a flood of sign-in attempts | Y5, Y9 | Tokens are random, stored only as SHA-256, end after 12 h, at device removal and at a new rootcard instance; challenges are single use for 60 s; sign-in endpoints are rate limited per identity and address | SRV-10, SRV-12 | A token thief can delete or withhold data until the token ends, but cannot write a head (T-P4); an attacker with many addresses can still slow sign-ins down |
+| T-P18 | A stolen session token, or a flood of sign-in attempts | Y5, Y9 | Tokens are random, stored only as SHA-256, end after 12 h, at device removal and at a new rootcard instance; challenges are single use for 60 s; sign-in endpoints are rate limited per address, and no identity is charged for a request that proves nothing, so knowing an account id does not let anyone stop its sign-ins | SRV-10, SRV-12 | A token thief can delete or withhold data until the token ends, but cannot write a head (T-P4); an attacker with many addresses can still load the server and so slow every sign-in down (AR-P11) |
 
 ---
 
@@ -266,13 +266,14 @@ it still lacks `D` (G-P1).
 ## 9. Open review findings
 
 The [security review of 2026-12-20](reviews/2026-12-20-security-review.md) found places where the code does less than
-this document says. Two of them were fixed with the review (its SY1 and A1), and SY2 to SY5 since (#69, #70, #66).
+this document says. Two of them were fixed with the review (its SY1 and A1), and SY2 to SY5 (#69, #70, #66) and S1
+(#64) since.
 Until each of the others is fixed (and removed here) or accepted (and moved to section 7), read the rows above with
 these exceptions:
 
 | Stated here | What the review found | Finding |
 |---|---|---|
-| T-P18: an attacker with many addresses can slow sign-ins down | One address that knows the account id can stop new sign-ins for an identity; a session token can remove every device of a password identity | S1, S2 |
+| T-P18: a token thief can delete or withhold data until the token ends | A session token can also remove every device of a password identity, which outlives the token | S2 |
 | T-P8: the enrollment code defends against the server | It is also, for ten minutes, a second half: whoever holds the first half and sees the code can enroll a device of their own | C2 |
 | G-P7, T-P10, AR-P2: a revoked device can race the rotation at the server | With the server's help it can also keep a device that has not seen the rotation writing under a key it reads, until that device meets the real head | C1 |
 | T-P20: cards and identities only on https | The Android app offers cards and identities to any app | A4 |

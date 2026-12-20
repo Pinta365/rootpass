@@ -74,7 +74,10 @@ pass.56k.guru {
 ```
 
 Request bodies are never logged ([SRV-10]); the proxy should not log them either. `ROOTPASSD_TRUST_PROXY=1` is safe only
-when the port is reachable from the proxy alone (the default listen address is 127.0.0.1).
+when the port is reachable from the proxy alone (the default listen address is 127.0.0.1). rootpassd then takes the
+client address from the last element of `X-Forwarded-For`, the one the proxy added, so a proxy that appends
+(nginx's `$proxy_add_x_forwarded_for`) works as well as one that replaces the header, as Caddy does above. It must be
+exactly one proxy: behind two, the last element is the first proxy's address and every client shares one rate limit.
 
 **Direct sync** ([SRV-16]–[SRV-18]): an identity that chooses `direct` keeps no store here; the server only queues
 signals in memory for 60 s. Without `ROOTPASSD_ICE`, two devices connect only when they reach each other directly (the
