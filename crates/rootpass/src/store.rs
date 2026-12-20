@@ -362,6 +362,31 @@ impl OpenStore {
         Ok(id)
     }
 
+    /// Carry the device `id` over from `from`, the body of another view of this store, as [`OpenStore::add_device`]
+    /// added it there: same keys, label, approver and time ([CLI-8]). A merge uses it for a device approved on this
+    /// device since the agreed head, so that the approval is not lost. → `bad_field` if `from` does not list it, and
+    /// the codes of [`OpenStore::add_device`]
+    pub fn carry_device<R: crate::Random>(&mut self, id: &str, from: &Body, rng: &mut R) -> Result<()> {
+        let info = from.devices.get(id).ok_or(Error::BAD_FIELD)?;
+        let raw = rootcard::encoding::base64url_decode(id).map_err(|_| Error::BAD_FIELD)?;
+        let raw: [u8; 16] = raw.try_into().map_err(|_| Error::BAD_FIELD)?;
+        let by = if info.by == KIT_ID {
+            None
+        } else {
+            let b = rootcard::encoding::base64url_decode(&info.by).map_err(|_| Error::BAD_FIELD)?;
+            Some(<[u8; 16]>::try_from(b).map_err(|_| Error::BAD_FIELD)?)
+        };
+        let d = NewDevice {
+            id: raw,
+            box_public: info.box_public,
+            auth_public: info.auth_public,
+            label: info.label.clone(),
+            weak: info.weak,
+            seed: self.body.seed,
+        };
+        self.add_device(&d, by.as_ref(), info.added, rng)
+    }
+
     /// Remove a folder. Items in it show without a folder until they are saved again ([FLD-8]). Returns whether it was
     /// listed.
     pub fn remove_folder(&mut self, id: &[u8; 16]) -> bool {

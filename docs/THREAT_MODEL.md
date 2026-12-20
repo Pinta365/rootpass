@@ -266,13 +266,12 @@ it still lacks `D` (G-P1).
 ## 9. Open review findings
 
 The [security review of 2026-12-20](reviews/2026-12-20-security-review.md) found places where the code does less than
-this document says. Two of them were fixed with the review (its SY1 and A1), and SY2 and SY3 since (#69, #70). Until
-each of the others is fixed (and removed here) or accepted (and moved to section 7), read the rows above with these
-exceptions:
+this document says. Two of them were fixed with the review (its SY1 and A1), and SY2 to SY5 since (#69, #70, #66).
+Until each of the others is fixed (and removed here) or accepted (and moved to section 7), read the rows above with
+these exceptions:
 
 | Stated here | What the review found | Finding |
 |---|---|---|
-| G-P3, T-P5: a device keeps what it has when the server misbehaves; [CLI-8]: no edit is lost | A merge drops store-level changes; an interrupted write can leave a store that does not unlock | SY4, SY5 |
 | T-P18: an attacker with many addresses can slow sign-ins down | One address that knows the account id can stop new sign-ins for an identity; a session token can remove every device of a password identity | S1, S2 |
 | T-P8: the enrollment code defends against the server | It is also, for ten minutes, a second half: whoever holds the first half and sees the code can enroll a device of their own | C2 |
 | G-P7, T-P10, AR-P2: a revoked device can race the rotation at the server | With the server's help it can also keep a device that has not seen the rotation writing under a key it reads, until that device meets the real head | C1 |

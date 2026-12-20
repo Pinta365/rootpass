@@ -839,8 +839,12 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   changed on one side only takes that change; an item changed on both sides keeps the version with the later
   `modified` (the server's on a tie) and saves the other version as a new item, a **conflict copy** marked as such
   (docs/ITEMS.md [FLD-6]) and shown with a visible mark, so no edit is lost; an edit on one side wins over a delete on
-  the other. The result is a new head that extends the server's. A head that verifies as newer ([HED-2]) is not
-  thereby a descendant of the device's head: a head two or more revisions ahead carries no link to it. So the device
+  the other. Store-level changes made since the agreed head are re-applied the same way: a device approved on this
+  device is carried over with its keys, label, approver and time; a folder added, renamed or removed here takes
+  effect where the server's side left that folder as it was (the server's version wins when both changed it); a
+  revocation or a new kit made here is made again on top, and so is a new store key ([ROT-3]) unless the server's side
+  rotated since the agreed head. The result is a new head that extends the server's. A head that verifies as newer
+  ([HED-2]) is not thereby a descendant of the device's head: a head two or more revisions ahead carries no link to it. So the device
   chooses by its own state: it fast-forwards only when its head is the agreed head and nothing is pending (no changed
   items, no pending revocation or kit, [ROT-1], [KIT-4]); otherwise it uploads (the server checks that its head extends
   the server's) or, when the server's head is newer or diverged, re-applies its changes on top of the server's head as

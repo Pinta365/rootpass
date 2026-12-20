@@ -5,8 +5,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { webcrypto } from 'node:crypto';
 
-// The part of IndexedDB that src/db.js uses: named object stores with get, put, delete and getAll (in key order).
+// The part of IndexedDB that src/db.js uses: named object stores with get, put, delete and getAll (in key order), and
+// transactions over one or more stores that apply all their writes or none. `failWrite(n)` makes the n-th write
+// transaction from now abort, as if the page ended during it (SY5).
 const tables = new Map();
+let failIn = 0;
+const failWrite = (n) => { failIn = n; };
 globalThis.indexedDB = {
   open() {
     const req = {};
@@ -14,16 +18,26 @@ globalThis.indexedDB = {
       req.result = {
         objectStoreNames: { contains: (name) => tables.has(name) },
         createObjectStore: (name) => tables.set(name, new Map()),
-        transaction: (name) => {
+        transaction: (names, mode) => {
+          const writes = [];
           const t = {
-            objectStore: () => ({
+            objectStore: (name = names) => ({
               get: (key) => ({ result: tables.get(name).get(key) }),
-              put: (value, key) => ({ result: tables.get(name).set(key, structuredClone(value)) && undefined }),
-              delete: (key) => ({ result: tables.get(name).delete(key) && undefined }),
+              put: (value, key) => writes.push(() => tables.get(name).set(key, structuredClone(value))) && { result: undefined },
+              delete: (key) => writes.push(() => tables.get(name).delete(key)) && { result: undefined },
               getAll: () => ({ result: [...tables.get(name).entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, v]) => v) }),
             }),
           };
-          queueMicrotask(() => t.oncomplete?.());
+          const abort = mode === 'readwrite' && failIn > 0 && --failIn === 0;
+          queueMicrotask(() => {
+            if (abort) {
+              t.error = new Error('aborted');
+              (t.onabort ?? t.onerror)?.();
+              return;
+            }
+            for (const w of writes) w();
+            t.oncomplete?.();
+          });
           return t;
         },
       };
@@ -304,4 +318,95 @@ test('[PER-2] a peer\'s direct successor of the device\'s head is adopted althou
   const res = await acceptPut(ctx, { head: JSON.parse(next), epochs: [], records });
   assert.equal(res.store.head(), next);
   assert.deepEqual(passwords(await unlock(device)), [...expected, 'pw-peer'].sort());
+});
+
+test('[CLI-8] a merge keeps the store-level changes made here: an approved device, folders, a new store key (SY4)', async () => {
+  const { ctx, device, honest } = await deviceWithLocalChange();
+  // Here, after the edit: a folder is added, a device is approved, and the store key is changed by hand ([ROT-3]).
+  const folder = ctx.store.setFolder(new Uint8Array(), 'Work', random);
+  const other = rp.Device.create(rp.seedGenerate(random), rand(32), ctx.account, random);
+  const t = rp.enrollmentCode(random);
+  ctx.store.addDevice(t, other.enrollmentRequest(t, ctx.account, 'Phone', false, random), device.id, now, random);
+  ctx.store.commit(random);
+  const rotated = rotateStore(ctx.store, [], ctx.records);
+  const head = ctx.store.commit(random);
+  for (const [id, r] of rotated) await db.put('records', `${ctx.storeId}/${id}`, r);
+  await db.put('heads', ctx.storeId, head);
+  // There: another device writes three items.
+  await otherDeviceWrites(honest, device, 3);
+  const res = await syncStore(honest, { ...ctx, records: rotated });
+  assert.equal(res.outcome, 'merged');
+  const server = rp.Store.open(honest.state().head, device);
+  const body = JSON.parse(server.body());
+  server.free();
+  assert.equal(body.devices[b64(other.id)]?.label, 'Phone');
+  assert.equal(body.folders?.[b64(folder)]?.name, 'Work');
+  assert.equal(JSON.parse(honest.state().head).epoch, 2);
+  assert.equal(Object.keys(body.items).length, 7);
+  // The approved device opens the merged store.
+  const onPhone = rp.Store.open(honest.state().head, other);
+  onPhone.free();
+  assert.deepEqual(passwords(await unlock(device)), [...expected, 'pw-other-0', 'pw-other-1', 'pw-other-2'].sort());
+});
+
+test('[CLI-8] a folder change there wins over one here, and a folder removed here stays removed (SY4)', async () => {
+  const { ctx, device, honest } = await deviceWithLocalChange();
+  // Two folders agreed with the server first.
+  const a = ctx.store.setFolder(new Uint8Array(), 'A', random);
+  const b = ctx.store.setFolder(new Uint8Array(), 'B', random);
+  await db.put('heads', ctx.storeId, ctx.store.commit(random));
+  const first = await syncStore(honest, ctx);
+  assert.equal(first.outcome, 'pushed');
+  let store = first.store;
+  // Here: A renamed, B removed, one more edit. There: A renamed too, and two items added.
+  store.setFolder(a, 'A here', random);
+  store.removeFolder(b);
+  await db.put('heads', ctx.storeId, store.commit(random));
+  const c2 = { ...ctx, store, records: first.records };
+  await save(c2, undefined, item('here', 'pw-here'));
+  const { head } = honest.state();
+  const view = rp.Store.open(head, device);
+  view.setFolder(a, 'A there', random);
+  const next = view.commit(random);
+  view.free();
+  await honest.call('PUT', `/stores/${ctx.storeId}`, { head: JSON.parse(next), present: [...honest.state().records.keys()], records: [] });
+  await otherDeviceWrites(honest, device, 2);
+  const res = await syncStore(honest, c2);
+  assert.equal(res.outcome, 'merged');
+  const body = JSON.parse(res.store.body());
+  assert.equal(body.folders?.[b64(a)]?.name, 'A there');
+  assert.equal(body.folders?.[b64(b)], undefined);
+  assert.equal(Object.keys(body.items).length, 7);
+});
+
+test('[CLI-8] a sync that ends half-way leaves a store that unlocks, before or after the merge (SY5)', async () => {
+  for (let n = 1; n <= 4; n++) {
+    const { ctx, device, honest } = await deviceWithLocalChange();
+    await otherDeviceWrites(honest, device, 3);
+    failWrite(n);
+    try {
+      await syncStore(honest, ctx);
+    } catch {
+      // The write that ended the page.
+    }
+    failWrite(0);
+    const u = await unlock(device);
+    const after = [...expected, 'pw-other-0', 'pw-other-1', 'pw-other-2'].sort();
+    assert.ok([JSON.stringify(expected), JSON.stringify(after)].includes(JSON.stringify(passwords(u))), `write ${n}`);
+  }
+});
+
+test('[HED-11] a record the device lacks is taken from the server where it matches the device\'s head (SY5)', async () => {
+  const { ctx, device } = await deviceWithLocalChange();
+  const honest = honestServer();
+  const up = await syncStore(honest, ctx);
+  // Unlock left out a record it could not read; the server holds the same one.
+  const [lost] = up.records.keys();
+  const records = new Map(up.records);
+  records.delete(lost);
+  await db.del('records', `${ctx.storeId}/${lost}`);
+  const res = await syncStore(honest, { ...ctx, store: up.store, records });
+  assert.equal(res.outcome, 'current');
+  assert.equal(res.records.size, 4);
+  assert.deepEqual(passwords(await unlock(device)), expected);
 });
