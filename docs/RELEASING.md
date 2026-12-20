@@ -10,7 +10,9 @@ code); the first real release of each must be a higher version.
 2. **Tag (owner):** push the tag `vX.Y.Z` from the remote crossbox. The tag must equal the workspace version.
 3. **GitHub release (CI):** `.github/workflows/github-release.yml` runs on the same tag. It waits for CI of the tagged
    commit, then creates or updates the release: the notes come from `docs/releases/vX.Y.Z.md` (the agent writes them
-   in step 1), and the files are the packaged extension, the signed APK and AAB, and `SHA256SUMS`. Versions below 1.0
+   in step 1), and the files are the packaged extension (`rootpass-extension-X.Y.Z.zip` for Load unpacked, with the
+   Web Store key; `rootpass-extension-webstore-X.Y.Z.zip` to upload to the Chrome Web Store, without a key, [CLI-12]),
+   the signed APK and AAB, and `SHA256SUMS`. Versions below 1.0
    are marked as pre-releases. For an existing tag, run the workflow by hand with the tag as input.
 4. **Publish (CI):** `.github/workflows/release.yml` verifies (fmt, clippy, tests, tag = version, `cargo publish
    --dry-run`) and then publishes in the `release` environment with crates.io and npm trusted publishing.

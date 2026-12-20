@@ -30,6 +30,7 @@ Settled design decisions. The roadmap and open work are the [GitHub issues](http
 | Extension autofill without the vault tab | An offscreen keeper holds the device keys after unlock and locks on idle, Lock and screen lock ([CLI-3], AR-P22, 2026-12-19) |
 | Server data | One durable file per identity ([SRV-19]); quotas set by the operator, by default 16 stores and 64 MiB per identity; no old heads and no expiry, recovery is the export (SPEC §17 question 5, [SRV-10], 2026-12-19) |
 | Android package | `guru.k56.rootpass`, own RSA 4096 signing key (docs/ANDROID.md) |
+| Extension ID | `acopaaadbgidpgfkfaneiiplmgnmlbnb`, fixed by the Chrome Web Store listing; the Load unpacked build carries the listing's public key so it has the same ID, the store upload carries none ([CLI-12], owner, 2026-12-20) |
 | Item icons | Drawn locally (a letter tile or the type's icon); no favicons are fetched, since a favicon request would tell a third party or the network which sites the user has accounts on ([ITM-5], 2026-12-19) |
 | Extension vault | Opens in a window of its own (a popup window), as a list beside a read-only detail view; secret values enter the page only when shown ([FLD-4], 2026-12-19) |
 | Folder sync (a store as files in a folder synced by Dropbox or Syncthing) | No (owner, 2026-12-20): stores sync through `rootpassd` (copy) or directly between devices; the encrypted export file ([EXP-1]) stays the manual backup. No KDBX (SPEC §17 question 9, #53) |

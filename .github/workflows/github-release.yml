@@ -64,6 +64,8 @@ jobs:
           mkdir -p out dl
           gh run download "${{ steps.ci.outputs.run }}" -n rootpass-extension -D dl/extension
           (cd dl/extension && zip -qr "../../out/rootpass-extension-$v.zip" .)
+          gh run download "${{ steps.ci.outputs.run }}" -n rootpass-extension-webstore -D dl/extension-webstore
+          (cd dl/extension-webstore && zip -qr "../../out/rootpass-extension-webstore-$v.zip" .)
           if gh run download "${{ steps.ci.outputs.run }}" -n rootpass-android-release -D dl/android; then
             cp "$(find dl/android -name app-release.apk)" "out/rootpass-$v.apk"
             cp "$(find dl/android -name app-release.aab)" "out/rootpass-$v.aab"

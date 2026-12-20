@@ -8,13 +8,22 @@ npm run build:wasm      # needs the wasm32-unknown-unknown target and wasm-bindg
 npm run vendor          # copies the rootcard npm package (pinned integrity) into src/vendor/
 npm test                # the core through the binding, in Node
 node test/browser.mjs   # end to end in headless Chrome; see the variables at the top of the file and CI's extension job
-sh scripts/package.sh   # the extension as shipped, in ../../target/extension
+sh scripts/package.sh   # the extension as shipped for Load unpacked, in ../../target/extension
+sh scripts/package.sh --store   # the Chrome Web Store upload, in ../../target/extension-webstore
 ```
 
 To try it, download the CI artifact `rootpass-extension` (built by `scripts/package.sh`) or package it yourself, then
 load the folder as an unpacked extension (`chrome://extensions`, Developer mode, Load unpacked). The packaged manifest
 allows only `https:` connections; this source folder also allows `http://127.0.0.1` and `http://localhost` for local
 dev hosts in tests.
+
+**One extension ID ([CLI-12]).** The passkey and local storage belong to `chrome-extension://<id>`, so the ID must not
+change between releases. The Chrome Web Store listing fixes it: `acopaaadbgidpgfkfaneiiplmgnmlbnb`.
+[webstore.json](webstore.json) holds that ID and the listing's public key (Developer Dashboard, Package, View public
+key, without the PEM lines). The Load unpacked package gets the key as the manifest `key`, so Chrome gives it the same
+ID; the store upload (`--store`, CI artifact `rootpass-extension-webstore`) has no `key`, which the store refuses.
+`scripts/manifest.mjs` and the tests check that the key gives the ID. The source folder has no key, so loading it
+unpacked for development gives an ID of its own.
 
 ## The vault window
 

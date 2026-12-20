@@ -116,7 +116,7 @@ it still lacks `D` (G-P1).
 | T-P11 | Inject a store of the attacker's choosing that a device opens (phishing entries, a store the user then fills with secrets) | Y2+Y5, Y8 | Box keys never appear in the clear, so an outsider cannot wrap to a device; new stores need the user's confirmation | HED-12 | A revoked device that learned box keys, together with a server session, can offer a store; the user confirmation is the last line (AR-P7) |
 | T-P12 | Server sign-in by a rootcard password thief | Y4 | First sign-in needs a rootcard proof, later ones the device auth key (`R ‖ D`); a new instance drops all registrations | SRV-3–SRV-5 | A password thief can register a new device at the server and then delete or withhold data, but cannot write a head (T-P4) |
 | T-P13 | rootcard password typed into a phishing page that imitates rootpass | Y2, Y9 | The password is typed only into the extension's own pages or the app | RC-2, CLI-2 | A user who types it elsewhere gives away `R` and their rootcard identity, not their stores (T-P1) |
-| T-P14 | Modified extension or app | Y10 | Store distribution, reproducible builds, no remote code, strict CSP, minimal permissions, `cargo deny` | CLI-2, CLI-6 | A compromised store account or signing key (AR-P8) |
+| T-P14 | Modified extension or app | Y10 | Store distribution, reproducible builds, no remote code, strict CSP, minimal permissions, `cargo deny` | CLI-2, CLI-6, CLI-12 | A compromised store account or signing key (AR-P8); a build loaded unpacked with the public key (AR-P26) |
 | T-P15 | Clipboard and screen leaks | Y9, Y7 | Clipboard cleared after 30 s; `FLAG_SECURE` on Android unless the user allows screenshots | CLI-4 | Clipboard managers that copy before clearing; screenshots the user allowed (AR-P25) |
 | T-P16 | Cross-protocol reuse of rootcard and rootpass signatures | all | Separate `rootpass/` labels, never a `rootcard/` label; server login binds origin and device | DS-1, DS-2, SRV-5 | – |
 | T-P17 | Padding or parser differentials in imports and heads | Y5, Y9 | rootcard's strict canonical JSON, fixed padding with zero check, fuzzed parsers, size limits | PAD-1, EXP-4, LIM-1 | – |
@@ -214,6 +214,11 @@ it still lacks `D` (G-P1).
   [CLI-4]) the app's screens, passwords on them included, can be captured by screenshots, screen recording, screen
   sharing and the recent apps preview, and by any app the user lets record the screen. The setting warns while it is
   on; the autofill screens keep `FLAG_SECURE` regardless.
+- **AR-P26: The extension's key is public.** [CLI-12] puts the Chrome Web Store listing's public key in the build for
+  Load unpacked, so that it has the store's ID; the key is in every store download anyway. Anyone can therefore build
+  an extension with rootpass's ID. Chrome runs one extension per ID in a profile, so such a build replaces rootpass only
+  if the user removes rootpass and loads it in Developer mode; it then has rootpass's origin and passkey, as any modified
+  extension the user installs would have its own (T-P14).
 
 ---
 

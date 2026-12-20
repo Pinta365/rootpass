@@ -146,13 +146,18 @@ jobs:
       - name: Host logs
         if: failure()
         run: tail -n 50 "$RUNNER_TEMP/host.log" "$RUNNER_TEMP/rootpassd.log"
-      - name: Package the unpacked extension (test builds, not for real passwords)
+      - name: Package the extension for Load unpacked (with the store key) and for the Chrome Web Store (without)
         working-directory: apps/extension
-        run: sh scripts/package.sh
+        run: sh scripts/package.sh && sh scripts/package.sh --store
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rootpass-extension
           path: target/extension
+          retention-days: 30
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rootpass-extension-webstore
+          path: target/extension-webstore
           retention-days: 30
 
   android:

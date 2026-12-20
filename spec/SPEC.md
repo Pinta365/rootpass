@@ -750,6 +750,12 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   in the browser's session storage (memory only, extension pages only) for at most five minutes, and the vault page's
   editor opens with them: an update of the login for the same origin and username, or a new login for that origin.
   Nothing is saved until the user saves it there.
+- **[CLI-12]** **A stable extension ID.** The extension's passkey ([UNL-1]) and its local storage are bound to its
+  origin `chrome-extension://<id>`, so every build of one channel has the same ID, and a release never changes it.
+  The Chrome Web Store listing fixes the ID; the build for Load unpacked carries that listing's public key as the
+  manifest `key`, so it gets the same ID, and the upload to the store carries no `key`. The build checks that the key
+  gives the listing's ID. A build with another ID (an Edge Add-ons listing, or an older unpacked build without the
+  key) is another extension: it cannot use the passkey or the storage of the first and is enrolled as a new device.
 
 ### 13.1 One-time codes
 

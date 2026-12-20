@@ -28,7 +28,9 @@ Builds come from CI: open the newest successful run on `main` under
 
 **Extension (Chrome or Edge).** Download `rootpass-extension` and unzip it. Open `chrome://extensions` (or
 `edge://extensions`), turn on Developer mode, choose *Load unpacked* and pick the folder. Then open rootpass from the
-toolbar and set it up with your rootcard identity.
+toolbar and set it up with your rootcard identity. The build has the extension ID of the Chrome Web Store listing
+(`acopaaadbgidpgfkfaneiiplmgnmlbnb`), so later builds and the store version update it in place. A build from before
+0.2.6 had another ID: remove it and join again as a device (after an export or with the kit at hand).
 
 **Android (11 or later).** Download `rootpass-android-release` and install `app-release.apk` on the phone. Allow
 installs from your browser or file manager when Android asks. Builds signed with the same key update in place.
