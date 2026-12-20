@@ -85,7 +85,9 @@ const check = (name, ok, detail = '') => {
 try {
   const { id } = await send('Extensions.loadUnpacked', { path: ext });
   const popup = await page(`chrome-extension://${id}/src/popup.html`);
-  const status = await evaluate(popup, "document.getElementById('status').textContent");
+  // The core loads asynchronously; a slow runner still shows "Loading…" right after the page opens.
+  const status = (await waitFor(popup, "(t => !t.startsWith('Loading') && t)(document.getElementById('status').textContent)", 15000))
+    || await evaluate(popup, "document.getElementById('status').textContent");
   check('popup loads the core', status.startsWith('Not set up') || status === 'Locked.', status);
 
   const prf = await page(`chrome-extension://${id}/src/prf-check.html`);
