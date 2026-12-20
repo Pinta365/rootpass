@@ -164,6 +164,32 @@ class Sync(private val db: Kv) {
         null
     }
 
+    /**
+     * The record of every item `store` lists ([HED-11], [SRV-7]): the one that was sent, or else the one held here,
+     * whichever the store's head accepts. So a sender can neither replace a good record with a damaged one nor make
+     * the device drop one by leaving it out. `close` erases the store afterwards. → SyncError `incomplete`
+     */
+    private fun listedRecords(
+        store: Store,
+        sent: Map<String, String>,
+        held: Map<String, String>,
+        close: Boolean,
+    ): MutableMap<String, String> {
+        try {
+            val recs = mutableMapOf<String, String>()
+            for (id in listed(store).keyList()) {
+                recs[id] = listOfNotNull(sent[id], held[id]).firstOrNull { readOr(store, it) != null }
+                    ?: throw SyncError("incomplete")
+            }
+            return recs
+        } finally {
+            if (close) {
+                store.erase()
+                store.destroy()
+            }
+        }
+    }
+
     /** Revoke devices and rotate the store key ([ROT-1]). Returns the new records; the caller commits. */
     fun rotate(store: Store, revoke: List<String>, records: Map<String, String>): MutableMap<String, String> {
         val ids = ByteArray(revoke.size * 16)
@@ -283,14 +309,10 @@ class Sync(private val db: Kv) {
                 e.code()
             }
             if (order == "newer") {
-                // Fast-forward: the server's head extends ours, so it holds every local change ([HED-3]).
+                // Fast-forward: the server's head extends ours, so it holds every local change ([HED-3]). The
+                // records are checked with a separate view first, so a refused head leaves the open store as it was.
+                val recs = listedRecords(Store.open(remoteHead, device), remoteRecords, records, close = true)
                 store.adopt(remoteHead, device, epochs)
-                val recs = mutableMapOf<String, String>()
-                for (id in listed(store).keyList()) {
-                    val r = remoteRecords[id] ?: records[id]
-                    if (r == null || readOr(store, r) == null) throw SyncError("incomplete") // [SRV-7]
-                    recs[id] = r
-                }
                 saveRecords(storeId, recs)
                 agreed(storeId, remoteHead)
                 return Result(recs, "pulled")
@@ -319,7 +341,14 @@ class Sync(private val db: Kv) {
             val fresh = Store.open(remoteHead, device)
             val remoteItems = listed(fresh)
             val localItems = listed(store)
-            val recs = remoteRecords.toMutableMap()
+            // Nothing the server sent is kept unchecked, and nothing held here is dropped for it ([HED-11]).
+            val recs = try {
+                listedRecords(fresh, remoteRecords, records, close = false)
+            } catch (e: SyncError) {
+                fresh.erase()
+                fresh.destroy()
+                throw e
+            }
             fun rev(items: JSONObject, id: String): Any? = items.optJSONObject(id)?.opt("rev")
             for (id in dirty.keyList()) {
                 val remoteChanged = rev(remoteItems, id) != rev(baseItems, id)
@@ -423,18 +452,7 @@ class Sync(private val db: Kv) {
             given[r.getString("id")] = canon(r)
         }
         // Check the records with a separate view first ([HED-11]).
-        val probe = Store.open(head, device)
-        val recs = mutableMapOf<String, String>()
-        try {
-            for (id in listed(probe).keyList()) {
-                val r = given[id] ?: records[id]
-                if (r == null || readOr(probe, r) == null) throw SyncError("incomplete")
-                recs[id] = r
-            }
-        } finally {
-            probe.erase()
-            probe.destroy()
-        }
+        val recs = listedRecords(Store.open(head, device), given, records, close = true)
         store.adopt(head, device, epochs)
         db.put("epochs", storeId, epochs)
         saveRecords(storeId, recs)
