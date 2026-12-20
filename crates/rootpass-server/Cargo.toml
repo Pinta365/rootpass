@@ -17,7 +17,7 @@ name = "rootpassd"
 path = "src/bin/rootpassd.rs"
 
 [dependencies]
-rootpass = { version = "0.2.4", path = "../rootpass" }
+rootpass = { version = "0.2.5", path = "../rootpass" }
 # The verification core only (no vault feature): logs, proofs, canonical JSON and encodings.
 rootcard = { version = "0.3.6", default-features = false }
 # The binary's random source; the library takes random bytes as a parameter.

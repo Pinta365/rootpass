@@ -712,7 +712,7 @@ dependencies = [
 
 [[package]]
 name = "rootpass"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "rootcard",
  "zeroize",
@@ -720,7 +720,7 @@ dependencies = [
 
 [[package]]
 name = "rootpass-ffi"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "getrandom",
  "rootcard",
@@ -731,7 +731,7 @@ dependencies = [
 
 [[package]]
 name = "rootpass-server"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "getrandom",
  "rootcard",
@@ -740,7 +740,7 @@ dependencies = [
 
 [[package]]
 name = "rootpass-wasm"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "js-sys",
  "rootcard",
@@ -1088,7 +1088,7 @@ dependencies = [
 
 [[package]]
 name = "uniffi-bindgen"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "uniffi",
 ]

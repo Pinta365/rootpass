@@ -289,9 +289,17 @@ jobs:
         working-directory: apps/android
         run: sh scripts/build-rust.sh
       # One Gradle daemon serves this job's builds and the instrumented run, so the project is configured once.
+      # Each try refreshes: Gradle caches a failed lookup as missing, so a plain retry only repeats the failure. A
+      # failed try prints why it failed (hidden without --info).
       - name: Resolve the Gradle plugins (retried; the plugin portal fails now and then)
         working-directory: apps/android
-        run: for i in 1 2 3; do ./gradlew -q help && exit 0; sleep 20; done; exit 1
+        run: |
+          for i in 1 2 3; do
+            ./gradlew --refresh-dependencies --info help > "$RUNNER_TEMP/gradle-help.log" 2>&1 && exit 0
+            grep -iE "could not|timed out|status code|unknown host|refused|reset" "$RUNNER_TEMP/gradle-help.log" | head -n 20
+            sleep 20
+          done
+          exit 1
       - name: Build the e2e app and the test APK (the e2e build type allows http to 127.0.0.1 only; never shipped)
         working-directory: apps/android
         run: ./gradlew -Pe2e assembleE2e assembleE2eAndroidTest
@@ -313,6 +321,9 @@ jobs:
           handle=$(sed -n 's/^handle: *//p' "$RUNNER_TEMP/new.log")
           test -n "$handle"
           echo "::add-mask::$password"
+          # The test's switch for a fresh rootcard instance ([RC-5]), run last in the test.
+          ROOTCARD_PASSWORD="$password" python3 apps/android/scripts/e2e-fresh.py "$PWD/rootcard/target/debug/rootcard" \
+            "$(ls "$RUNNER_TEMP"/identity/*.card.json)" http://127.0.0.1:8787 > "$RUNNER_TEMP/fresh.log" 2>&1 &
           {
             echo "E2E_HANDLE=$(printf %s "$handle" | sed 's/#/%23/g')"
             echo "E2E_PASSWORD=$password"
@@ -344,10 +355,13 @@ jobs:
             adb shell input keyevent 66
             adb reverse tcp:8787 tcp:8787
             adb reverse tcp:8799 tcp:8799
-            ./gradlew -Pe2e connectedE2eAndroidTest -Pandroid.testInstrumentationRunnerArguments.rootcardHost=http://127.0.0.1:8787 -Pandroid.testInstrumentationRunnerArguments.rootpassServer=http://127.0.0.1:8799 "-Pandroid.testInstrumentationRunnerArguments.rootcardHandle=$E2E_HANDLE" "-Pandroid.testInstrumentationRunnerArguments.rootcardPassword=$E2E_PASSWORD"
+            adb reverse tcp:8797 tcp:8797
+            ./gradlew -Pe2e connectedE2eAndroidTest -Pandroid.testInstrumentationRunnerArguments.rootcardFresh=http://127.0.0.1:8797/fresh -Pandroid.testInstrumentationRunnerArguments.rootcardHost=http://127.0.0.1:8787 -Pandroid.testInstrumentationRunnerArguments.rootpassServer=http://127.0.0.1:8799 "-Pandroid.testInstrumentationRunnerArguments.rootcardHandle=$E2E_HANDLE" "-Pandroid.testInstrumentationRunnerArguments.rootcardPassword=$E2E_PASSWORD"
+      - name: The test made a fresh rootcard instance ([RC-5]), so the write-back was not skipped
+        run: cat "$RUNNER_TEMP/fresh.log" && grep -q '"POST /fresh HTTP/1.1" 200' "$RUNNER_TEMP/fresh.log"
       - name: Host logs
         if: failure()
-        run: tail -n 50 "$RUNNER_TEMP/host.log" "$RUNNER_TEMP/rootpassd.log"
+        run: tail -n 50 "$RUNNER_TEMP/host.log" "$RUNNER_TEMP/rootpassd.log" "$RUNNER_TEMP/fresh.log" || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:

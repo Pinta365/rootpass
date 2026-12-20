@@ -182,6 +182,45 @@ class EndToEndTest {
         waitFor("Example", 60_000)
         Thread.sleep(10_000)
         waitFor("Example", 1_000)
+
+        // [RC-5]: a `fresh` rootcard instance holds no seed; this phone writes its R back after the user confirms.
+        // Last, because it replaces the identity's instance. Needs `rootcardFresh`, the CI's switch (scripts/e2e-fresh.py).
+        val fresh = args.getString("rootcardFresh") ?: return
+        val made = java.net.URL(fresh).openConnection() as java.net.HttpURLConnection
+        made.requestMethod = "POST"
+        made.connectTimeout = 10_000
+        made.readTimeout = 120_000
+        val code = made.responseCode
+        val said = (if (code == 200) made.inputStream else made.errorStream)?.bufferedReader()?.readText()
+        made.disconnect()
+        check(code == 200) { "rootcard fresh failed ($code): $said" }
+        waitFor("Lock")
+        button("Lock").performClick()
+        waitFor("Rootpass is locked")
+        button("Unlock").performClick()
+        waitFor("has a new instance", substring = true) // [RC-6]: the password first
+        field("rootcard password").performTextReplacement(password)
+        button("Unlock").performClick()
+        pin()
+        waitFor("Write the Rootpass key back?", 60_000)
+        check(rule.onAllNodesWithText("Example").fetchSemanticsNodes().isEmpty()) { "the vault opened before the seed was written back" }
+        button("Write it back").performScrollTo().performClick()
+        waitFor("Example", 60_000)
+
+        // The identity holds the seed again: the password path, which reads R from the rootcard vault, opens the
+        // vault without asking. The interval is made due by moving the last confirmation back ([UNL-3]).
+        waitFor("Lock")
+        button("Lock").performClick()
+        waitFor("Rootpass is locked")
+        val confirmed = org.json.JSONObject(Vault.db.get("meta", "rootcard")!!)
+        Vault.db.put("meta", "rootcard", confirmed.put("at", confirmed.getLong("at") - 31 * 86400L).toString())
+        button("Unlock").performClick()
+        waitFor("asked every", substring = true)
+        field("rootcard password").performTextReplacement(password)
+        button("Unlock").performClick()
+        pin()
+        waitFor("Example", 60_000)
+        check(rule.onAllNodesWithText("Write the Rootpass key back?").fetchSemanticsNodes().isEmpty()) { "asked to write the seed back again" }
     }
 
     private fun SemanticsNodeInteraction.assertExistsOr(other: String) {

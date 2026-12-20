@@ -15,7 +15,7 @@ android {
         targetSdk = 37
         // Play needs a higher versionCode for every upload: CI passes its run number ([docs/ANDROID.md]).
         versionCode = System.getenv("ROOTPASS_VERSION_CODE")?.toIntOrNull() ?: 1
-        versionName = "0.2.4"
+        versionName = "0.2.5"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "E2E", "false")
         ndk {

@@ -26,7 +26,7 @@ object Instance {
     fun message(reason: String): String = when (reason) {
         "unconfirmed" -> "Enter your rootcard password once to confirm this phone."
         "fork" -> "Your rootcard identity has two different histories. Enter your rootcard password, and check your identity at its home."
-        "instance" -> "Your rootcard identity moved to a new home. Enter your rootcard password to confirm it."
+        "instance" -> "Your rootcard identity has a new instance (a new home, a restore or a fresh start). Enter your rootcard password to confirm it."
         "interval" -> "Enter your rootcard password (asked every $REENTRY_DAYS days)."
         else -> "Enter your rootcard password."
     }

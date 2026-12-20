@@ -184,7 +184,7 @@ try {
       // [UNL-3], [RC-6]: the rootcard password is asked again after the interval and after a new instance.
       for (const [why, change, text] of [
         ['interval', 'c.at -= 31 * 86400', /asked every 30 days/],
-        ['instance', "c.instance = 'another'", /moved to a new home/],
+        ['instance', "c.instance = 'another'", /has a new instance/],
       ]) {
         await evaluate(tab, `(async () => { document.getElementById('lock').click(); const db = await import('./db.js');
           const c = await db.get('meta', 'rootcard'); ${change}; await db.put('meta', 'rootcard', c); })()`);
@@ -736,7 +736,7 @@ try {
         await evaluate(tab, "document.getElementById('lock').click()");
         await evaluate(tab, "document.getElementById('unlock').requestSubmit()");
         const asked = await waitFor(tab, "!document.getElementById('strict-pw').hidden && document.getElementById('status').textContent", 15000);
-        check('a fresh instance asks for the rootcard password', /new home/.test(asked ?? ''), asked);
+        check('a fresh instance asks for the rootcard password', /new instance/.test(asked ?? ''), asked);
         await evaluate(tab, `(() => { const f = document.getElementById('unlock'); f.password.value = ${JSON.stringify(password)}; f.requestSubmit(); })()`);
         const offered = await waitFor(tab, "!document.getElementById('seed-missing').hidden && document.getElementById('open').hidden && 'asked'", 30000);
         check('the missing seed is offered back, before the vault opens', offered === 'asked', await evaluate(tab, "document.getElementById('status').textContent"));
