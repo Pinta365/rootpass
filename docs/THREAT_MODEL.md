@@ -276,4 +276,4 @@ removed here) or accepted (and moved to section 7), read the rows above with the
 | AR-P8: a compromised developer or store account | The Android signing key is also readable by every CI run of a branch in the repository | CI1 |
 
 The findings that touch no statement here (limits, hardening of `rootpassd`, the bindings' random source, spec
-wording) are in the review only.
+wording) are in the review only. The issues that track the hardening work are #63 to #67.

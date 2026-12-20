@@ -747,6 +747,13 @@ These are the things [REVIEW.md](../REVIEW.md) asks about most, and what the rea
 - Every finding is the owner's to fix or to accept. Until then the ones that contradict a statement in
   [THREAT_MODEL.md](../THREAT_MODEL.md) are listed in its section 9, so that the threat model does not claim more than
   the code does.
+- The low and info findings, with CI1 and S1, are tracked as issues labelled `security`:
+  [#63](https://github.com/rootcard/rootpass/issues/63) (CI),
+  [#64](https://github.com/rootcard/rootpass/issues/64) (server),
+  [#65](https://github.com/rootcard/rootpass/issues/65) (core, bindings, spec),
+  [#66](https://github.com/rootcard/rootpass/issues/66) (extension, with SY4 and SY5) and
+  [#67](https://github.com/rootcard/rootpass/issues/67) (Android). SY2, SY3, E1, A2 and A3 have no issue yet: the
+  owner decides how they are tracked.
 - A fix for a finding here needs a regression test ([AGENTS.md](../../AGENTS.md) rule 6). SY1 now has tests that run
   each client's sync against a scripted hostile server; SY2 and SY3 need the same, and they can share the harness.
 - The clients' sync code exists twice. The faults are identical in both, which suggests moving the algorithm into
