@@ -24,20 +24,29 @@ fn bad_field() -> JsError {
 struct JsRandom<'a>(&'a js_sys::Function);
 
 impl rootpass::Random for JsRandom<'_> {
+    /// Every draw is checked (review B1): a callback that throws, or that leaves 16 bytes or more all zero, stops the
+    /// operation at that draw, before the bytes are used for a key or a nonce. `fill` cannot return an error, so it
+    /// panics; the call then ends with an exception in JavaScript and nothing it would have produced exists.
     fn fill(&mut self, out: &mut [u8]) {
         let buf = js_sys::Uint8Array::new_with_length(out.len() as u32);
-        // A callback that throws leaves `out` all zero; the result is checked below.
-        let _ = self.0.call1(&JsValue::NULL, &buf);
+        let called = self.0.call1(&JsValue::NULL, &buf);
         buf.copy_to(out);
         buf.fill(0, 0, out.len() as u32);
+        if called.is_err() || (out.len() >= 16 && out.iter().all(|b| *b == 0)) {
+            out.fill(0);
+            panic!("bad_random: the random source failed during an operation");
+        }
     }
 }
 
 /// Fails if the callback returned nothing random (all zero for 16 bytes or more), rather than using zero keys.
 fn checked<'a>(f: &'a js_sys::Function) -> Result<JsRandom<'a>, JsError> {
+    let buf = js_sys::Uint8Array::new_with_length(32);
+    let called = f.call1(&JsValue::NULL, &buf);
     let mut probe = [0u8; 32];
-    rootpass::Random::fill(&mut JsRandom(f), &mut probe);
-    if probe.iter().all(|b| *b == 0) {
+    buf.copy_to(&mut probe);
+    buf.fill(0, 0, 32);
+    if called.is_err() || probe.iter().all(|b| *b == 0) {
         return Err(JsError::new("bad_random"));
     }
     Ok(JsRandom(f))
@@ -401,6 +410,46 @@ impl Store {
         Ok(to_string(&Value::Array(
             new.iter().map(|r| r.to_map().into()).collect(),
         )))
+    }
+
+    /// Change the master password here ([PW-10]): `old` is the device's keys that opened the store, `new` its keys from
+    /// the new password, `kit_box` the new kit's box. Rotates the store key; `records` as for [`Store::rotate`]. Returns
+    /// the new records as a JSON array; commit next.
+    #[wasm_bindgen(js_name = changePassword)]
+    pub fn change_password(
+        &mut self,
+        old: &Device,
+        new: &Device,
+        kit_box: &[u8],
+        now: f64,
+        records: &str,
+        random: &js_sys::Function,
+    ) -> Result<String, JsError> {
+        let recs: Vec<ItemRecord> = json(records)?
+            .as_array()
+            .ok_or_else(bad_field)?
+            .iter()
+            .map(|v| ItemRecord::from_value(v).map_err(err))
+            .collect::<Result<_, _>>()?;
+        let out = self
+            .0
+            .change_password(
+                &old.0,
+                &new.0,
+                &arr::<32>(kit_box)?,
+                now as i64,
+                &recs,
+                &mut checked(random)?,
+            )
+            .map_err(err)?;
+        Ok(to_string(&Value::Array(
+            out.iter().map(|r| r.to_map().into()).collect(),
+        )))
+    }
+
+    /// Move this device's entry from `old` to its keys from the new master password ([PW-11]); commit next.
+    pub fn rekey(&mut self, old: &Device, new: &Device, random: &js_sys::Function) -> Result<(), JsError> {
+        self.0.rekey(&old.0, &new.0, &mut checked(random)?).map_err(err)
     }
 
     /// Commit pending changes as the next head. Returns it, or `undefined` if nothing changed.

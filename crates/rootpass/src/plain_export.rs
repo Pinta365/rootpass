@@ -211,7 +211,18 @@ fn json_item(mut p: Parts, folders: &[(String, String)]) -> Option<Value> {
     Some(m.into())
 }
 
-fn csv_field(out: &mut Vec<u8>, v: &str) {
+/// The characters that make a spreadsheet read a cell as a formula.
+pub(crate) const FORMULA_START: [char; 6] = ['=', '+', '-', '@', '\t', '\r'];
+
+/// A CSV field; with `guard`, a value a spreadsheet would run as a formula starts with `'` ([EXP-7]).
+fn csv_field(out: &mut Vec<u8>, v: &str, guard: bool) {
+    let guarded;
+    let v = if guard && v.starts_with(FORMULA_START) {
+        guarded = Zeroizing::new(format!("'{v}"));
+        guarded.as_str()
+    } else {
+        v
+    };
     if v.contains([',', '"', '\n', '\r']) || v.starts_with(' ') || v.ends_with(' ') {
         out.push(b'"');
         out.extend_from_slice(v.replace('"', "\"\"").as_bytes());
@@ -294,7 +305,8 @@ pub fn build(items: &[Value], folders: &[(String, String)], format: PlainFormat)
                     if i > 0 {
                         out.push(b',');
                     }
-                    csv_field(&mut out, v);
+                    // The password and the TOTP secret stay exact: a changed one no longer signs in.
+                    csv_field(&mut out, v, i < 9);
                 }
                 out.extend_from_slice(b"\r\n");
                 written += 1;

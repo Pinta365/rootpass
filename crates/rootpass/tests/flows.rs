@@ -418,6 +418,26 @@ fn folders() {
     assert!(full.set_folder(Some(work), "renamed at the limit", &mut s.rng).is_ok());
 }
 
+/// [LIM-1]: a store lists at most 10 000 items; the full body still commits and opens, an old item still saves.
+#[test]
+fn item_limit() {
+    let mut s = setup(b"item-limit");
+    let mut store = OpenStore::create(&s.account, "S", &s.a, "A", false, None, NOW, &mut s.rng).unwrap();
+    let item = login("x");
+    let first = store.put_item(None, &item, &mut s.rng).unwrap();
+    for _ in 1..rootpass::store::ITEMS_MAX {
+        store.put_item(None, &item, &mut s.rng).unwrap();
+    }
+    assert_eq!(
+        store.put_item(None, &item, &mut s.rng).err(),
+        Some(Error::Rootcard(rootcard::Error::TooLarge))
+    );
+    assert!(store.put_item(Some(first.id), &login("y"), &mut s.rng).is_ok());
+    let head = store.commit(&mut s.rng).unwrap().unwrap().clone();
+    let again = OpenStore::open(reparse(&head), &s.a).unwrap();
+    assert_eq!(again.body().items.len(), rootpass::store::ITEMS_MAX);
+}
+
 /// [EXP-1], [SRV-5], [SRV-9]
 #[test]
 fn export_and_server_messages() {
@@ -654,4 +674,177 @@ fn carry_device_onto_another_head() {
         Err(Error::Rootcard(rootcard::Error::BadField))
     );
     assert_eq!(there.carry_device(&id, store.body(), &mut s.rng), Err(Error::BadKeys));
+}
+
+/// [PW-8]–[PW-14]: a master password change. The changing device moves its own keys and the kit to the new password and
+/// rotates the store key in one head; the other device still opens it with its old keys and then rekeys itself; the
+/// old kit and the old password open nothing written after the change, and a new device needs the new password.
+#[test]
+fn password_change() {
+    let mut rng = TestRandom::new(b"password change");
+    let account = rootpass::account::generate(&mut rng);
+    let r = *rootpass::seed::from_password("the old master password", &account).unwrap();
+    let r2 = *rootpass::seed::from_password("the new master password", &account).unwrap();
+    let (da, db): ([u8; 32], [u8; 32]) = (rng.bytes(), rng.bytes());
+    let a = DeviceKeys::new_device(&r, &da, &account, &mut rng).unwrap();
+    let b = DeviceKeys::new_device(&r, &db, &account, &mut rng).unwrap();
+    let k: [u8; 32] = rng.bytes();
+    let mut store = OpenStore::create(
+        &account,
+        "Personal",
+        &a,
+        "Laptop",
+        false,
+        Some(kit::kit_box(&k, &r, &account)),
+        NOW,
+        &mut rng,
+    )
+    .unwrap();
+    store
+        .add_device(
+            &NewDevice::of(&b, &account, "Phone", false).unwrap(),
+            Some(&a.id),
+            NOW,
+            &mut rng,
+        )
+        .unwrap();
+    let rec = store.put_item(None, &login("example.com"), &mut rng).unwrap();
+    let before = store.commit(&mut rng).unwrap().unwrap().clone();
+
+    // [PW-8]: the same password twice is no change; a dirty store is committed first.
+    let a2 = DeviceKeys::derive(&r2, &da, &account, a.id).unwrap();
+    let k2: [u8; 32] = rng.bytes();
+    let kit2 = kit::kit_box(&k2, &r2, &account);
+    let same = DeviceKeys::derive(&r, &da, &account, a.id).unwrap();
+    assert_eq!(
+        store
+            .change_password(&a, &same, &kit2, NOW, std::slice::from_ref(&rec), &mut rng)
+            .err(),
+        Some(Error::Rootcard(rootcard::Error::BadField))
+    );
+    // Keys that are not the ones listed for the device are refused.
+    assert_eq!(
+        store
+            .change_password(&b, &a2, &kit2, NOW, std::slice::from_ref(&rec), &mut rng)
+            .err(),
+        Some(Error::BadKeys)
+    );
+    assert_eq!(
+        store.change_password(&a, &a2, &kit2, NOW, &[], &mut rng).err(),
+        Some(Error::Incomplete)
+    );
+
+    // [PW-10]: one head rotates the key, moves A to its new keys and the kit to the new kit, and sets the new pin.
+    let recs = store
+        .change_password(&a, &a2, &kit2, NOW + 1, std::slice::from_ref(&rec), &mut rng)
+        .unwrap();
+    let changed = store.commit(&mut rng).unwrap().unwrap().clone();
+    reparse(&changed)
+        .verify(&account, &before.store, Some(&before), &[])
+        .unwrap();
+    assert_eq!(changed.epoch, before.epoch + 1);
+    let body = store.body().clone();
+    assert_eq!(body.seed, Some(rootpass::seed::pin(&r2)));
+    assert_eq!(body.devices[&b64(&a.id)].box_public, a2.box_public);
+    assert_eq!(body.devices[&b64(&a.id)].auth_public, a2.auth_public);
+    assert_eq!(body.devices[&b64(&b.id)].box_public, b.box_public);
+    assert_eq!(body.kit.map(|(k, _)| k), Some(kit2));
+    assert!(OpenStore::open(reparse(&changed), &a2).is_ok());
+    assert!(OpenStore::open(reparse(&changed), &a).is_err());
+    // B is not locked out: it opens the new epoch with its old keys and reads the re-encrypted item.
+    let mut at_b = OpenStore::open(reparse(&changed), &b).unwrap();
+    assert_eq!(at_b.read(&recs[0]).unwrap(), login("example.com"));
+    // The new kit opens only with the new password; the old kit opens nothing of the new epoch ([KIT-4]).
+    assert!(OpenStore::open_with_kit(reparse(&changed), &kit::kit_secret(&k2, &r2, &account)).is_ok());
+    for (kk, rr) in [(k, r), (k, r2), (k2, r)] {
+        assert!(OpenStore::open_with_kit(reparse(&changed), &kit::kit_secret(&kk, &rr, &account)).is_err());
+    }
+    // The old keys are no longer listed: the change cannot be made twice.
+    assert_eq!(
+        store.change_password(&a, &a2, &kit2, NOW, &recs, &mut rng).err(),
+        Some(Error::NotEnrolled)
+    );
+
+    // [PW-11]: B learns of the change from `seed`, and only the new password rekeys it.
+    assert_ne!(at_b.body().seed, Some(rootpass::seed::pin(&r)));
+    let b_wrong = DeviceKeys::derive(&[9; 32], &db, &account, b.id).unwrap();
+    assert_eq!(at_b.rekey(&b, &b_wrong, &mut rng), Err(Error::SeedChanged));
+    let b2 = DeviceKeys::derive(&r2, &db, &account, b.id).unwrap();
+    at_b.rekey(&b, &b2, &mut rng).unwrap();
+    let rekeyed = at_b.commit(&mut rng).unwrap().unwrap().clone();
+    reparse(&rekeyed)
+        .verify(&account, &before.store, Some(&changed), &[])
+        .unwrap();
+    assert_eq!(rekeyed.epoch, changed.epoch);
+    assert!(OpenStore::open(reparse(&rekeyed), &b2).is_ok());
+    assert!(OpenStore::open(reparse(&rekeyed), &b).is_err());
+    assert!(OpenStore::open(reparse(&rekeyed), &a2).is_ok());
+    // Rekeying twice is no change.
+    let mut again = OpenStore::open(reparse(&rekeyed), &b2).unwrap();
+    assert_eq!(
+        again.rekey(&b2, &b2, &mut rng),
+        Err(Error::Rootcard(rootcard::Error::BadField))
+    );
+
+    // [PW-14]: a new device that typed the old password is refused; one with the new password is enrolled.
+    let c_old = DeviceKeys::new_device(&r, &rng.bytes(), &account, &mut rng).unwrap();
+    assert_eq!(
+        again.add_device(
+            &NewDevice::of(&c_old, &account, "Tablet", false).unwrap(),
+            Some(&b.id),
+            NOW,
+            &mut rng
+        ),
+        Err(Error::SeedChanged)
+    );
+    let c = DeviceKeys::new_device(&r2, &rng.bytes(), &account, &mut rng).unwrap();
+    again
+        .add_device(
+            &NewDevice::of(&c, &account, "Tablet", false).unwrap(),
+            Some(&b.id),
+            NOW,
+            &mut rng,
+        )
+        .unwrap();
+
+    // [PW-13]: two changes from the same head are a fork; the store keeps the first one the server accepted.
+    let mut other = OpenStore::open(reparse(&before), &b).unwrap();
+    let r3 = *rootpass::seed::from_password("another new master password", &account).unwrap();
+    let b3 = DeviceKeys::derive(&r3, &db, &account, b.id).unwrap();
+    let k3: [u8; 32] = rng.bytes();
+    other
+        .change_password(&b, &b3, &kit::kit_box(&k3, &r3, &account), NOW, &[rec], &mut rng)
+        .unwrap();
+    let lost = other.commit(&mut rng).unwrap().unwrap().clone();
+    assert_eq!(
+        reparse(&lost).verify(&account, &before.store, Some(&changed), &[]),
+        Err(Error::Fork)
+    );
+    // B, whose change lost, opens the winner's head with its old keys and sees another pin than either of its own.
+    let winner = OpenStore::open(reparse(&changed), &b).unwrap();
+    let seed = winner.body().seed.unwrap();
+    assert!(seed != rootpass::seed::pin(&r) && seed != rootpass::seed::pin(&r3));
+    // A rekey to its own losing password is refused; to the winning one it is made.
+    let mut winner = winner;
+    assert_eq!(winner.rekey(&b, &b3, &mut rng), Err(Error::SeedChanged));
+    winner.rekey(&b, &b2, &mut rng).unwrap();
+
+    // [DEV-5]: a device whose new auth seed is unusable moves to a new id; the entry keeps its label and approver.
+    let mut moved = OpenStore::open(reparse(&rekeyed), &a2).unwrap();
+    let r4 = *rootpass::seed::from_password("a fourth master password", &account).unwrap();
+    let a4 = DeviceKeys::new_device(&r4, &da, &account, &mut rng).unwrap();
+    let all: Vec<ItemRecord> = recs.clone();
+    moved
+        .change_password(&a2, &a4, &kit::kit_box(&k2, &r4, &account), NOW, &all, &mut rng)
+        .unwrap();
+    let head = moved.commit(&mut rng).unwrap().unwrap().clone();
+    let body = moved.body();
+    assert!(!body.devices.contains_key(&b64(&a.id)));
+    assert_eq!(body.devices[&b64(&a4.id)].label, "Laptop");
+    assert!(OpenStore::open(reparse(&head), &a4).is_ok());
+    assert!(OpenStore::open(reparse(&head), &b2).is_ok());
+}
+
+fn b64(b: &[u8]) -> String {
+    rootcard::encoding::base64url_encode(b)
 }

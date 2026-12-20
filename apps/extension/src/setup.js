@@ -69,7 +69,7 @@ async function join(core, api, device, account, label, password = false) {
       await sleep(2000);
       if (!api.signedIn) {
         // The approver registers this device ([SRV-22]); until then the sign-in is refused. Sign-ins count against
-        // the identity's rate limit ([SRV-10]), which the approver needs too: try only every fourth round.
+        // this address's rate limit ([SRV-10]): try only every fourth round.
         if (round % 4 !== 0) continue;
         try {
           await api.login(account, device);

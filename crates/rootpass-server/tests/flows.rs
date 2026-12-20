@@ -486,6 +486,37 @@ fn mailbox() {
     assert_eq!(t.call("PUT", &path, Some(&token), Some(big)).0, 413);
 }
 
+/// [SRV-8] (review C2): the first message in a mailbox stays until it is read or expires; another one under the same
+/// name is refused, with or without a session, and the same one again is accepted.
+#[test]
+fn mailbox_first_write_wins() {
+    let mut t = T::new(b"server-mailbox-first");
+    t.server.config.password_accounts = true;
+    let account = rootpass::account::generate(&mut t.rng);
+    let (a, _) = device(&mut t.rng, &account);
+    let (s, v) = register_password(&mut t, Registrar::Device, &account, &a, |m| a.sign(m));
+    assert_eq!(s, 200);
+    let token = str_of(&v, "token").to_string();
+    let name = base64url_encode(&[9u8; 32]);
+    let open = format!("/v0/accounts/{account}/mailbox/{name}");
+    let msg = |b: &[u8]| -> Value { Map::new().with("msg", base64url_encode(b)).into() };
+    assert_eq!(t.call("PUT", &open, None, Some(msg(b"applicant"))).0, 200);
+    assert_eq!(t.call("PUT", &open, None, Some(msg(b"applicant"))).0, 200);
+    let (s, v) = t.call("PUT", &open, None, Some(msg(b"someone else")));
+    assert_eq!((s, code(&v)), (409, "taken"));
+    let with_session = format!("/v0/mailbox/{name}");
+    assert_eq!(
+        t.call("PUT", &with_session, Some(&token), Some(msg(b"someone else"))).0,
+        409
+    );
+    let (s, v) = t.call("GET", &with_session, Some(&token), None);
+    assert_eq!((s, str_of(&v, "msg")), (200, base64url_encode(b"applicant").as_str()));
+    // Read or expired, the name is free again.
+    assert_eq!(t.call("PUT", &open, None, Some(msg(b"next"))).0, 200);
+    t.now += rootpass_server::MAILBOX_SECONDS;
+    assert_eq!(t.call("PUT", &open, None, Some(msg(b"after"))).0, 200);
+}
+
 /// Review S5: an identity's sessions hold at most `MAX_MAILBOXES` at once; one held is replaced, an expired one does
 /// not count.
 #[test]
@@ -1171,4 +1202,48 @@ fn last_seen() {
     let path = format!("/v0/devices/{}/remove", base64url_encode(&b.id));
     assert_eq!(t.call("POST", &path, Some(&ta), Some(Map::new().into())).0, 200);
     assert!(!t.server.state.identities[&who.account].seen.contains_key(&b.id));
+}
+
+/// [PW-12], [SRV-22]: after a master password change a device replaces its own `auth` key, signed by the registered
+/// one; its session stays open, the old key signs in no more, and a stolen session token replaces nothing.
+#[test]
+fn password_change_replaces_auth() {
+    let mut t = T::new(b"server-password-change");
+    t.server.config.password_accounts = true;
+    let account = rootpass::account::generate(&mut t.rng);
+    let r = t.rng.bytes::<32>();
+    let d = t.rng.bytes::<32>();
+    let a = DeviceKeys::new_device(&r, &d, &account, &mut t.rng).unwrap();
+    let (s, v) = register_password(&mut t, Registrar::Device, &account, &a, |m| a.sign(m));
+    assert_eq!(s, 200);
+    let ta = str_of(&v, "token").to_string();
+    let a2 = DeviceKeys::derive(&t.rng.bytes::<32>(), &d, &account, a.id).unwrap();
+
+    // Signed by the new key alone (a session token and a key that is not registered) → refused.
+    let by_new = signed(&mut t, Registrar::Approver, &account, &a.id, &a2.auth_public, |m| {
+        a2.sign(m)
+    })
+    .with("device", base64url_encode(&a.id));
+    assert_eq!(t.call("POST", "/v0/devices", Some(&ta), Some(by_new.into())).0, 401);
+    let by_old = signed(&mut t, Registrar::Approver, &account, &a.id, &a2.auth_public, |m| {
+        a.sign(m)
+    })
+    .with("device", base64url_encode(&a.id));
+    assert_eq!(t.call("POST", "/v0/devices", Some(&ta), Some(by_old.into())).0, 200);
+    assert_eq!(t.call("GET", "/v0/devices", Some(&ta), None).0, 200);
+    assert_eq!(t.server.state.identities[&account].devices[&a.id], a2.auth_public);
+
+    let login = |t: &mut T, k: &DeviceKeys| {
+        let nonce = t.challenge(&account);
+        let sig = k.sign(&server::login_input(&account, &k.id, &nonce, ORIGIN));
+        let m: Value = Map::new()
+            .with("account", account.as_str())
+            .with("device", base64url_encode(&k.id))
+            .with("nonce", base64url_encode(&nonce))
+            .with("sig", base64url_encode(&sig))
+            .into();
+        t.call("POST", "/v0/login", None, Some(m)).0
+    };
+    assert_eq!(login(&mut t, &a), 401);
+    assert_eq!(login(&mut t, &a2), 200);
 }

@@ -13,6 +13,8 @@ use std::collections::BTreeMap;
 pub const HEAD_LIMIT: usize = 1536 * 1024;
 /// The largest padded body ([LIM-1]).
 pub const BODY_LIMIT: usize = 1024 * 1024;
+/// The most items one body lists ([LIM-1]).
+pub const ITEMS_MAX: usize = 10_000;
 /// The most entries in `keys` ([HED-5]).
 pub const MAX_KEYS: usize = 32;
 /// The id of the kit entry.
@@ -559,8 +561,12 @@ impl Body {
                 },
             );
         }
+        let listed = schema::object(m, "items")?;
+        if listed.len() > ITEMS_MAX {
+            return Err(Error::TOO_LARGE);
+        }
         let mut items = BTreeMap::new();
-        for (id, i) in schema::object(m, "items")?.iter() {
+        for (id, i) in listed.iter() {
             schema::id16(id)?;
             let i = schema::obj(i)?;
             schema::members(i, &["rev", "hash"], &[])?;

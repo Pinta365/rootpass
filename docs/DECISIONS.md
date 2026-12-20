@@ -15,7 +15,7 @@ Settled design decisions. The roadmap and open work are the [GitHub issues](http
 | Unlock | A first half `R` plus a device half `D` (SPEC §3, §4). `R` comes from the rootcard vault (`app.rootpass.seed`), the default, or from a master password ([S1-1]) |
 | Master password instead of rootcard | Allowed as an alternative source of `R` (owner, 2026-12-20, #50, [review](reviews/2026-12-20-master-password.md)): chosen once, when the first store is created, and exclusive; `R` is derived with Argon2id and stored nowhere; nothing outside the user's head tests a guess without `D` or the kit ([PW-1]–[PW-7]). Every client knows both kinds ([S1-2]) |
 | Switching between rootcard and a master password | Not in place (2026-12-20): the account id is part of every key, wrap and signature, so the other source is a new identity, and the items move with an export and an import ([S1-1]) |
-| Master password change | Not in this version ([PW-6], #57): a new password is a new `R`, so every device entry and the kit change; it needs a flow of its own |
+| Master password change | Allowed (2026-12-20, #57, SPEC §3.2): the device where it is changed rotates the store key in one head that moves its own keys and the kit to the new password and sets the new `pin(R')`; every other device keeps opening with its old keys and rekeys itself at its next unlock, after the user types the new password; a change record under `D` makes each step repeatable; two changes at once end with the one the store took first ([PW-8]–[PW-14], T-P28, AR-P30) |
 | Password identities at a server | Off unless the operator turns them on (`ROOTPASSD_PASSWORD_ACCOUNTS=1`, [SRV-20]) |
 | Everyday unlock | Passkey with WebAuthn PRF in the extension; biometrics or screen lock through Android Keystore |
 | PIN unlock | Deferred until after v1: a 6-digit PIN only holds if a server counts attempts |
@@ -38,6 +38,8 @@ Settled design decisions. The roadmap and open work are the [GitHub issues](http
 | Item icons | Drawn locally (a letter tile or the type's icon); no favicons are fetched, since a favicon request would tell a third party or the network which sites the user has accounts on ([ITM-5], 2026-12-19) |
 | Extension vault | Opens in a window of its own (a popup window), as a list beside a read-only detail view; secret values enter the page only when shown ([FLD-4], 2026-12-19) |
 | Folder sync (a store as files in a folder synced by Dropbox or Syncthing) | No (owner, 2026-12-20): stores sync through `rootpassd` (copy) or directly between devices; the encrypted export file ([EXP-1]) stays the manual backup. No KDBX (SPEC §17 question 9, #53) |
+| A revoked device and the server misleading a device that missed the rotation | Accepted next to AR-P2 (2026-12-20, #65, review C1): the epoch record is signed with the previous head key, which a revoked device holds; nothing outside the store could sign it instead. The misled device sees `fork` when it meets the real head (SPEC §17 question 10) |
+| Enrollment mailbox | The first message stays until it is read or expires, another one is refused (409 `taken`), and the applicant posts before the code is shown ([SRV-8], 2026-12-20, #65, review C2) |
 
 ## Known gaps
 
