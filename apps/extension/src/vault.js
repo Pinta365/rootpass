@@ -1595,10 +1595,12 @@ async function runSync() {
       await showSync();
       syncState('sign in again with your rootcard password');
     } else if (e.code === 'direct') {
-      // Another device switched to direct sync ([SRV-16]).
+      // Another device switched to direct sync ([SRV-16]). A server that refuses uploads while it reports copy mode
+      // is not asked again at once, which would loop.
       syncing = false;
       await refreshMode();
-      scheduleSync(0);
+      if ((await db.get('meta', 'sync'))?.mode === 'direct') scheduleSync(0);
+      else syncState('failed: the server refuses uploads but says it keeps a copy');
     } else if (e.message === 'not_enrolled') {
       lock('this device was removed on another device');
       status('This device was removed from the store on another device.');

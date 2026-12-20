@@ -108,7 +108,7 @@ Severity is judged against the threat model, not against a generic scale:
 | C5 | info | core, spec | The item hash is not framed | open |
 | C6 | info | core | The CSV export does not guard against spreadsheet formulas | open |
 | B2 | info | bindings | Small wiping gaps in the FFI | open |
-| E7 | info | extension | Smaller observations | open |
+| E7 | info | extension | Smaller observations | partly fixed; rest in #82–#84 |
 | A9 | info | Android | Smaller observations | open |
 
 The details follow by part, not by severity.
@@ -549,6 +549,15 @@ capture dated almost five minutes ago is gone seconds later, and a newer one sta
 - A peer can grow the receive buffer with frames that carry no payload (`peer.js:98–107`); authenticated peers only.
 - `scripts/build-wasm.sh` and Android's `scripts/build-rust.sh` build without `--locked`.
 - The vault and the keeper open only the first store a device holds.
+
+*Status: partly fixed* ([#66](https://github.com/rootcard/rootpass/issues/66)). The sync client refuses a server
+that is not https (http only on this machine) and does not follow redirects; a rootcard home's answer is capped at
+8 MiB; the 409 `direct` loop stops when the server still reports copy mode; the peer link refuses a message in more
+than 16 384 chunks; both build scripts pass `--locked`. Tests: `test/transport.test.mjs`, `test/peer.test.mjs`. The
+sync server's answers have no fixed cap (a whole store may be large, [LIM-1]). Open: the kit's box key
+([#82](https://github.com/rootcard/rootpass/issues/82)), the store after `incomplete`
+([#83](https://github.com/rootcard/rootpass/issues/83)) and the first store only
+([#84](https://github.com/rootcard/rootpass/issues/84)).
 
 ### Android
 

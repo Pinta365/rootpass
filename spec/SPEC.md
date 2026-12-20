@@ -640,7 +640,8 @@ THREAT_MODEL.md AR-P2.
 
 ### 11.4 HTTP binding
 
-- **[SRV-11]** The server has a base URL; every endpoint is under `<base>/v0` and its origin is the `recipient` of
+- **[SRV-11]** The server has a base URL, `https` (a client MAY allow `http` to this machine for development, and
+  follows no redirect); every endpoint is under `<base>/v0` and its origin is the `recipient` of
   rootcard proofs ([SRV-3]) and the `url` of sign-ins ([SRV-5]). Bodies are canonical JSON (rootcard [CJ-1]) of at most
   8 MiB, checked before parsing → `too_large`. Binary values are base64url. Responses carry `Cache-Control: no-store`
   and allow any origin (no cookies: a session is a bearer token).
@@ -722,7 +723,8 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   certificate fingerprint, so a signed description binds the connection to the two devices; the server and a TURN
   relay cannot take part in it. Neither `box` key travels ([HED-12]).
 - **[PER-2]** **Channel.** The devices open one ordered, reliable data channel named `rootpass/1`. Each message is the
-  canonical JSON of a request or a reply, sent in chunks of at most 16 KiB, at most 16 MiB in all → `too_large`. The
+  canonical JSON of a request or a reply, sent in chunks of at most 16 KiB, at most 16 MiB in all → `too_large`; a
+  receiver MAY refuse a message in more than 16 384 chunks → `too_large`. The
   offering device asks and the answering device serves, with the same meaning as the server's endpoints:
   `{"t": "stores"}` → `{stores: [{store, epoch, rev}]}`; `{"t": "get", store}` → `{head, epochs, records}`;
   `{"t": "put", store, head, present, records, epochs?}` → `{rev}`, or an error `{code}`. The answering device treats a

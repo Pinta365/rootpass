@@ -8,6 +8,8 @@ import { SyncError } from './sync.js';
 
 const CHUNK = 16 * 1024;
 const MAX_MESSAGE = 16 * 1024 * 1024;
+// A message in more chunks than this is refused: frames with little or no payload would otherwise grow the buffer.
+const MAX_FRAMES = MAX_MESSAGE / 1024;
 const GATHER_MS = 4000;
 const ANSWER_MS = 20_000;
 const OPEN_MS = 15_000;
@@ -98,7 +100,7 @@ export function link(channel, serve) {
     const frame = new Uint8Array(ev.data);
     if (frame.length === 0) return;
     size += frame.length - 1;
-    if (size > MAX_MESSAGE) {
+    if (size > MAX_MESSAGE || parts.length >= MAX_FRAMES) {
       channel.close();
       fail('too_large');
       return;
