@@ -566,6 +566,18 @@ fn rate_limits() {
     assert_eq!(t.call("POST", "/v0/challenge", None, Some(body)).0, 200);
 }
 
+/// [SRV-10]: the operator may set another per-address limit.
+#[test]
+fn rate_limit_is_configurable() {
+    let mut t = T::new(b"server-rate-config");
+    t.server.config.rate_limit = 2;
+    let who = identity(&mut t.rng);
+    let body: Value = Map::new().with("account", who.account.as_str()).into();
+    assert_eq!(t.call("POST", "/v0/challenge", None, Some(body.clone())).0, 200);
+    assert_eq!(t.call("POST", "/v0/challenge", None, Some(body.clone())).0, 200);
+    assert_eq!(t.call("POST", "/v0/challenge", None, Some(body)).0, 429);
+}
+
 /// Review S3: a sign-in names an account id of the right form before anything is kept for it, and a long client
 /// string is cut before it becomes a rate key.
 #[test]

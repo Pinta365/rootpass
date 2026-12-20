@@ -199,7 +199,7 @@ jobs:
         run: |
           cargo build -p rootpass-ffi -p rootpass-server --release
           cargo run -q -p rootpass-ffi --example test_identity > "$RUNNER_TEMP/identity.json"
-          ROOTPASSD_PORT=8799 ROOTPASSD_PASSWORD_ACCOUNTS=1 target/release/rootpassd > "$RUNNER_TEMP/rootpassd.log" 2>&1 &
+          ROOTPASSD_PORT=8799 ROOTPASSD_PASSWORD_ACCOUNTS=1 ROOTPASSD_RATE_LIMIT=1000 target/release/rootpassd > "$RUNNER_TEMP/rootpassd.log" 2>&1 &
           echo "ROOTPASS_TEST_SERVER=http://127.0.0.1:8799" >> "$GITHUB_ENV"
           echo "ROOTPASS_TEST_IDENTITY=$RUNNER_TEMP/identity.json" >> "$GITHUB_ENV"
       - name: Resolve the Gradle plugins (retried; the plugin portal fails now and then)
