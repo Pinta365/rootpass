@@ -141,6 +141,7 @@ format, and an export file is a third (§12). The head chain (`rev`, `prev`) and
   | `rootpass/server/delete/v1` | A signed request to delete a store at the server | §11.3 |
   | `rootpass/server/register/v1` | A signed registration of a password identity's device | §11.2 |
   | `rootpass/server/forget/v1` | A signed request to delete a password identity's data at the server | §11.3 |
+  | `rootpass/server/remove/v1` | A signed request to remove a device at the server | §11.2 |
   | `rootpass/export/v1` | Authenticated data of an encrypted export file | §12 |
   | `rootpass/peer/signal/v1` | A device's signal for direct sync | §11.5 |
 
@@ -590,7 +591,7 @@ THREAT_MODEL.md AR-P2.
 - **[SRV-4]** In the same request the device registers its `auth` key and its id. The server keeps, per identity, the
   devices registered in the identity's **current rootcard instance**. When the server learns of a newer instance, it
   drops every registration and every session of the identity; each device then signs in again with a rootcard proof
-  ([RC-6]). Removing a device at the server needs a session ([SRV-5]). The server keeps at most 32 devices per
+  ([RC-6]). Removing a device at the server needs a session ([SRV-5]) and its device's signature ([SRV-23]). The server keeps at most 32 devices per
   identity; a new device beyond that → 507 `quota`, while a registered one may sign in again.
 - **[SRV-20]** **Password identities are the operator's choice.** A server accepts account ids of password identities
   ([S1-2]) only if its operator has turned that on → 403 `not_allowed`. It is off by default, so a server that has
@@ -618,6 +619,13 @@ THREAT_MODEL.md AR-P2.
   "account": …, "device": …, "nonce": …, "url": "<server origin as connected>" }))` over a fresh single-use challenge.
   The server checks the challenge, that `url` is its own origin, that the device is registered, and the signature →
   `unauthorized`. It opens a session bound to the identity, the device and the current rootcard instance.
+- **[SRV-23]** **Removing a device.** A session alone removes nothing: `POST /v0/devices/<id>/remove` carries `{ nonce,
+  sig }`, where `nonce` is a fresh challenge and `sig` is the session device's `Ed25519.sign(auth,
+  frame("rootpass/server/remove/v1", canonical({ "account": …, "device": <the signing device>, "nonce": …, "remove":
+  <id>, "url": "<server origin as connected>" })))` → `unauthorized`. A password identity's devices come back only
+  through another device or the kit ([SRV-22], [SRV-21]), so a stolen session token must not be enough to remove
+  them. A client signs every removal; for a rootcard identity the server also accepts `{}`, since its devices register
+  again with a rootcard proof ([SRV-3]), but checks a signature that is sent.
 
 ### 11.3 Storage
 
@@ -645,7 +653,9 @@ THREAT_MODEL.md AR-P2.
   canonical({ "account": …, "rev": <current rev>, "store": … })))`. Deleting the identity's data at the server needs a
   session and a fresh rootcard proof; for a password identity, a session and its device's signature on a fresh
   challenge: `Ed25519.sign(device auth, frame("rootpass/server/forget/v1", canonical({ "account": …, "device": …,
-  "nonce": …, "url": … })))`.
+  "nonce": …, "url": … })))`. *Rationale:* the store delete signature names neither the server nor a challenge, unlike
+  the other signed server messages. It is bound to one head (its `rev`), so it cannot be replayed after a write, and
+  replaying it needs a session of the identity at a server that holds that very head; it is kept as it is (review S8).
 - **[SRV-10]** The server rate limits the sign-in endpoints (challenges, registrations, sign-ins, the mailbox without a
   session, forgetting) per client address. It charges no identity for a request that proves nothing, such as a
   challenge, a failed sign-in or a mailbox without a session, so that whoever knows an account id cannot stop that
@@ -677,7 +687,7 @@ THREAT_MODEL.md AR-P2.
 | `POST /v0/login` | `{account, device, nonce, sig}` | `{token, expires}` ([SRV-5]) |
 | `POST /v0/logout` S | `{}` | `{}` |
 | `GET /v0/devices` S | | `{devices: [{id, auth}]}` |
-| `POST /v0/devices/<id>/remove` S | `{}` | `{}`; ends that device's sessions |
+| `POST /v0/devices/<id>/remove` S | `{nonce, sig}` | `{}`; ends that device's sessions ([SRV-23]) |
 | `GET /v0/stores` S | | `{stores: [{store, epoch, rev}]}` |
 | `GET /v0/stores/<store>` S | | `{head, epochs, records}` |
 | `PUT /v0/stores/<store>` S | `{head, present, records, epochs?}` | `{rev}` ([SRV-6], [SRV-7]) |

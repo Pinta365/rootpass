@@ -127,6 +127,18 @@ pub fn forget_input(account: &str, device: &[u8; 16], nonce: &[u8; 32], url: &st
     frame_map("rootpass/server/forget/v1", &m)
 }
 
+/// The message a device signs to remove a device of its identity at the server ([SRV-23]): `device` is the signing
+/// device, `remove` the device removed.
+pub fn remove_input(account: &str, device: &[u8; 16], remove: &[u8; 16], nonce: &[u8; 32], url: &str) -> Vec<u8> {
+    let m = Map::new()
+        .with("account", account)
+        .with("device", schema::b64(device))
+        .with("nonce", schema::b64(nonce))
+        .with("remove", schema::b64(remove))
+        .with("url", url);
+    frame_map("rootpass/server/remove/v1", &m)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -153,5 +165,20 @@ mod tests {
             forget_input(a, &[1; 16], &[2; 32], "https://s.example"),
             login_input(a, &[1; 16], &[2; 32], "https://s.example")
         );
+    }
+
+    /// [SRV-23], [DS-1]: a removal signature names the signer, the device removed, the challenge and the server, and
+    /// is never a forget or a sign-in signature.
+    #[test]
+    fn remove_is_bound() {
+        let a = "U0000000000000000000000000";
+        let url = "https://s.example";
+        let m = remove_input(a, &[1; 16], &[4; 16], &[2; 32], url);
+        assert_ne!(m, remove_input(a, &[1; 16], &[5; 16], &[2; 32], url));
+        assert_ne!(m, remove_input(a, &[4; 16], &[1; 16], &[2; 32], url));
+        assert_ne!(m, remove_input(a, &[1; 16], &[4; 16], &[3; 32], url));
+        assert_ne!(m, remove_input(a, &[1; 16], &[4; 16], &[2; 32], "https://t.example"));
+        assert_ne!(m, forget_input(a, &[1; 16], &[2; 32], url));
+        assert_ne!(m, login_input(a, &[1; 16], &[2; 32], url));
     }
 }

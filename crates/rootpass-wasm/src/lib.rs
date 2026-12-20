@@ -159,6 +159,21 @@ impl Device {
             .to_vec())
     }
 
+    /// Sign the request to remove the device `remove` at the server ([SRV-23]).
+    #[wasm_bindgen(js_name = signRemove)]
+    pub fn sign_remove(&self, account: &str, remove: &[u8], nonce: &[u8], url: &str) -> Result<Vec<u8>, JsError> {
+        Ok(self
+            .0
+            .sign(&rootpass::server::remove_input(
+                account,
+                &self.0.id,
+                &arr(remove)?,
+                &arr(nonce)?,
+                url,
+            ))
+            .to_vec())
+    }
+
     /// A signed signal for direct sync ([PER-1]): `kind` is `offer` or `answer`; returns its canonical JSON bytes.
     #[wasm_bindgen(js_name = signSignal)]
     pub fn sign_signal(

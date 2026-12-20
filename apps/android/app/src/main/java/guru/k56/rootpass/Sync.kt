@@ -276,13 +276,19 @@ class Sync(private val db: Kv) {
         return out
     }
 
-    /** Tell the server to forget revoked devices once the rotation is uploaded ([SRV-4]). */
-    fun finishRevocations(api: StoreApi, storeId: String) {
+    /**
+     * Tell the server to forget revoked devices once the rotation is uploaded ([SRV-4]). Each removal is signed by
+     * this device over a fresh challenge for the server at [origin] ([SRV-23]).
+     */
+    fun finishRevocations(api: StoreApi, storeId: String, device: Device, account: String, origin: String) {
         val key = "revoke:$storeId"
         val list = db.get("meta", key)?.let(::JSONArray) ?: JSONArray()
         for (i in 0 until list.length()) {
+            val d = list.getString(i)
             try {
-                api.call("POST", "/devices/${list.getString(i)}/remove", "{}")
+                val challenge = api.call("POST", "/challenge", JSONObject().put("account", account).toString()).getString("challenge")
+                val sig = device.signRemove(account, unb64(d), unb64(challenge), origin)
+                api.call("POST", "/devices/$d/remove", JSONObject().put("nonce", challenge).put("sig", b64(sig)).toString())
             } catch (e: HttpError) {
                 if (e.code != "not_found") throw e
             }

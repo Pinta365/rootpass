@@ -138,11 +138,16 @@ export function rotateStore(store, revoke, records) {
   return out;
 }
 
-/** Tell the server to forget revoked devices once the rotation is uploaded ([SRV-4]); clears the pending list. */
-export async function finishRevocations(api, storeId) {
+/**
+ * Tell the server to forget revoked devices once the rotation is uploaded ([SRV-4]); clears the pending list. Each
+ * removal is signed by this device over a fresh challenge ([SRV-23]): `signer` is `{ account, device, origin }`.
+ */
+export async function finishRevocations(api, storeId, { account, device, origin }) {
   const key = `revoke:${storeId}`;
   for (const d of (await db.get('meta', key)) ?? []) {
-    await api.call('POST', `/devices/${d}/remove`, {}).catch((e) => {
+    const { challenge } = await api.call('POST', '/challenge', { account });
+    const sig = b64(device.signRemove(account, unb64(d), unb64(challenge), origin));
+    await api.call('POST', `/devices/${d}/remove`, { nonce: challenge, sig }).catch((e) => {
       if (e.code !== 'not_found') throw e;
     });
   }
