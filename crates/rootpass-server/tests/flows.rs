@@ -1203,3 +1203,47 @@ fn last_seen() {
     assert_eq!(t.call("POST", &path, Some(&ta), Some(Map::new().into())).0, 200);
     assert!(!t.server.state.identities[&who.account].seen.contains_key(&b.id));
 }
+
+/// [PW-12], [SRV-22]: after a master password change a device replaces its own `auth` key, signed by the registered
+/// one; its session stays open, the old key signs in no more, and a stolen session token replaces nothing.
+#[test]
+fn password_change_replaces_auth() {
+    let mut t = T::new(b"server-password-change");
+    t.server.config.password_accounts = true;
+    let account = rootpass::account::generate(&mut t.rng);
+    let r = t.rng.bytes::<32>();
+    let d = t.rng.bytes::<32>();
+    let a = DeviceKeys::new_device(&r, &d, &account, &mut t.rng).unwrap();
+    let (s, v) = register_password(&mut t, Registrar::Device, &account, &a, |m| a.sign(m));
+    assert_eq!(s, 200);
+    let ta = str_of(&v, "token").to_string();
+    let a2 = DeviceKeys::derive(&t.rng.bytes::<32>(), &d, &account, a.id).unwrap();
+
+    // Signed by the new key alone (a session token and a key that is not registered) → refused.
+    let by_new = signed(&mut t, Registrar::Approver, &account, &a.id, &a2.auth_public, |m| {
+        a2.sign(m)
+    })
+    .with("device", base64url_encode(&a.id));
+    assert_eq!(t.call("POST", "/v0/devices", Some(&ta), Some(by_new.into())).0, 401);
+    let by_old = signed(&mut t, Registrar::Approver, &account, &a.id, &a2.auth_public, |m| {
+        a.sign(m)
+    })
+    .with("device", base64url_encode(&a.id));
+    assert_eq!(t.call("POST", "/v0/devices", Some(&ta), Some(by_old.into())).0, 200);
+    assert_eq!(t.call("GET", "/v0/devices", Some(&ta), None).0, 200);
+    assert_eq!(t.server.state.identities[&account].devices[&a.id], a2.auth_public);
+
+    let login = |t: &mut T, k: &DeviceKeys| {
+        let nonce = t.challenge(&account);
+        let sig = k.sign(&server::login_input(&account, &k.id, &nonce, ORIGIN));
+        let m: Value = Map::new()
+            .with("account", account.as_str())
+            .with("device", base64url_encode(&k.id))
+            .with("nonce", base64url_encode(&nonce))
+            .with("sig", base64url_encode(&sig))
+            .into();
+        t.call("POST", "/v0/login", None, Some(m)).0
+    };
+    assert_eq!(login(&mut t, &a), 401);
+    assert_eq!(login(&mut t, &a2), 200);
+}

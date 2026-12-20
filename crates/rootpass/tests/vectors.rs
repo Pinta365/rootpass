@@ -98,7 +98,67 @@ fn generate() -> Value {
                 .with("request", String::from_utf8(request).unwrap()),
         )
         .with("password", password())
+        .with("password_change", password_change())
         .into()
+}
+
+/// A master password change ([PW-10], [PW-11]): device A changes the password, device B opens the password head with
+/// its old keys and rekeys. From a generator of its own so that the vectors above do not move.
+fn password_change() -> Map {
+    let mut rng = TestRandom::new(b"rootpass vectors v1 password change");
+    let account = rootpass::account::generate(&mut rng);
+    let (old_pw, new_pw) = ("correct horse caf\u{e9} staple", "a new and longer master password");
+    let r = seed::from_password(old_pw, &account).unwrap();
+    let r2 = seed::from_password(new_pw, &account).unwrap();
+    let (da, db, k, k2): ([u8; 32], [u8; 32], [u8; 32], [u8; 32]) =
+        (rng.bytes(), rng.bytes(), rng.bytes(), rng.bytes());
+    let a = DeviceKeys::new_device(&r, &da, &account, &mut rng).unwrap();
+    let b = DeviceKeys::new_device(&r, &db, &account, &mut rng).unwrap();
+    let mut st = OpenStore::create(
+        &account,
+        "Personal",
+        &a,
+        "Laptop",
+        false,
+        Some(kit::kit_box(&k, &r, &account)),
+        NOW,
+        &mut rng,
+    )
+    .unwrap();
+    st.add_device(
+        &NewDevice::of(&b, &account, "Phone", false).unwrap(),
+        Some(&a.id),
+        NOW,
+        &mut rng,
+    )
+    .unwrap();
+    let before = st.commit(&mut rng).unwrap().unwrap().to_map();
+    let a2 = DeviceKeys::derive(&r2, &da, &account, a.id).unwrap();
+    st.change_password(&a, &a2, &kit::kit_box(&k2, &r2, &account), NOW + 60, &[], &mut rng)
+        .unwrap();
+    let changed = st.commit(&mut rng).unwrap().unwrap().clone();
+    let body = st.body().to_map();
+    let mut at_b = OpenStore::open(changed.clone(), &b).unwrap();
+    let b2 = DeviceKeys::derive(&r2, &db, &account, b.id).unwrap();
+    at_b.rekey(&b, &b2, &mut rng).unwrap();
+    let rekeyed = at_b.commit(&mut rng).unwrap().unwrap().to_map();
+    Map::new()
+        .with("random", "TestRandom(\"rootpass vectors v1 password change\")")
+        .with("account", account.as_str())
+        .with("password", old_pw)
+        .with("new_password", new_pw)
+        .with("r", b64(&*r))
+        .with("new_r", b64(&*r2))
+        .with("device_a", b64(&a.id))
+        .with("d_a", b64(&da))
+        .with("device_b", b64(&b.id))
+        .with("d_b", b64(&db))
+        .with("k", b64(&k))
+        .with("new_k", b64(&k2))
+        .with("head_before", before)
+        .with("head_changed", changed.to_map())
+        .with("body_changed", body)
+        .with("head_rekeyed", rekeyed)
 }
 
 /// A password identity ([PW-1], [PW-2], [KIT-5], [HED-6], [ENR-3], [SRV-21]), from a generator of its own so that the
@@ -214,4 +274,37 @@ fn vectors_verify() {
     let rec = rootpass::item::ItemRecord::from_value(store.get("record").unwrap()).unwrap();
     assert_eq!(&open.read(&rec).unwrap(), store.get("item").unwrap());
     OpenStore::open_with_kit(h2, &kit::kit_secret(&get("k"), &get("r"), account)).unwrap();
+
+    // [PW-10], [PW-11]: the password head opens with A's new keys, B's old keys and the new kit; the rekey head with
+    // B's new keys.
+    let pc = m.get("password_change").unwrap().as_object().unwrap();
+    let b32 = |k: &str| -> [u8; 32] {
+        rootcard::encoding::base64url_decode(pc.get(k).unwrap().as_str().unwrap())
+            .unwrap()
+            .try_into()
+            .unwrap()
+    };
+    let b16 = |k: &str| -> [u8; 16] {
+        rootcard::encoding::base64url_decode(pc.get(k).unwrap().as_str().unwrap())
+            .unwrap()
+            .try_into()
+            .unwrap()
+    };
+    let account = pc.get("account").unwrap().as_str().unwrap();
+    let before = rootpass::head::Head::from_value(pc.get("head_before").unwrap()).unwrap();
+    let changed = rootpass::head::Head::from_value(pc.get("head_changed").unwrap()).unwrap();
+    let rekeyed = rootpass::head::Head::from_value(pc.get("head_rekeyed").unwrap()).unwrap();
+    changed.verify(account, &before.store, Some(&before), &[]).unwrap();
+    rekeyed.verify(account, &before.store, Some(&changed), &[]).unwrap();
+    let a2 = DeviceKeys::derive(&b32("new_r"), &b32("d_a"), account, b16("device_a")).unwrap();
+    let b = DeviceKeys::derive(&b32("r"), &b32("d_b"), account, b16("device_b")).unwrap();
+    let b2 = DeviceKeys::derive(&b32("new_r"), &b32("d_b"), account, b16("device_b")).unwrap();
+    let opened = OpenStore::open(changed.clone(), &a2).unwrap();
+    assert_eq!(
+        &opened.body().to_map(),
+        pc.get("body_changed").unwrap().as_object().unwrap()
+    );
+    OpenStore::open(changed.clone(), &b).unwrap();
+    OpenStore::open_with_kit(changed, &kit::kit_secret(&b32("new_k"), &b32("new_r"), account)).unwrap();
+    OpenStore::open(rekeyed, &b2).unwrap();
 }

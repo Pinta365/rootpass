@@ -427,6 +427,15 @@ impl OpenStore {
         if self.body.devices.len() <= revoked.len() {
             return Err(Error::BadKeys);
         }
+        for id in &revoked {
+            self.body.devices.remove(id);
+        }
+        self.rotate_unchecked(records, rng)
+    }
+
+    /// The rotation of [`OpenStore::rotate`] once its checks passed and the body lists the devices that remain: a new
+    /// `VK`, a fresh wrap for every device and the kit the body lists, every listed item re-encrypted.
+    fn rotate_unchecked<R: crate::Random>(&mut self, records: &[ItemRecord], rng: &mut R) -> Result<Vec<ItemRecord>> {
         let (account, store, epoch) = (self.head.account.clone(), self.head.store, self.head.epoch + 1);
         if epoch > schema::MAX_COUNTER as u64 {
             return Err(Error::BAD_FIELD);
@@ -440,9 +449,6 @@ impl OpenStore {
             new_records.push(ItemRecord::seal(
                 &vk, &account, &store, epoch, r.id, listed.rev, &item, rng,
             )?);
-        }
-        for id in &revoked {
-            self.body.devices.remove(id);
         }
         let mut keys = Vec::new();
         for (id, d) in &self.body.devices {
@@ -476,6 +482,101 @@ impl OpenStore {
         self.next_epoch = Some((vk, rotation));
         self.dirty = true;
         Ok(new_records)
+    }
+
+    /// The device entry `old` opens, checked for a password change ([PW-10], [PW-11]): a password identity, `old`
+    /// listed with its own `box`, and `new` with the same account. Returns `old`'s id. → `bad_field` for a rootcard
+    /// identity or the same `R` twice, `not_enrolled`
+    fn own_entry(&self, old: &DeviceKeys, new: &DeviceKeys) -> Result<String> {
+        if crate::account::source(&self.head.account)? != Source::Password {
+            return Err(Error::BAD_FIELD);
+        }
+        let id = b64(&old.id);
+        if self.body.devices.get(&id).map(|d| d.box_public) != Some(old.box_public) {
+            return Err(Error::NotEnrolled);
+        }
+        if rootcard::crypto::ct_eq(old.seed_pin(), new.seed_pin()) {
+            return Err(Error::BAD_FIELD);
+        }
+        let new_id = b64(&new.id);
+        if new_id != id && self.body.devices.contains_key(&new_id) {
+            return Err(Error::BadKeys);
+        }
+        Ok(id)
+    }
+
+    /// List the device's new keys under its entry ([PW-10], [PW-11]): the same label, approver, flag and time, under
+    /// its new id if it had to draw one ([DEV-5]). Only the body; the caller wraps.
+    fn replace_entry(&mut self, id: &str, new: &DeviceKeys) {
+        if let Some(mut info) = self.body.devices.remove(id) {
+            info.box_public = new.box_public;
+            info.auth_public = new.auth_public;
+            self.body.devices.insert(b64(&new.id), info);
+        }
+    }
+
+    /// Change the master password in this store ([PW-10]): the device whose old keys `old` opened it moves to `new`
+    /// (from `R' ‖ D`), the kit to `kit_box` (from `K' ‖ R'`), `seed` to `pin(R')`, and the store key rotates in the same
+    /// head, wrapped for every other device to the `box` its entry lists. `records` must hold every listed item.
+    /// Returns the re-encrypted records; the next [`OpenStore::commit`] writes the head. → `seed_changed` if the store
+    /// is not at `old`'s password ([PW-13]), and the codes of [`OpenStore::rotate`]
+    #[allow(clippy::too_many_arguments)]
+    pub fn change_password<R: crate::Random>(
+        &mut self,
+        old: &DeviceKeys,
+        new: &DeviceKeys,
+        kit_box: &[u8; 32],
+        now: i64,
+        records: &[ItemRecord],
+        rng: &mut R,
+    ) -> Result<Vec<ItemRecord>> {
+        if self.next_epoch.is_some() || self.dirty {
+            return Err(Error::Stale);
+        }
+        let id = self.own_entry(old, new)?;
+        match &self.body.seed {
+            Some(s) if rootcard::crypto::ct_eq(s, old.seed_pin()) => {}
+            _ => return Err(Error::SeedChanged),
+        }
+        self.check_complete(records)?;
+        let before = self.body.clone();
+        self.replace_entry(&id, new);
+        self.body.kit = Some((*kit_box, now));
+        self.body.seed = Some(*new.seed_pin());
+        self.rotate_unchecked(records, rng).inspect_err(|_| self.body = before)
+    }
+
+    /// Move this device's entry to its keys from the new master password ([PW-11]), after a change made on another
+    /// device: a fresh wrap of the current `VK` to `new`'s `box`, and its `box` and `auth` in the body. → `seed_changed`
+    /// if the store's `seed` is not `pin` of `new`'s `R`, `stale` during a rotation, and the codes of `own_entry`
+    pub fn rekey<R: crate::Random>(&mut self, old: &DeviceKeys, new: &DeviceKeys, rng: &mut R) -> Result<()> {
+        if self.next_epoch.is_some() {
+            return Err(Error::Stale);
+        }
+        let id = self.own_entry(old, new)?;
+        match &self.body.seed {
+            Some(s) if rootcard::crypto::ct_eq(s, new.seed_pin()) => {}
+            _ => return Err(Error::SeedChanged),
+        }
+        let new_id = b64(&new.id);
+        let wrap = Wrap::new(
+            &self.vk,
+            &new.box_public,
+            &self.head.account,
+            &self.head.store,
+            self.head.epoch,
+            &new_id,
+            rng,
+        )?;
+        self.replace_entry(&id, new);
+        self.keys.retain(|e| e.id != id);
+        self.keys.push(KeyEntry {
+            id: new_id,
+            kind: KeyKind::Device,
+            wrap,
+        });
+        self.dirty = true;
+        Ok(())
     }
 
     /// Write the pending changes as the next head (`rev + 1`, `prev` = the current head's hash, [HED-2]). Returns

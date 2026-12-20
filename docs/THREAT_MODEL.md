@@ -63,7 +63,7 @@ belongs to.
 | Y12 | **Master password thief** (password identities) | Knows the master password and the account id, so derives `R`; has no rootcard identity to act through |
 
 Password identities ([S1-1]) have no home: Y2 and Y3 do not exist for them, Y4 becomes Y12, and T-P7, T-P13's rootcard
-part and T-P22 do not apply. What changes for them is in T-P26, T-P27, AR-P27 and AR-P28; everything else is the same.
+part and T-P22 do not apply. What changes for them is in T-P26, T-P27, T-P28, AR-P27, AR-P28 and AR-P30; everything else is the same.
 
 Combinations matter: Y2 + Y5 (home and server collude) is the strongest remote attacker the design defends against;
 it still lacks `D` (G-P1).
@@ -135,6 +135,7 @@ it still lacks `D` (G-P1).
 | T-P25 | A page gets the user to save a false login or overwrite a saved password through Save login in the extension | Y9 | Read only when the user chooses Save login, in the top frame of the tab's origin; held in session storage (memory, extension pages only) for at most five minutes; nothing is written until the user saves in the vault's editor, which shows whether it is an update and for which origin | CLI-11, ITM-4 | As T-P23: a user who confirms an update typed on a look-alike form of the same origin replaces the old password |
 | T-P26 | Guess a master password | Y5, Y6, Y7, Y11, Y12 | `R` is stored nowhere and nothing derived from it alone is stored or sent, so the server, its storage and a device's files hold nothing to test a guess against; a guess needs `D` (to try the device wrap) or `K` with a ciphertext copy (to try the kit wrap); Argon2id at 64 MiB, at least 12 characters, NFC; `pin(R)` only under the store key and under the 128-bit enrollment code | PW-2, PW-3, PW-4, PW-5, HED-6, ENR-3 | Whoever holds a second secret guesses offline, without a rate limit (AR-P28) |
 | T-P27 | Take over or squat a password identity at the server | Y5, Y9, Y12 | The account id is 128 random bits made by the first device, which registers with its own `auth` key; later devices come in only through an enrolled device's signed request or the kit `auth` key (`K ‖ R`); a session token alone registers nothing; the master password alone registers nothing; password identities are off unless the operator allows them | SRV-20, SRV-21, SRV-22, KIT-5 | A server can refuse or forget an identity (availability, as before); anyone can create identities where the operator allows it, within the quotas; after the owner deletes everything at a server ([CLI-13]) the account id is free there again (AR-P29) |
+| T-P28 | Use an old master password, or an old kit, after the owner changed the password; or turn a change against the owner | Y12, Y11, Y5, Y6 | The changing device rotates the store key in the same head that replaces its own keys and the kit and sets the new `pin(R')`, so the old kit is in no head of the new epoch and the old password opens a new head only with the `D` of a device that has not been unlocked since; each other device replaces its own keys at its next unlock after checking the new password against the encrypted `seed`; the server's `auth` keys are replaced only by the device itself, signed by its registered key; a change record under `D` makes every step repeatable, so an interruption loses nothing and locks no device out; two changes at once end with the one that reached the store first, and the other device says its kit is void | PW-8–PW-14, ROT-1, KIT-4, SRV-22, CLI-8 | Until a device rekeys, the old password with that device's `D` still opens the newest head; the old kit with the old password opens copies made before the change, such as old export files (AR-P30) |
 | T-P18 | A stolen session token, or a flood of sign-in attempts | Y5, Y9 | Tokens are random, stored only as SHA-256, end after 12 h, at device removal and at a new rootcard instance; challenges are single use for 60 s; sign-in endpoints are rate limited per address, and no identity is charged for a request that proves nothing, so knowing an account id does not let anyone stop its sign-ins; adding or removing a device and forgetting the identity also need the session device's signature on a fresh challenge | SRV-10, SRV-12, SRV-22, SRV-23 | A token thief can delete or withhold data until the token ends, but cannot write a head (T-P4); an attacker with many addresses can still load the server and so slow every sign-in down (AR-P11) |
 
 ---
@@ -229,7 +230,7 @@ it still lacks `D` (G-P1).
 - **AR-P27: A forgotten master password is final.** A password identity has no recovery key and nobody who can reset
   it ([PW-6]). Devices in everyday mode keep opening their stores from the cached `R`, and the re-entry interval
   ([UNL-3]) keeps the password in use; once no device caches `R`, the stores cannot be opened by anyone, kit or not.
-  The master password cannot be changed in this version either (issue #57). The client says both at setup.
+  It can be changed (SPEC §3.2), but only by someone who knows it. The client says this at setup.
 - **AR-P28: A second secret turns the master password into an offline search.** A rootcard password is guessed
   online at the home, rate limited (rootcard [FET-3]), by anyone but the home. A master password has no such gate:
   a thief past a device's user verification in strict mode, a kit thief with a ciphertext copy, or the provider of a
@@ -237,6 +238,14 @@ it still lacks `D` (G-P1).
   ciphertext copy, can run Argon2id guesses without limit. Nobody without such a second secret can guess at all,
   which a rootcard identity does not offer against its own home (rootcard AR1). *Advice:* a passphrase, and a
   device-bound passkey where the platform offers one.
+- **AR-P30: What an old master password still opens.** A change ([PW-8]–[PW-14]) cannot reach what it cannot
+  rewrite: a device's own keys change only when that device is unlocked, and copies made before the change keep their
+  old wraps. So until every device has rekeyed, the old password together with a not-yet-rekeyed device's `D` opens the
+  stores, as before the change; export files and other copies made before the change open with the old password and
+  the old kit (or the `D` of a device listed there); and a device keeps its old `R` under `D` for the re-entry interval
+  after the change (not in strict mode), so that copies from before it still open. A device whose `D` is in a
+  thief's hands is a lost device whatever the password (revoke it, [ROT-1]). *Advice:* after a change because the
+  password leaked, unlock every device once, destroy old export files and old kits, and make a new export.
 - **AR-P25: Screenshots the user allowed.** With *Allow screenshots* on (Android, Advanced settings, off by default,
   [CLI-4]) the app's screens, passwords on them included, can be captured by screenshots, screen recording, screen
   sharing and the recent apps preview, and by any app the user lets record the screen. The setting warns while it is

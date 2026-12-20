@@ -403,6 +403,46 @@ impl Store {
         )))
     }
 
+    /// Change the master password here ([PW-10]): `old` is the device's keys that opened the store, `new` its keys from
+    /// the new password, `kit_box` the new kit's box. Rotates the store key; `records` as for [`Store::rotate`]. Returns
+    /// the new records as a JSON array; commit next.
+    #[wasm_bindgen(js_name = changePassword)]
+    pub fn change_password(
+        &mut self,
+        old: &Device,
+        new: &Device,
+        kit_box: &[u8],
+        now: f64,
+        records: &str,
+        random: &js_sys::Function,
+    ) -> Result<String, JsError> {
+        let recs: Vec<ItemRecord> = json(records)?
+            .as_array()
+            .ok_or_else(bad_field)?
+            .iter()
+            .map(|v| ItemRecord::from_value(v).map_err(err))
+            .collect::<Result<_, _>>()?;
+        let out = self
+            .0
+            .change_password(
+                &old.0,
+                &new.0,
+                &arr::<32>(kit_box)?,
+                now as i64,
+                &recs,
+                &mut checked(random)?,
+            )
+            .map_err(err)?;
+        Ok(to_string(&Value::Array(
+            out.iter().map(|r| r.to_map().into()).collect(),
+        )))
+    }
+
+    /// Move this device's entry from `old` to its keys from the new master password ([PW-11]); commit next.
+    pub fn rekey(&mut self, old: &Device, new: &Device, random: &js_sys::Function) -> Result<(), JsError> {
+        self.0.rekey(&old.0, &new.0, &mut checked(random)?).map_err(err)
+    }
+
     /// Commit pending changes as the next head. Returns it, or `undefined` if nothing changed.
     pub fn commit(&mut self, random: &js_sys::Function) -> Result<Option<String>, JsError> {
         let head = self.0.commit(&mut checked(random)?).map_err(err)?;
