@@ -11,12 +11,16 @@ password instead. Chrome/Edge extension, Android app, Rust core and an optional 
 
 ## How it works
 
-- **Two halves.** A store opens only with the rootcard half (from your rootcard identity, behind your rootcard
-  password) together with the device half (a passkey with WebAuthn PRF in the extension, Android Keystore behind
-  biometrics in the app). Neither half opens anything on its own.
+<p align="center"><img src="docs/assets/how-it-works.png" alt="Something you know (a master password or your rootcard identity) gives half 1, a device you hold (a passkey in the browser, Android Keystore with biometrics) gives half 2; only both together open the rootpass vault. The emergency kit can replace half 2. Sync: local only with an encrypted export file, direct sync over WebRTC, or sync via rootpassd, which sees only ciphertext."></p>
+
+- **Two halves.** A store opens only with something you know together with a device you hold. The first half comes
+  from your rootcard identity (behind your rootcard password) or, instead, from a master password stretched with
+  Argon2id on the device. The second half comes from the device: a passkey with WebAuthn PRF in the extension, Android
+  Keystore behind biometrics in the app. Neither half opens anything on its own.
 - **Local first.** Every store is encrypted on each device and works offline.
-- **Sync of your choice.** `rootpassd` either keeps an encrypted copy of your stores or only introduces your devices,
-  which then sync directly with each other.
+- **Sync of your choice.** Keep a store local only and move it between devices as an encrypted export file, let
+  `rootpassd` only introduce your devices so they sync directly with each other over WebRTC, or let `rootpassd` keep an
+  encrypted copy. The server only ever sees ciphertext.
 - **Emergency kit.** A printed code, together with rootcard, brings everything back if every device is lost. With a
   master password instead of rootcard, the kit and the master password together open everything: keep them apart.
 - **Features.** Logins, notes, cards, identities, SSH keys and PKI keys with certificates, autofill, one-time codes (TOTP), a password generator, password health (weak, reused and old), import from
