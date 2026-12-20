@@ -109,6 +109,9 @@ class SyncFlowTest {
         // B registers and is enrolled by A ([ENR-3], [ENR-4]); B then finds the store as in Setup.
         b.api = SyncServer(url)
         b.api.register(prover, b.device)
+        // [SRV-24]: the server lists when each device last signed in.
+        val listed = a.api.call("GET", "/devices").getJSONArray("devices")
+        assertEquals(2, (0 until listed.length()).count { listed.getJSONObject(it).getLong("seen") > 0 })
         val t = enrollmentCode()
         assertEquals("B", a.store.addDevice(t, b.device.enrollmentRequest(t, account, "B", false), a.device.id(), now()))
         a.commit()

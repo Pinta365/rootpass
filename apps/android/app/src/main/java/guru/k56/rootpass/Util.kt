@@ -25,3 +25,14 @@ fun JSONObject.keyList(): List<String> = keys().asSequence().toList()
 
 /** A user-facing message for a failure: the stable code, or the exception's message. */
 fun Throwable.code(): String = message ?: javaClass.simpleName
+
+/** "within the hour", "5 hours ago", "3 days ago" for a time in seconds rounded to the hour ([SRV-24]). */
+fun ago(t: Long, at: Long = now()): String {
+    val hours = (at - t) / 3600
+    return when {
+        hours < 1 -> "within the hour"
+        hours == 1L -> "1 hour ago"
+        hours < 48 -> "$hours hours ago"
+        else -> "${hours / 24} days ago"
+    }
+}

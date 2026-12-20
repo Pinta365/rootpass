@@ -694,6 +694,10 @@ try {
         check('a concurrent edit of one item keeps a marked conflict copy',
           a2 === 'Example A,Example B,From A,From B' && b2 === a2 && /^Example [AB]$/.test(marks), `${a2} | ${b2} | marked: ${marks}`);
 
+        // [SRV-24]: after a sync the other browser shows when it last signed in at the server.
+        const lastSeen = await waitFor(tab, "[...document.querySelectorAll('#device-list li')].find((li) => li.textContent.includes('Second'))?.textContent.match(/last seen [^·]*/)?.[0]", 15000);
+        check('the device list shows when the other browser last signed in', /last seen (within the hour|1 hour ago)/.test(lastSeen ?? ''), lastSeen);
+
         // Remove the second browser ([ROT-1], [SRV-4]): a new epoch, the items still read, and the removed browser is
         // signed out at the server.
         const devs = await evaluate(tab, "document.querySelectorAll('#device-list li').length");

@@ -1080,3 +1080,83 @@ fn remove_needs_signature() {
     assert_eq!(t.call("POST", &path(&d), Some(&tc), Some(good)).0, 200);
     assert_eq!(t.call("POST", &path(&e), Some(&tc), Some(Map::new().into())).0, 200);
 }
+
+/// [SRV-24]: the server keeps when each device last signed in, rounded down to the hour, returns it in the device
+/// list and in the state file, writes it at most once an hour per device, and drops it with the device.
+#[test]
+fn last_seen() {
+    let mut t = T::new(b"server-seen");
+    let who = identity(&mut t.rng);
+    let (a, _) = device(&mut t.rng, &who.account);
+    let (b, _) = device(&mut t.rng, &who.account);
+    let hour = |now: i64| now - now.rem_euclid(3600);
+    let (_, v) = t.register(&who, &a);
+    let ta = str_of(&v, "token").to_string();
+    t.now += 7200;
+    let (_, v) = t.register(&who, &b);
+    let tb = str_of(&v, "token").to_string();
+    let seen = |t: &mut T, token: &str| -> std::collections::BTreeMap<String, Option<i64>> {
+        let (_, v) = t.call("GET", "/v0/devices", Some(token), None);
+        v.as_object()
+            .unwrap()
+            .get("devices")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| {
+                let m = d.as_object().unwrap();
+                (str_of(d, "id").to_string(), m.get("seen").and_then(Value::as_int))
+            })
+            .collect()
+    };
+    let list = seen(&mut t, &tb);
+    assert_eq!(list[&base64url_encode(&a.id)], Some(hour(T0)));
+    assert_eq!(list[&base64url_encode(&b.id)], Some(hour(t.now)));
+
+    // A second sign-in in the same hour changes nothing durable; one in a later hour does.
+    let login = |t: &mut T, dev: &DeviceKeys| {
+        let nonce = t.challenge(&who.account);
+        let sig = dev.sign(&server::login_input(&who.account, &dev.id, &nonce, ORIGIN));
+        let body: Value = Map::new()
+            .with("account", who.account.as_str())
+            .with("device", base64url_encode(&dev.id))
+            .with("nonce", base64url_encode(&nonce))
+            .with("sig", base64url_encode(&sig))
+            .into();
+        let req = Request {
+            method: "POST".into(),
+            path: "/v0/login".into(),
+            bearer: None,
+            client: t.client.clone(),
+            body: canonical(&body),
+        };
+        t.server.take_touched();
+        let rng = &mut t.rng;
+        let res = route(&mut t.server, &req, t.now, &mut |x| rng.fill(x));
+        assert_eq!(res.status, 200);
+        res.changed
+    };
+    assert!(!login(&mut t, &b));
+    t.now += 3600;
+    assert!(login(&mut t, &a));
+    assert_eq!(seen(&mut t, &tb)[&base64url_encode(&a.id)], Some(hour(t.now)));
+
+    // The state file keeps it, and a file without it loads.
+    let again = State::from_value(&t.server.state.to_value()).unwrap();
+    assert_eq!(again.identities[&who.account].seen[&a.id], hour(t.now));
+    let mut old = t.server.state.clone();
+    old.identities.get_mut(&who.account).unwrap().seen.clear();
+    let file = canonical(&old.to_value());
+    assert!(!String::from_utf8(file).unwrap().contains("seen"));
+    assert!(
+        State::from_value(&old.to_value()).unwrap().identities[&who.account]
+            .seen
+            .is_empty()
+    );
+
+    // A removed device takes its time with it.
+    let path = format!("/v0/devices/{}/remove", base64url_encode(&b.id));
+    assert_eq!(t.call("POST", &path, Some(&ta), Some(Map::new().into())).0, 200);
+    assert!(!t.server.state.identities[&who.account].seen.contains_key(&b.id));
+}

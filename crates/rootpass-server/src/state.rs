@@ -42,6 +42,8 @@ pub struct Identity {
     pub mode: Mode,
     /// The kit `auth` key of a password identity ([KIT-5], [SRV-22]).
     pub kit: Option<[u8; 32]>,
+    /// When each registered device last signed in, rounded down to the hour ([SRV-24]).
+    pub seen: BTreeMap<[u8; 16], i64>,
 }
 
 /// The sync mode of an identity ([SRV-16]).
@@ -159,10 +161,13 @@ fn identity_to_value(account: &str, id: &Identity) -> Value {
         .devices
         .iter()
         .map(|(d, k)| {
-            Map::new()
+            let mut m = Map::new()
                 .with("id", base64url_encode(d))
-                .with("auth", format_key(KeyType::Ed25519, k))
-                .into()
+                .with("auth", format_key(KeyType::Ed25519, k));
+            if let Some(t) = id.seen.get(d) {
+                m.insert("seen", (*t).into());
+            }
+            m.into()
         })
         .collect();
     let stores: Vec<Value> = id
@@ -234,9 +239,15 @@ impl State {
         for iv in arr(m, "identities")? {
             let im = iv.as_object().ok_or_else(bad)?;
             let mut devices = BTreeMap::new();
+            let mut seen = BTreeMap::new();
             for dv in arr(im, "devices")? {
                 let dm = dv.as_object().ok_or_else(bad)?;
-                devices.insert(fixed::<16>(dm, "id")?, parse_key(text(dm, "auth")?, KeyType::Ed25519)?);
+                let id = fixed::<16>(dm, "id")?;
+                devices.insert(id, parse_key(text(dm, "auth")?, KeyType::Ed25519)?);
+                // Files written before [SRV-24] have no `seen`.
+                if let Some(v) = dm.get("seen") {
+                    seen.insert(id, v.as_int().ok_or_else(bad)?);
+                }
             }
             let mut stores = BTreeMap::new();
             for sv in arr(im, "stores")? {
@@ -265,6 +276,7 @@ impl State {
                         None => Mode::Copy,
                         Some(v) => v.as_str().and_then(Mode::parse).ok_or_else(bad)?,
                     },
+                    seen,
                     kit: match im.get("kit") {
                         None => None,
                         Some(_) => Some(parse_key(text(im, "kit")?, KeyType::Ed25519)?),

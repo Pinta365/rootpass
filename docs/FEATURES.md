@@ -94,6 +94,7 @@ Legend: ✓ done · `#n` missing, tracked in that issue · n/a not relevant, wit
 | Add a device: type the code, approve after seeing its name | [ENR-2] | ✓ | ✓ |
 | Add a device by scanning its QR code | [ENR-2] | n/a (no camera expected; the code is typed) | ✓ |
 | Remove a device, which rotates the store key, also offline | §10 | ✓ | ✓ |
+| Devices show when each last signed in at the sync server ("last seen"), to find a lost or unused one | [SRV-24] | ✓ | ✓ |
 
 ## Backup, import and export
 

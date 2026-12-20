@@ -96,6 +96,10 @@ object Vault {
     var devices by mutableStateOf<List<DeviceEntry>>(emptyList())
         private set
 
+    /** When each device last signed in at the sync server, id → seconds ([SRV-24]); information, not proof. */
+    var seen by mutableStateOf<Map<String, Long>>(emptyMap())
+        private set
+
     /** The open store's folders ([FLD-8]), id → name, sorted by name. */
     var folders by mutableStateOf<List<Pair<String, String>>>(emptyList())
         private set
@@ -170,6 +174,7 @@ object Vault {
         main.post {
             items = emptyMap()
             devices = emptyList()
+            seen = emptyMap()
             folders = emptyList()
             storeName = ""
             unlocked = false
@@ -941,6 +946,7 @@ object Vault {
                     }
                     records = res.records
                     sync.finishRevocations(a, sid, d, account, a.origin)
+                    refreshSeen(a, gen)
                     sync.finishKit(sid)
                     val what = when (res.outcome) {
                         "uploaded" -> "Uploaded this phone's copy"
@@ -1021,6 +1027,22 @@ object Vault {
         } catch (_: Exception) {
             cfg.optString("mode", "copy")
         }
+    }
+
+    /**
+     * [SRV-24]: when each device last signed in at the sync server, for the Devices screen. A failure leaves the list
+     * as it was; a lock since [gen] drops the answer.
+     */
+    private fun refreshSeen(api: StoreApi, gen: Long) {
+        val map = try {
+            val list = api.call("GET", "/devices").getJSONArray("devices")
+            (0 until list.length()).map { list.getJSONObject(it) }
+                .filter { it.has("seen") }
+                .associate { it.getString("id") to it.getLong("seen") }
+        } catch (_: Exception) {
+            return
+        }
+        main.post { if (epoch.get() == gen) seen = map }
     }
 
     /** The server client that signs in again once if the session ended. */
@@ -1200,6 +1222,7 @@ object Vault {
                 sync.finishRevocations(serverApi(cfg), sid, d, account, origin)
             } catch (_: Exception) {
             }
+            refreshSeen(serverApi(cfg), epoch.get())
             if (done.isNotEmpty() && away.isEmpty()) sync.finishKit(sid)
         }
         // [PER-4]: changes that no device took yet are offered again while unlocked.
