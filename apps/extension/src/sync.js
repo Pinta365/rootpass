@@ -65,6 +65,19 @@ export function server(url) {
         log, proof, device: b64(device.id), auth: `ed25519:${b64(device.authPublic)}`,
       }));
     },
+    /** Delete everything the server holds for the identity, with a fresh rootcard proof ([SRV-9]). Needs a session. */
+    async forget(rootcard) {
+      const { challenge } = await call('POST', '/challenge', { account: rootcard.account });
+      const proof = await rootcard.prove(unb64(challenge), origin);
+      await call('POST', '/forget', { log: await rootcard.log(), proof });
+      token = undefined;
+    },
+    /** The same for a password identity, signed by this session's device ([SRV-9]). */
+    async forgetPassword(account, device) {
+      const { challenge } = await call('POST', '/challenge', { account });
+      await call('POST', '/forget', { nonce: challenge, sig: b64(device.signForget(account, unb64(challenge), origin)) });
+      token = undefined;
+    },
     /**
      * Register a key for a password identity ([SRV-21], [SRV-22]). `by` is `device` (this device, the identity's
      * first), `approver` (the device `id` with the key `auth` that this device enrolled) or `kit-key` (the kit `auth`

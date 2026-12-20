@@ -84,9 +84,10 @@ Legend: ✓ done · `#n` missing, tracked in that issue · n/a not relevant, wit
 
 | Feature | Rules | Extension | Android |
 |---|---|---|---|
-| Turn on sync with a server (rootcard password registers the device) | §11, [CLI-8] | ✓ | ✓ |
+| Sync settings: Only on this device, or Sync with a server's address; turning sync on signs in with the device key and asks for the rootcard password only to register | [CLI-13], §11 | ✓ | ✓ |
+| Turn sync off: keep the server for the other devices, or delete everything on the server after a confirmation | [CLI-13], [SRV-9] | ✓ | ✓ |
 | Sync now, and the last sync's state | [CLI-8] | ✓ | ✓ |
-| Choose where stores are kept: on the server, or directly between devices | [SRV-16], §11.5 | ✓ | ✓ |
+| Checkbox: keep an encrypted copy of the stores on the server (off: the devices sync directly) | [CLI-13], [SRV-16], §11.5 | ✓ | ✓ |
 | A switch back to a server copy is only offered until the user chooses it on the device | [SRV-16] | ✓ | [#79](https://github.com/rootcard/rootpass/issues/79) |
 | Direct sync between devices while unlocked | §11.5 | ✓ | ✓ |
 | List devices, with added date and weaker ones marked | §9 | ✓ | ✓ |

@@ -1059,7 +1059,6 @@ function applySource(account) {
     el.hidden = pw;
     el.querySelector('input').required = !pw;
   }
-  $('connect').elements.password.required = !pw;
 }
 
 // [SRV-22], [KIT-5]: the kit auth key of a password identity, sent once per server after a sign-in.
@@ -1341,18 +1340,26 @@ function syncState(text) {
 }
 // Sync ([CLI-8]). The device signs in with its own key; the rootcard password is needed only to register it. In
 // direct mode ([SRV-16]) the server keeps no copy and the devices sync with each other while unlocked (§11.5).
+// The settings are the same in every client ([CLI-13]): Only on this device, or Sync with a server and the checkbox
+// for the server's copy.
 async function showSync() {
   const cfg = await db.get('meta', 'sync');
-  $('connect').hidden = !!cfg?.registered;
-  $('sync-now').hidden = !cfg?.registered;
-  $('enroll').hidden = !cfg?.registered;
-  $('mode').hidden = !cfg?.registered;
+  const on = !!cfg?.registered;
+  $('sync-choice').elements.sync.value = on ? 'sync' : 'local';
+  $('connect').hidden = true;
+  $('connect-password').hidden = true;
+  $('sync-off').hidden = true;
+  $('sync-on').hidden = !on;
+  $('enroll').hidden = !on;
+  $('sync-why').hidden = on || !cfg?.why;
+  $('sync-why').textContent = cfg?.why ?? '';
   if (cfg?.url) $('connect').elements.url.value = cfg.url;
+  $('sync-url').textContent = cfg?.url ?? '';
   const direct = cfg?.mode === 'direct';
-  $('mode').elements.mode.value = direct ? 'direct' : 'copy';
+  $('mode').elements.copy.checked = !direct;
   $('mode-note').hidden = !direct;
   $('mode-offer').hidden = !(direct && cfg?.offered === 'copy');
-  syncState(cfg?.registered ? `${direct ? 'directly, introduced by' : 'with'} ${cfg.url}` : '(off)');
+  syncState(on ? `${direct ? 'directly, introduced by' : 'with'} ${cfg.url}` : '(off)');
 }
 
 function scheduleSync(ms = 1500) {
@@ -1589,11 +1596,16 @@ async function runSync() {
     syncState(`with ${cfg.url}: ${r.outcome} at ${new Date().toLocaleTimeString()}`);
   } catch (e) {
     if (e.code === 'unauthorized') {
+      // [CLI-13]: a refused device never registers again by itself; it says why sync is off.
       api = undefined;
       stopDirect();
-      await db.put('meta', 'sync', { url: cfg.url, registered: false });
+      await db.put('meta', 'sync', { url: cfg.url, registered: false, why: REFUSED });
+      const ka = await db.get('meta', 'kitauth');
+      if (ka) await db.put('meta', 'kitauth', { key: ka.key }); // the server may have forgotten it too ([KIT-5])
       await showSync();
-      syncState('sign in again with your rootcard password');
+      await showBackup();
+      syncState('(off)');
+      status(REFUSED);
     } else if (e.code === 'direct') {
       // Another device switched to direct sync ([SRV-16]). A server that refuses uploads while it reports copy mode
       // is not asked again at once, which would loop.
@@ -1615,24 +1627,26 @@ async function runSync() {
   }
 }
 
-$('mode').addEventListener('change', () => {
-  $('mode-note').hidden = $('mode').elements.mode.value !== 'direct';
-});
+const REFUSED = 'Sync is off: the server no longer knows this browser. Sync was turned off for every device, or this browser was removed. Choose Sync to turn it on again.';
 
-// Choose whether the server keeps a copy ([SRV-16]). Switching to direct first brings this device up to date, then
-// deletes the server's copy with the head key's signature ([SRV-9]).
-$('mode').addEventListener('submit', async (ev) => {
-  ev.preventDefault();
+$('mode').addEventListener('submit', (ev) => ev.preventDefault());
+
+// The checkbox for the server's copy ([CLI-13], [SRV-16]). Clearing it first brings this device up to date, checks that
+// the server's head is the one held here, then deletes the server's copy with the head key's signature ([SRV-9]).
+async function changeMode(keep) {
   const cfg = await db.get('meta', 'sync');
-  const mode = ev.target.elements.mode.value;
-  // Choosing direct again while copy is offered tells the server so (it deletes the copy as on any switch to direct).
-  if (!cfg?.registered || !store || (mode === (cfg.mode ?? 'copy') && !cfg.offered)) return;
+  const mode = keep ? 'direct' : $('mode').elements.copy.checked ? 'copy' : 'direct';
+  $('mode-note').hidden = mode !== 'direct';
+  // Keeping direct while copy is offered tells the server so (it deletes the copy as on any switch to direct).
+  if (!cfg?.registered || !store || (mode === (cfg.mode ?? 'copy') && !(keep && cfg.offered))) return;
   try {
     if (mode === 'direct') {
       await runSync();
       const { stores } = await call(cfg, 'GET', '/stores');
       for (const { store: sid } of stores) {
         if (sid !== storeId) throw new SyncError('not_empty');
+        const remote = await call(cfg, 'GET', `/stores/${sid}`);
+        if (canonicalString(remote.head) !== store.head()) throw new SyncError('stale');
         const rev = JSON.parse(store.head()).rev;
         await call(cfg, 'POST', `/stores/${sid}/delete`, { rev, sig: b64(store.deleteRequest()) });
       }
@@ -1641,6 +1655,7 @@ $('mode').addEventListener('submit', async (ev) => {
     const { offered, ...rest } = cfg;
     await db.put('meta', 'sync', { ...rest, mode });
     await refreshMode();
+    await showSync();
     status(mode === 'direct'
       ? 'The server no longer keeps a copy. Your devices sync with each other while unlocked.'
       : 'The server keeps an encrypted copy again.');
@@ -1649,33 +1664,132 @@ $('mode').addEventListener('submit', async (ev) => {
     status(`Could not change where your stores are kept: ${e.code ?? e.message}`);
     await showSync();
   }
-});
+}
+$('mode').addEventListener('change', () => changeMode(false));
+$('mode-keep').addEventListener('click', () => changeMode(true));
 
+// [CLI-13]: choosing a mode shows what it needs; nothing changes before the form under it is sent.
+$('sync-choice').addEventListener('change', async () => {
+  const want = $('sync-choice').elements.sync.value;
+  // The form for turning sync off always starts from the choice that changes nothing at the server.
+  const f = $('sync-off').elements;
+  f.what.value = 'keep';
+  f.sure.checked = false;
+  f.password.value = '';
+  $('forget-more').hidden = true;
+  const cfg = await db.get('meta', 'sync');
+  const on = !!cfg?.registered;
+  $('connect').hidden = on || want !== 'sync';
+  $('sync-off').hidden = !on || want !== 'local';
+  $('sync-on').hidden = !on || want === 'local';
+});
+$('sync-off').addEventListener('change', () => {
+  $('forget-more').hidden = $('sync-off').elements.what.value !== 'forget';
+});
+$('sync-off-cancel').addEventListener('click', () => showSync());
+
+// Turning sync on ([CLI-13]): sign in with the device key; register only when the server does not know the device.
 $('connect').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const f = ev.target.elements;
   const identity = await db.get('meta', 'identity');
+  const account = JSON.parse(store.head()).account;
   let rc;
   try {
     const reg = server(f.url.value.trim());
-    syncState('registering…');
-    if (pw) {
-      // [SRV-21]: this device creates the identity at the server with its own key; no password is involved.
-      await reg.registerPassword('device', JSON.parse(store.head()).account, device);
-    } else {
+    syncState('connecting…');
+    let known = true;
+    try {
+      await reg.login(account, device);
+    } catch (e) {
+      if (e.code !== 'unauthorized' && e.code !== 'not_found') throw e;
+      known = false;
+    }
+    if (!known && pw) {
+      // [SRV-21]: this device creates the identity at the server with its own key; no password is involved. It then
+      // registers the store's other devices, so that they only have to turn sync on ([SRV-22]).
+      await reg.registerPassword('device', account, device);
+      const devices = JSON.parse(store.body()).devices;
+      for (const [id, d] of Object.entries(devices)) {
+        if (id === b64(device.id)) continue;
+        await reg.registerPassword('approver', account, device, unb64(id), unb64(d.auth.split(':')[1])).catch(() => {});
+      }
+      const ka = await db.get('meta', 'kitauth');
+      if (ka) await db.put('meta', 'kitauth', { key: ka.key });
+    } else if (!known) {
+      if (!f.password.value) {
+        // [SRV-3]: registering needs a rootcard proof, so the password is asked for only now.
+        $('connect-password').hidden = false;
+        syncState('(off)');
+        status('This server does not know this browser yet. Enter your rootcard password to register it.');
+        return;
+      }
       rc = await signIn({ base: identity.home, handle: identity.handle, password: f.password.value });
       f.password.value = '';
-      await reg.register(rc, device); // [SRV-3]
+      await reg.register(rc, device);
     }
     api = reg; // keep the session for the sync that follows
     await pushKitAuth().catch(() => {});
     await db.put('meta', 'sync', { url: reg.origin, registered: true });
+    status('');
     await refreshMode();
     await runSync();
   } catch (e) {
     syncState(pw && e.code === 'unauthorized'
       ? 'this rootpass already syncs with that server from another device: add this browser from that device, or set it up again with the emergency kit'
       : `could not connect: ${S1_ERRORS[e.code] ?? e.code ?? e.message}`);
+  } finally {
+    f.password.value = '';
+    await rc?.close().catch(() => {});
+  }
+});
+
+// Turning sync off ([CLI-13]): only here, or everything at the server ([SRV-9]).
+$('sync-off').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const f = ev.target.elements;
+  const cfg = await db.get('meta', 'sync');
+  if (!cfg?.registered || !store) return;
+  const forget = f.what.value === 'forget';
+  let rc;
+  try {
+    if (forget) {
+      if (!f.sure.checked) {
+        status('Tick the box to confirm that everything on the server is deleted.');
+        return;
+      }
+      const s = await session(cfg, true);
+      const account = JSON.parse(store.head()).account;
+      if (pw) {
+        await s.forgetPassword(account, device);
+      } else {
+        const identity = await db.get('meta', 'identity');
+        try {
+          rc = await signIn({ base: identity.home, handle: identity.handle, password: f.password.value });
+        } catch (e) {
+          // A wrong password fails to open the rootcard vault, or the home refuses the sign-in it signed.
+          if (['unlock_failed', 'wrong_account_key', 'bad_signature'].includes(e.code ?? e.message)) throw new Error('wrong rootcard password');
+          throw e;
+        }
+        await s.forget(rc);
+      }
+      const ka = await db.get('meta', 'kitauth');
+      if (ka) await db.put('meta', 'kitauth', { key: ka.key });
+    } else {
+      await api?.logout();
+    }
+    api = undefined;
+    stopDirect();
+    clearTimeout(syncTimer);
+    await db.put('meta', 'sync', { url: cfg.url, registered: false });
+    await showSync();
+    await showBackup();
+    status(forget
+      ? 'Sync is off and the server has deleted everything it held for this rootpass. Your other devices keep their stores and will say that sync is off.'
+      : 'Sync is off in this browser. Nothing changed on the server.');
+  } catch (e) {
+    const code = e.code ?? e.message;
+    status(`Could not turn sync off: ${code}`);
   } finally {
     f.password.value = '';
     await rc?.close().catch(() => {});

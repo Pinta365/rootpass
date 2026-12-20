@@ -12,6 +12,27 @@ Draft. Components follow SPEC §13 ([CLI-1]): format and cryptography exist once
 | `apps/extension` | JavaScript (ES modules), MV3 | UI, IndexedDB storage, WebAuthn PRF, autofill content script |
 | `apps/android` | Kotlin, Compose | UI, app-private storage (one file per value, `noBackupFilesDir`), Android Keystore with the system prompt ([DEV-4]), sync with rootpassd ([CLI-8], a port of the extension's), Autofill Service ([CLI-9]); platform HTTP, JSON and HMAC (TOTP only). docs/ANDROID.md |
 
+## What every client does the same
+
+A client is a shell around the core: it stores, shows and asks, and it decides nothing about formats or keys. So that
+a user who knows one client knows them all, and a new client (a desktop app, a CLI) has a list to build from, these
+parts are the same everywhere. [FEATURES.md](FEATURES.md) tracks them per client; AGENTS.md rule 10 keeps them level.
+
+| Part | The same in every client | Rule |
+|---|---|---|
+| First half | rootcard or a master password, chosen when a rootpass is made; the kind is read from the account id and only that kind's rules and words are used | [S1-1], [S1-2] |
+| Setup | Three ways in: a new rootpass, add this device, recover with the kit; a new kit is shown once and confirmed | [KIT-2], [ENR-1], [UNL-4] |
+| Unlock | The device half behind the platform's user verification; everyday or strict mode; the first half's password again when due | [UNL-1]–[UNL-3], [RC-6] |
+| Lock | Keys and items only in memory while unlocked; lock on idle, on demand and when the device locks | [CLI-3] |
+| Sync settings | **Only on this device**, or **Sync** with the server's address and the checkbox **Keep an encrypted copy of the stores on the server**. Turning sync off asks: keep the server for the other devices, or delete everything on the server. A refused device never registers again by itself | [CLI-13], [SRV-16] |
+| Sync | Agreed head and changed items per store; the later edit wins and the other is kept as a marked conflict copy | [CLI-8], [FLD-6] |
+| Devices | List, add by code after seeing the label, remove with a key rotation | [ENR-2]–[ENR-4], [ROT-1] |
+| Backup | Encrypted export file and the reminder when no server holds a copy; unencrypted export only after the password | [EXP-1]–[EXP-3] |
+| Rarely used | Import, unencrypted export, new kit, new store key under *Advanced settings* | |
+
+A client may differ where its platform does (how it fills, what a window is); those rows say `n/a` with the reason
+in FEATURES.md.
+
 ## Dependencies
 
 The core depends on the `rootcard` crate for canonical JSON, encodings, log, vault and proof handling, and on the same

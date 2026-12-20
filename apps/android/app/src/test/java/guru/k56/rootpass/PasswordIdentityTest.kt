@@ -130,7 +130,18 @@ class PasswordIdentityTest {
         assertEquals(2, JSONObject(opened.body()).getJSONObject("devices").length())
         val otherKit = runCatching { SyncServer(url).registerWithKit(account, c, kitGenerate(), r) }.exceptionOrNull()
         assertTrue("$otherKit", otherKit is HttpError && otherKit.code == "unauthorized")
-        apiA.logout(); apiB.logout(); apiC.logout()
+
+        // [CLI-13]: one device has the server delete everything, signed with its own key ([SRV-9]). The other devices
+        // are refused from then on, until a device registers the identity again and with it the store's devices.
+        apiA.forgetPassword(account, a)
+        val gone = runCatching { apiB.login(account, b) }.exceptionOrNull()
+        assertTrue("$gone", gone is HttpError && gone.code == "unauthorized")
+        val again = SyncServer(url)
+        again.registerPassword("device", account, a)
+        again.registerPassword("approver", account, a, b.id(), b.authPublic())
+        apiB.login(account, b)
+        assertEquals("uploaded", Sync(kvA).syncStore(again, a, account, sid, store, mutableMapOf()) {}.outcome)
+        again.logout(); apiB.logout(); apiC.logout()
     }
 
     private class MemKv : Kv {

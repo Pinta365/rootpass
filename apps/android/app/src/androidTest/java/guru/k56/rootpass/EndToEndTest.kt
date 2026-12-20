@@ -188,22 +188,33 @@ class EndToEndTest {
         rule.onAllNodesWithText("Password health", substring = true).onLast().performClick()
         waitFor("Search in Password health")
 
-        // Sync with rootpassd ([SRV-3]).
+        // Sync with rootpassd ([SRV-3]). [CLI-13]: the rootcard password is asked for only when the server has to
+        // register this phone.
         button("Settings").performClick()
+        rule.onNodeWithText("Sync with a server").performScrollTo().performClick()
         field("Sync server").performScrollTo().performTextReplacement(server!!)
+        button("Turn on sync").performScrollTo().performClick()
+        waitFor("Enter your rootcard password to register it", 60_000, substring = true)
         // The first "rootcard password" in Settings is the sync section's.
         rule.onAllNodes(hasSetTextAction() and hasText("rootcard password")).onFirst().performScrollTo().performTextReplacement(password)
         button("Turn on sync").performScrollTo().performClick()
         waitFor("On.", 60_000, substring = true)
         rule.onNodeWithText("Sent your changes", substring = true).assertExistsOr("Uploaded this phone's copy")
 
-        // [SRV-16]: where the stores are kept, to direct and back to a copy on the server.
-        rule.onNodeWithText("Only on your devices: they sync directly with each other").performScrollTo().performClick()
-        button("Save where stores are kept").performScrollTo().performClick()
+        // [SRV-16], [CLI-13]: the server copy is a checkbox; off is direct, on again is a copy on the server.
+        rule.onNodeWithText("Keep an encrypted copy of the stores on the server").performScrollTo().performClick()
         waitFor("On, directly between your devices", 60_000, substring = true)
-        rule.onNodeWithText("An encrypted copy on the server").performScrollTo().performClick()
-        button("Save where stores are kept").performScrollTo().performClick()
+        rule.onNodeWithText("Keep an encrypted copy of the stores on the server").performScrollTo().performClick()
         waitFor("The server keeps an encrypted copy again.", 60_000)
+
+        // [CLI-13]: sync off on this phone only changes nothing at the server; on again needs no password.
+        rule.onNodeWithText("Only on this phone").performScrollTo().performClick()
+        waitFor("Keep it for my other devices")
+        button("Turn sync off").performScrollTo().performClick()
+        waitFor("Sync is off on this phone. Nothing changed on the server.", 60_000)
+        rule.onNodeWithText("Sync with a server").performScrollTo().performClick()
+        button("Turn on sync").performScrollTo().performClick()
+        waitFor("On.", 60_000, substring = true)
 
         // [FLD-8]: a folder is added and renamed.
         field("New folder").performScrollTo().performTextReplacement("Work")

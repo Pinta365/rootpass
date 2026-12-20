@@ -82,6 +82,22 @@ class SyncServer(url: String) : StoreApi {
         token = call("POST", "/register", body.toString()).getString("token")
     }
 
+    /** Delete everything the server holds for the identity, with a fresh rootcard proof ([SRV-9]). Needs a session. */
+    fun forget(rootcard: AccountProver) {
+        val challenge = call("POST", "/challenge", JSONObject().put("account", rootcard.account).toString()).getString("challenge")
+        val proof = rootcard.prove(unb64(challenge), origin)
+        call("POST", "/forget", JSONObject().put("log", rootcard.log()).put("proof", proof).toString())
+        token = null
+    }
+
+    /** The same for a password identity, signed by this session's device ([SRV-9]). */
+    fun forgetPassword(account: String, device: Device) {
+        val challenge = call("POST", "/challenge", JSONObject().put("account", account).toString()).getString("challenge")
+        val sig = device.signForget(account, unb64(challenge), origin)
+        call("POST", "/forget", JSONObject().put("nonce", challenge).put("sig", b64(sig)).toString())
+        token = null
+    }
+
     /** Later sign-ins with the device's auth key ([SRV-5]). */
     fun login(account: String, device: Device) {
         val challenge = call("POST", "/challenge", JSONObject().put("account", account).toString()).getString("challenge")

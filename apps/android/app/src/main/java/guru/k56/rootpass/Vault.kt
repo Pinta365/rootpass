@@ -904,12 +904,10 @@ object Vault {
                 } catch (e: HttpError) {
                     if (e.code == "unauthorized") {
                         api = null
-                        db.put("meta", "sync", JSONObject().put("url", cfg.getString("url")).put("registered", false).toString())
-                        if (isPassword()) {
-                            "The server no longer knows this phone. Add it again from another device, or connect again."
-                        } else {
-                            "The server no longer knows this phone. Connect again with your rootcard password."
-                        }
+                        // [CLI-13]: a refused device never registers again by itself; it says why sync is off.
+                        db.put("meta", "sync", JSONObject().put("url", cfg.getString("url")).put("registered", false).put("why", REFUSED).toString())
+                        forgetKitAuthSent()
+                        REFUSED
                     } else if (e.code == "direct") {
                         // [SRV-16]: another device switched the identity to direct sync; the server keeps no copy.
                         db.put("meta", "sync", cfg.put("mode", "direct").toString())
@@ -1177,19 +1175,36 @@ object Vault {
         "merged there"
     }
 
+    /** Turning sync on found a server that does not know this phone, and registering needs the rootcard password ([SRV-3]). */
+    class RegistrationNeedsPassword : Exception("This server does not know this phone yet. Enter your rootcard password to register it.")
+
+    /** Why sync is off after the server refused this phone ([CLI-13]). */
+    const val REFUSED = "Sync is off: the server no longer knows this phone. Sync was turned off for every device, or " +
+        "this phone was removed. Choose Sync to turn it on again."
+
     /**
-     * Register this device at a server, then sync: with the rootcard password ([SRV-3]), or for a password identity
-     * with the device's own key and no password ([SRV-21]).
+     * Turn sync on ([CLI-13]): sign in with the device key; only when the server does not know this phone, register it,
+     * with the rootcard password ([SRV-3]) or, in a password identity, with the device's own key ([SRV-21]). The first
+     * device of a password identity at a server also registers the store's other devices ([SRV-22]), so that they only
+     * have to turn sync on. → [RegistrationNeedsPassword] when the password is needed and `password` is empty.
      */
     suspend fun connect(url: String, password: String) {
         withContext(Dispatchers.IO) {
             mutex.withLock {
-                val (_, d, _) = requireOpen()
+                val (s, d, _) = requireOpen()
                 val identity = JSONObject(db.get("meta", "identity") ?: throw IllegalStateException("not_set_up"))
+                val account = identity.getString("account")
                 val reg = SyncServer(url)
-                if (S1.isPassword(identity.optString("account"))) {
+                val known = try {
+                    reg.login(account, d)
+                    true
+                } catch (e: HttpError) {
+                    if (e.code != "unauthorized" && e.code != "not_found") throw e
+                    false
+                }
+                if (!known && S1.isPassword(account)) {
                     try {
-                        reg.registerPassword("device", identity.getString("account"), d)
+                        reg.registerPassword("device", account, d)
                     } catch (e: HttpError) {
                         if (e.code == "unauthorized") {
                             throw IllegalStateException(
@@ -1199,8 +1214,16 @@ object Vault {
                         }
                         throw e
                     }
-                    runCatching { pushKitAuth(reg) }
-                } else {
+                    val me = b64(d.id())
+                    val devices = JSONObject(s.body()).getJSONObject("devices")
+                    for (id in devices.keyList()) {
+                        if (id == me) continue
+                        val auth = unb64(devices.getJSONObject(id).getString("auth").substringAfter(':'))
+                        runCatching { reg.registerPassword("approver", account, d, unb64(id), auth) }
+                    }
+                    forgetKitAuthSent()
+                } else if (!known) {
+                    if (password.isEmpty()) throw RegistrationNeedsPassword()
                     val rc = RootcardSession.signIn(identity.getString("home"), identity.getString("handle"), password)
                     try {
                         reg.register(rc, d)
@@ -1208,11 +1231,55 @@ object Vault {
                         rc.close()
                     }
                 }
+                runCatching { pushKitAuth(reg) }
                 api = reg
                 db.put("meta", "sync", JSONObject().put("url", reg.origin).put("registered", true).toString())
             }
         }
         runSync()
+    }
+
+    /** The server may have forgotten the kit `auth` key with the identity: send it again after the next sign-in ([KIT-5]). */
+    private fun forgetKitAuthSent() {
+        val ka = db.get("meta", "kitauth")?.let(::JSONObject) ?: return
+        db.put("meta", "kitauth", JSONObject().put("key", ka.getString("key")).toString())
+    }
+
+    /**
+     * Turn sync off ([CLI-13]). `forget` false: this phone stops syncing and nothing changes at the server. `forget`
+     * true: the server deletes everything it holds for the identity ([SRV-9]), with a fresh rootcard proof (`password`)
+     * or, in a password identity, this device's signature; sync then ends on every device.
+     */
+    suspend fun turnOffSync(forget: Boolean, password: String) {
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val cfg = syncConfig()?.takeIf { it.optBoolean("registered") } ?: throw IllegalStateException("Sync is already off.")
+                val (_, d, _) = requireOpen()
+                if (forget) {
+                    val account = account() ?: throw IllegalStateException("not_set_up")
+                    val a = session(cfg, true)
+                    if (S1.isPassword(account)) {
+                        a.forgetPassword(account, d)
+                    } else {
+                        val rc = signIn(password)
+                        try {
+                            a.forget(rc)
+                        } finally {
+                            rc.close()
+                        }
+                    }
+                    forgetKitAuthSent()
+                    db.del("meta", "register")
+                } else {
+                    api?.logout()
+                }
+                api = null
+                db.put("meta", "sync", JSONObject().put("url", cfg.getString("url")).put("registered", false).toString())
+            }
+        }
+        main.removeCallbacks(syncLater)
+        stopDirect()
+        setSyncState("")
     }
 
     /**

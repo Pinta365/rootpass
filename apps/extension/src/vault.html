@@ -126,24 +126,49 @@
     </details>
     <details id="sync">
       <summary>Sync <span id="sync-state" class="sub"></span></summary>
-      <form id="connect">
-        <p class="sub">A sync server stores your stores encrypted. It never sees your passwords or keys.</p>
-        <label>Server <input name="url" type="url" required value="https://pass.56k.guru"></label>
-        <label><span class="rootcard-only"><span class="secret-name">rootcard password</span> (to register this device)</span> <input class="rootcard-only" name="password" type="password" required autocomplete="current-password"></label>
-        <button>Connect</button>
+      <!-- [CLI-13]: the same two modes and one checkbox in every client. -->
+      <form id="sync-choice">
+        <label><input type="radio" name="sync" value="local"> Only on this device</label>
+        <label><input type="radio" name="sync" value="sync"> Sync with a server</label>
+        <p id="sync-why" class="sub" hidden></p>
       </form>
-      <button type="button" id="sync-now" hidden>Sync now</button>
-      <form id="mode" hidden>
-        <h3>Where your stores are kept</h3>
-        <label><input type="radio" name="mode" value="copy"> An encrypted copy on the server</label>
-        <label><input type="radio" name="mode" value="direct"> Only on your devices: they sync directly with each other</label>
-        <p id="mode-note" class="sub" hidden>Devices sync only while both are unlocked, and the server cannot restore your
-          stores. If you lose every device, an export file is your only way back, so export regularly.</p>
-        <p id="mode-offer" class="warn" hidden>The server says your stores are kept on the server again, as when
-          another of your devices switched back. This device keeps syncing directly and uploads nothing until you
-          choose “An encrypted copy on the server” here and save. If you did not switch, save “Only on your devices”
-          to tell the server again.</p>
-        <button>Save</button>
+      <form id="connect" hidden>
+        <p class="sub">A sync server keeps your devices up to date with each other. It only ever sees encrypted data,
+          never your passwords or keys.</p>
+        <label>Server <input name="url" type="url" required value="https://pass.56k.guru"></label>
+        <label id="connect-password" hidden>rootcard password (this server does not know this browser yet)
+          <input name="password" type="password" autocomplete="current-password"></label>
+        <button>Turn on sync</button>
+      </form>
+      <div id="sync-on" hidden>
+        <p class="sub">Server: <code id="sync-url"></code></p>
+        <button type="button" id="sync-now">Sync now</button>
+        <form id="mode">
+          <label><input type="checkbox" name="copy"> Keep an encrypted copy of the stores on the server</label>
+          <p class="sub">This applies to every device of this rootpass.</p>
+          <p id="mode-note" class="sub" hidden>Without a copy, your devices sync directly with each other, only while
+            both are unlocked, and the server cannot restore your stores. If you lose every device, an export file is
+            your only way back, so export regularly.</p>
+          <p id="mode-offer" class="warn" hidden>The server says it keeps a copy of your stores again, as when another
+            of your devices switched back. This device keeps syncing directly and uploads nothing until you tick the box
+            here. If you did not switch, tell the server again:
+            <button type="button" id="mode-keep">Keep no copy on the server</button></p>
+        </form>
+      </div>
+      <form id="sync-off" hidden>
+        <h3>Turn sync off</h3>
+        <label><input type="radio" name="what" value="keep" checked> Keep it for my other devices</label>
+        <p class="sub">This browser stops syncing. Nothing changes on the server, and your other devices sync as
+          before. Turning sync on again needs no password.</p>
+        <label><input type="radio" name="what" value="forget"> Delete everything on the server</label>
+        <p class="sub">The server deletes this rootpass: its copy of your stores, if it keeps one, and the list of your
+          devices. Sync ends on every device. Each device keeps its own stores, so export a file first.</p>
+        <div id="forget-more" hidden>
+          <label class="rootcard-only">rootcard password
+            <input name="password" type="password" autocomplete="current-password"></label>
+          <label><input type="checkbox" name="sure"> Delete everything on the server and end sync on every device</label>
+        </div>
+        <button>Turn sync off</button> <button type="button" id="sync-off-cancel">Cancel</button>
       </form>
       <form id="enroll" hidden>
         <h3>Add a device</h3>

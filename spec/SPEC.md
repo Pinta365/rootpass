@@ -884,6 +884,34 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   manifest `key`, so it gets the same ID, and the upload to the store carries no `key`. The build checks that the key
   gives the listing's ID. A build with another ID (an Edge Add-ons listing, or an older unpacked build without the
   key) is another extension: it cannot use the passkey or the storage of the first and is enrolled as a new device.
+- **[CLI-13]** **Sync settings.** Every client offers the same choice, in these words or their translation, and
+  nothing else decides whether or where a device syncs:
+  1. **Only on this device**, or **Sync** with the address of one sync server.
+  2. Under Sync, a checkbox **Keep an encrypted copy of the stores on the server**: on is the mode `copy`, off is
+     `direct` ([SRV-16]). The mode belongs to the identity, so the client says that the checkbox applies to every
+     device, shows the mode the server reports, and before it clears the checkbox it syncs, checks that the server's
+     head is the one it holds and deletes the copy ([SRV-9]). A switch back to `copy` that the server reports leaves
+     the checkbox clear and is shown as an offer ([SRV-16]): the user ticks the box to take it, or tells the server
+     again that it keeps no copy.
+
+  **Turning sync on:** the device signs in with its `auth` key ([SRV-5]); only when the server does not know it → 401
+  does it register ([SRV-3], which asks for the rootcard password; [SRV-21] with `by` = `device` in a password
+  identity, which asks for nothing). A device that creates a password identity at a server this way then registers
+  every other device its store lists ([SRV-22], `by` = `approver`), so that those devices only have to turn sync
+  on. A device that holds the kit `auth` key ([KIT-5]) sets it again after a server refused its sign-in, because
+  that server may have forgotten the identity.
+
+  **Turning sync off** asks which of two things the user means, and does nothing before the answer:
+  - *Keep it for my other devices:* the device stops syncing and changes nothing at the server; its registration
+    stays, and turning sync on again signs it in.
+  - *Delete everything on the server:* the device forgets the identity at the server ([SRV-9]: a fresh rootcard
+    proof, or the device's signature in a password identity) after an explicit confirmation that names what goes
+    (the copy, if there is one, and sync on every device) and advises an export file ([EXP-2]). The other devices
+    keep their stores; at their next sync the server answers 401 and they show Only on this device with the reason.
+
+  A device whose sign-in is refused → 401 never registers again by itself: it goes to Only on this device and says
+  so. *Rationale:* one model in every client, so that the owner always knows whether a server holds a copy; a
+  device that silently re-registered would undo a deliberate forget.
 
 ### 13.1 One-time codes
 

@@ -426,7 +426,7 @@ try {
         const { b, tabB } = second;
         const choose = async (br, t, mode) => {
           await br.evaluate(t, `(() => { document.getElementById('status').textContent = ''; const f = document.getElementById('mode');
-            document.getElementById('settings-toggle').click(); f.querySelector('input[value=${mode}]').click(); f.requestSubmit(); })()`);
+            document.getElementById('settings-toggle').click(); const c = f.elements.copy; if (c.checked !== ('${mode}' === 'copy')) c.click(); })()`);
           return br.waitFor(t, "/server keeps|no longer keeps|Could not/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 30000);
         };
         const relock = async (br, t) => {
@@ -464,6 +464,41 @@ try {
       check('the kit without the master password registers nothing', /does not know this account id with this kit/.test(denied ?? ''), denied);
       const back = await recoverWith(master);
       check('the kit and the master password recover the store', /^Recovered 1 store/.test(back ?? ''), back);
+
+      // [CLI-13]: sync settings. The server counts sign-ins per address and minute ([SRV-10]): a fresh window first.
+      await sleep((61 - (Math.floor(Date.now() / 1000) % 60)) * 1000);
+      const state = "document.getElementById('sync-state').textContent";
+      const choose = (br, tab, mode) => br.evaluate(tab, `(() => { document.getElementById('status').textContent = '';
+        document.querySelector('#sync-choice input[value=${mode}]').click(); })()`);
+      const turnOn = async (br, tab) => {
+        await choose(br, tab, 'sync');
+        await br.evaluate(tab, "document.getElementById('connect').requestSubmit()");
+        return br.waitFor(tab, `/uploaded|current|pulled|pushed|merged|failed|could not/.test(${state}) && ${state}`, 60000);
+      };
+      const turnOff = async (br, tab, what) => {
+        await choose(br, tab, 'local');
+        await br.evaluate(tab, `(() => { const f = document.getElementById('sync-off'); f.querySelector('input[value=${what}]').click();
+          f.elements.sure.checked = ${what === 'forget'}; f.requestSubmit(); })()`);
+        return br.waitFor(tab, "/Sync is off|Could not|Tick/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 30000);
+      };
+      const kept = await turnOff(a, tabA, 'keep');
+      const shownOff = await a.evaluate(tabA, "document.querySelector('#sync-choice input[value=local]').checked && document.getElementById('sync-on').hidden");
+      check('sync is turned off in this browser only', /Nothing changed on the server/.test(kept ?? '') && shownOff === true, `${kept} | ${shownOff}`);
+      const again = await turnOn(a, tabA);
+      check('turning sync on again signs in with the device key', /current|pulled|pushed|merged/.test(again ?? ''), again);
+      await choose(a, tabA, 'local');
+      await a.evaluate(tabA, `(() => { const f = document.getElementById('sync-off'); f.querySelector('input[value=forget]').click(); f.requestSubmit(); })()`);
+      const unsure = await a.waitFor(tabA, "/Tick|Sync is off/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 15000);
+      check('deleting everything on the server needs the confirmation', /Tick the box/.test(unsure ?? ''), unsure);
+      const gone = await turnOff(a, tabA, 'forget');
+      check('the server deletes everything for this rootpass', /deleted everything/.test(gone ?? ''), gone);
+      await second.b.evaluate(second.tabB, "document.getElementById('sync-now').click()");
+      const refused = await second.b.waitFor(second.tabB, "/no longer knows/.test(document.getElementById('status').textContent) && document.querySelector('#sync-choice input[value=local]').checked && document.getElementById('sync-why').textContent", 30000);
+      check('another browser says that sync is off and keeps its items', /no longer knows this browser/.test(refused ?? '') && await second.b.evaluate(second.tabB, "document.querySelectorAll('#items li').length") === 1, String(refused));
+      const fresh = await turnOn(a, tabA);
+      check('sync is turned on again from nothing', /uploaded/.test(fresh ?? ''), fresh);
+      const other = await turnOn(second.b, second.tabB);
+      check('the other browser only has to turn sync on', /current|pulled|pushed|merged/.test(other ?? ''), other);
       // The server counts sign-ins per address and minute ([SRV-10]) and every browser here has one address: let the
       // window pass before the next part signs in to the same server.
       if (process.env.ROOTPASS_TEST_SERVER) await sleep((61 - (Math.floor(Date.now() / 1000) % 60)) * 1000);
@@ -647,7 +682,7 @@ try {
         const afterRotation = await evaluate(tab, listing);
         check('removing a device rotates and uploads', devs === 2 && /pushed/.test(rotated ?? '') && afterRotation === a2, `${devs} ${rotated} ${afterRotation} ${await evaluate(tab, "document.getElementById('status').textContent")}`);
         await b.evaluate(tabB, "document.getElementById('sync-now').click()");
-        const out = await b.waitFor(tabB, "/sign in again|removed/.test(document.getElementById('sync-state').textContent + document.getElementById('status').textContent) && 'out'", 15000);
+        const out = await b.waitFor(tabB, "/no longer knows|removed/.test(document.getElementById('sync-state').textContent + document.getElementById('status').textContent) && 'out'", 15000);
         check('the removed browser is signed out', out === 'out', await b.evaluate(tabB, "document.getElementById('sync-state').textContent"));
 
         // Every device lost: a third browser recovers with the kit, the rootcard password and the server copy
@@ -675,12 +710,11 @@ try {
 
         // Direct sync ([SRV-16], [PER-1]–[PER-4]): the first browser deletes the server copy and switches; the other
         // learns the mode from the server; changes then travel over WebRTC between the two unlocked vaults.
-        await evaluate(tab, `(() => { const f = document.getElementById('mode'); f.querySelector('input[value=direct]').click();
-          f.requestSubmit(); })()`);
+        await evaluate(tab, "document.querySelector('#mode input[name=copy]').click()");
         const switched = await waitFor(tab, "/no longer keeps a copy|Could not/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 30000);
         check('switching to direct sync deletes the server copy', /no longer keeps a copy/.test(switched ?? ''), switched);
         await c.evaluate(tabC, "document.getElementById('sync-now').click()");
-        const cMode = await c.waitFor(tabC, "document.querySelector('#mode input[value=direct]').checked && document.getElementById('sync-state').textContent", 30000);
+        const cMode = await c.waitFor(tabC, "!document.querySelector('#mode input[name=copy]').checked && document.getElementById('sync-state').textContent", 30000);
         check('the other browser learns the mode', !!cMode, String(cMode));
         await evaluate(tab, `(() => { document.getElementById('new').click(); const f = document.getElementById('editor');
           f.elements.title.value = 'Direct A'; f.requestSubmit(); })()`);
@@ -692,10 +726,30 @@ try {
         const aDirect = await waitFor(tab, `${listing}.includes('Direct C') && !${listing}.includes('Direct A') && ${listing}`, 60000);
         check('and back', !!aDirect, `${aDirect} | ${await c.evaluate(tabC, "document.getElementById('sync-state').textContent")}`);
         // Back to a server copy: the next sync uploads the store again.
-        await evaluate(tab, `(() => { const f = document.getElementById('mode'); f.querySelector('input[value=copy]').click();
-          f.requestSubmit(); })()`);
+        await evaluate(tab, "document.querySelector('#mode input[name=copy]').click()");
         const back = await waitFor(tab, "/uploaded|failed/.test(document.getElementById('sync-state').textContent) && document.getElementById('sync-state').textContent", 30000);
         check('switching back uploads the store', /uploaded/.test(back ?? ''), back);
+
+        // [CLI-13], [SRV-9]: delete everything on the server with a rootcard proof, then turn sync on from nothing.
+        // A fresh rate window first ([SRV-10]).
+        await sleep((61 - (Math.floor(Date.now() / 1000) % 60)) * 1000);
+        const offWith = async (pw) => {
+          await evaluate(tab, "(() => { document.getElementById('status').textContent = ''; document.querySelector('#sync-choice input[value=local]').click(); })()");
+          await evaluate(tab, `(() => { const f = document.getElementById('sync-off'); f.querySelector('input[value=forget]').click();
+            f.elements.sure.checked = true; f.elements.password.value = ${JSON.stringify(pw)}; f.requestSubmit(); })()`);
+          return waitFor(tab, "/Sync is off|Could not/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 30000);
+        };
+        const noProof = await offWith('not the password');
+        check('deleting everything on the server needs the rootcard password', /Could not turn sync off: wrong rootcard password/.test(noProof ?? ''), noProof);
+        const forgot = await offWith(password);
+        check('the server deletes everything with a rootcard proof', /deleted everything/.test(forgot ?? ''), forgot);
+        await evaluate(tab, "(() => { document.getElementById('status').textContent = ''; document.querySelector('#sync-choice input[value=sync]').click(); })()");
+        await evaluate(tab, "document.getElementById('connect').requestSubmit()");
+        const asks = await waitFor(tab, "!document.getElementById('connect-password').hidden && document.getElementById('status').textContent", 30000);
+        check('registering again asks for the rootcard password', /does not know this browser yet/.test(asks ?? ''), asks);
+        await evaluate(tab, `(() => { const f = document.getElementById('connect'); f.elements.password.value = ${JSON.stringify(password)}; f.requestSubmit(); })()`);
+        const reup = await waitFor(tab, "/uploaded|failed|could not/.test(document.getElementById('sync-state').textContent) && document.getElementById('sync-state').textContent", 60000);
+        check('sync is on again and uploads the store', /uploaded/.test(reup ?? ''), reup);
         // A wrong kit is refused before anything is written.
         const d = launch();
         browsers.push(d);
@@ -743,7 +797,7 @@ try {
       }
 
       // Edit, then delete with two clicks.
-      await evaluate(tab, `(() => { [...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === (document.querySelector('#sync-now:not([hidden])') && ${JSON.stringify(!!process.env.ROOTPASS_TEST_SERVER)} ? 'From A' : 'Example')).click(); document.getElementById('detail-edit').click();
+      await evaluate(tab, `(() => { [...document.querySelectorAll('#items li button.link')].find((b) => b.textContent === (document.querySelector('#sync-on:not([hidden])') && ${JSON.stringify(!!process.env.ROOTPASS_TEST_SERVER)} ? 'From A' : 'Example')).click(); document.getElementById('detail-edit').click();
         const f = document.getElementById('editor'); f.elements.title.value = 'Example 2'; f.requestSubmit(); })()`);
       const edited = await waitFor(tab, "[...document.querySelectorAll('#items li button.link')].some((b) => b.textContent === 'Example 2') && 'yes'");
       check('vault edits an item', edited === 'yes', await evaluate(tab, "document.getElementById('status').textContent"));

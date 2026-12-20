@@ -32,12 +32,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -1190,10 +1192,26 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
             }
         }
 
+        // [CLI-13]: two modes, the server copy as a checkbox, and turning sync off as a choice.
         SectionCard("Sync") {
-            if (registered) {
-                val host = cfg?.optString("url")?.removePrefix("https://")
-                if (cfg?.optString("mode") == "direct") {
+            var wantSync by remember(registered) { mutableStateOf(registered) }
+            var needPassword by remember(registered) { mutableStateOf(false) }
+            var forget by remember(registered) { mutableStateOf(false) }
+            var sure by remember(registered) { mutableStateOf(false) }
+            var busy by remember { mutableStateOf(false) }
+            for ((on, title) in listOf(false to "Only on this phone", true to "Sync with a server")) {
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).selectable(wantSync == on) { wantSync = on; forget = false; sure = false },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(wantSync == on, { wantSync = on; forget = false; sure = false })
+                    Text(title)
+                }
+            }
+            val host = cfg?.optString("url")?.removePrefix("https://")
+            if (registered && wantSync) {
+                val direct = cfg?.optString("mode") == "direct"
+                if (direct) {
                     Text("On, directly between your devices while they are unlocked. $host only introduces them and keeps no copy.")
                 } else {
                     Text("On. Your devices keep each other up to date through $host, which only sees encrypted data.")
@@ -1201,37 +1219,12 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
                 if (Vault.syncState.isNotEmpty()) {
                     Text(Vault.syncState, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-            } else {
-                Text("Off. Your passwords are only on this phone. Turn sync on to use them on your other devices and to keep an encrypted copy on a server.")
-            }
-            if (registered) {
                 OutlinedButton(onClick = { scope.launch { Vault.runSync() } }) { Text("Sync now") }
-                // [SRV-16]: where the stores are kept. Another device may have changed it; the last known mode is shown.
-                val current = if (cfg?.optString("mode") == "direct") "direct" else "copy"
-                var chosen by remember(current) { mutableStateOf(current) }
-                Text("Where your stores are kept", fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 12.dp))
-                for ((m, title) in listOf(
-                    "copy" to "An encrypted copy on the server",
-                    "direct" to "Only on your devices: they sync directly with each other",
-                )) {
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).selectable(chosen == m) { chosen = m },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(chosen == m, { chosen = m })
-                        Text(title)
-                    }
-                }
-                if (chosen == "direct") {
-                    Text(
-                        "Devices sync only while both are unlocked, and the server cannot restore your stores. If you lose " +
-                            "every device, an export file is your only way back, so export regularly.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (chosen != current) {
-                    OutlinedButton(onClick = {
-                        val m = chosen
+                // [SRV-16]: another device may have changed it; the last known mode is shown.
+                val toggle = {
+                    if (!busy) {
+                        val m = if (direct) "copy" else "direct"
+                        busy = true
                         status = "Changing where your stores are kept…"
                         error = ""
                         scope.launch {
@@ -1248,31 +1241,118 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
                             }
                             cfg = Vault.syncConfig()
                             backup = Vault.backupState()
+                            busy = false
                         }
-                    }) { Text("Save where stores are kept") }
+                    }
                 }
-            } else {
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).toggleable(!direct, enabled = !busy) { toggle() },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(!direct, null)
+                    Text("Keep an encrypted copy of the stores on the server")
+                }
+                Text(
+                    "This applies to every device of this Rootpass." + if (direct) {
+                        " Devices sync only while both are unlocked, and the server cannot restore your stores. If you lose " +
+                            "every device, an export file is your only way back, so export regularly."
+                    } else {
+                        ""
+                    },
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else if (registered) {
+                Text("Turn sync off on this phone", fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 12.dp))
+                for ((f, title, more) in listOf(
+                    Triple(false, "Keep it for my other devices", "This phone stops syncing. Nothing changes on $host, and you can turn sync on again here."),
+                    Triple(true, "Delete everything on the server", "$host deletes the stores, the devices and the registration of this Rootpass. Your other devices stop syncing too and keep what they hold."),
+                )) {
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).selectable(forget == f) { forget = f; sure = false },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(forget == f, { forget = f; sure = false })
+                        Column {
+                            Text(title)
+                            Text(more, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                if (forget) {
+                    Text(
+                        "Export your stores first if the server holds your only other copy.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (!master) {
+                        Field("rootcard password", password, { password = it }, secret = true, last = true, hint = "Proves to the server that this Rootpass is yours")
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).toggleable(sure) { sure = it },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(sure, null)
+                        Text("Yes, delete everything this server holds")
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Button(enabled = !busy && (!forget || (sure && (master || password.isNotEmpty()))), onClick = {
+                        val pw = password
+                        val f = forget
+                        password = ""
+                        busy = true
+                        status = "Turning sync off…"
+                        error = ""
+                        scope.launch {
+                            try {
+                                Vault.turnOffSync(f, pw)
+                                status = if (f) {
+                                    "Sync is off and the server has deleted everything it held for this Rootpass. Your stores are only on your devices now."
+                                } else {
+                                    "Sync is off on this phone. Nothing changed on the server."
+                                }
+                            } catch (e: Exception) {
+                                status = ""
+                                error = "Could not turn sync off: ${friendly(e)}"
+                            }
+                            cfg = Vault.syncConfig()
+                            backup = Vault.backupState()
+                            busy = false
+                        }
+                    }) { Text("Turn sync off") }
+                    TextButton(onClick = { wantSync = true; forget = false; sure = false; password = "" }) { Text("Cancel") }
+                }
+            } else if (wantSync) {
                 Field("Sync server", url, { url = it }, keyboard = KeyboardType.Uri)
-                // [SRV-21]: a password identity registers with this phone's own key; no password is involved.
-                if (!master) {
+                // A known device only signs in. The rootcard password is asked for when the server has to register it;
+                // a password identity registers with this phone's own key ([SRV-21]).
+                if (needPassword) {
                     Field("rootcard password", password, { password = it }, secret = true, last = true, hint = "Proves to the server that this phone is yours")
                 }
-                Button(enabled = master || password.isNotEmpty(), onClick = {
+                Button(enabled = !busy && (!needPassword || password.isNotEmpty()), onClick = {
                     val pw = password
                     password = ""
-                    status = "Registering…"
+                    busy = true
+                    status = "Turning sync on…"
                     error = ""
                     scope.launch {
                         try {
                             Vault.connect(hostUrl(url), pw)
-                            cfg = Vault.syncConfig()
                             status = ""
+                        } catch (_: Vault.RegistrationNeedsPassword) {
+                            needPassword = true
+                            status = "This server does not know this phone yet. Enter your rootcard password to register it."
                         } catch (e: Exception) {
                             status = ""
                             error = "Could not connect: ${friendly(e)}"
                         }
+                        cfg = Vault.syncConfig()
+                        busy = false
                     }
                 }) { Text("Turn on sync") }
+            } else {
+                val why = cfg?.optString("why").orEmpty()
+                if (why.isNotEmpty()) Text(why)
+                Text("Off. Your passwords are only on this phone. Turn sync on to use them on your other devices and to keep an encrypted copy on a server.")
             }
         }
 
