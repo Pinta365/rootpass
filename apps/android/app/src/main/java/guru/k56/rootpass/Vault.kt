@@ -486,12 +486,14 @@ object Vault {
             val epochs = canon(entry.getJSONArray("epochs"))
             val local = s.head()
             if (head == local) return@withLock ExportPlan("This phone already holds everything in this export.")
-            val order = try {
+            var order = try {
                 verifyHead(head, local, epochs, account, unb64(sid))
                 "newer"
             } catch (e: CoreException) {
                 e.code()
             }
+            // A newer head is not shown to extend this phone's ([HED-2]): with changes here it is read as diverged.
+            if (order == "newer" && sync.hasPending(sid, local)) order = "fork"
             val whenMade = java.text.DateFormat.getDateTimeInstance().format(java.util.Date(file.optLong("created") * 1000))
             if (order == "newer") {
                 val body = JSONObject().put("head", entry.getJSONObject("head")).put("epochs", entry.getJSONArray("epochs"))
@@ -1381,7 +1383,8 @@ object Vault {
             for ((sid, head) in db.all("heads")) {
                 val items = JSONArray()
                 for (r in sync.recordsOf(sid).values) items.put(JSONObject(r))
-                val epochs = db.get("epochs", sid)?.let(::JSONArray) ?: JSONArray()
+                // Only the epoch records that verify as a chain back from the head go into the file ([ROT-5]).
+                val epochs = sync.knownEpochs(sid, head)
                 stores.put(JSONObject().put("head", JSONObject(head)).put("epochs", epochs).put("items", items))
             }
             val bytes = exportBuild(account, now(), canon(stores))

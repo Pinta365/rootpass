@@ -6,8 +6,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import guru.k56.rootpass.core.Device
+import guru.k56.rootpass.core.CoreException
 import guru.k56.rootpass.core.Store
+import guru.k56.rootpass.core.enrollmentCode
+import guru.k56.rootpass.core.exportBuild
 import guru.k56.rootpass.core.seedGenerate
+import guru.k56.rootpass.core.verifyHead
 
 /**
  * The app's sync against a server that misbehaves ([HED-11], [SRV-7], T-P5): whatever it sends or leaves out, the
@@ -39,6 +43,56 @@ class SyncHostileServerTest {
             val sent = b.getJSONArray("records")
             for (i in 0 until sent.length()) records[sent.getJSONObject(i).getString("id")] = sent.getJSONObject(i)
             return JSONObject()
+        }
+    }
+
+    /** An honest server for one store: the newest head and the records it lists; `stale` and `fork` as [SRV-6]. */
+    private class Honest : StoreApi {
+        var head: String? = null
+        var records = mutableMapOf<String, String>()
+        override fun call(method: String, path: String, body: String?): JSONObject {
+            if (method == "GET") {
+                val h = head ?: throw HttpError("not_found", 404)
+                return JSONObject().put("head", JSONObject(h)).put("epochs", JSONArray())
+                    .put("records", JSONArray(records.values.map(::JSONObject)))
+            }
+            val b = JSONObject(body!!)
+            val sent = canon(b.getJSONObject("head"))
+            val h = b.getJSONObject("head")
+            head?.let {
+                try {
+                    verifyHead(sent, it, canon(b.optJSONArray("epochs") ?: JSONArray()), h.getString("account"), unb64(h.getString("store")))
+                } catch (e: CoreException) {
+                    throw HttpError(e.code(), 409)
+                }
+            }
+            val next = mutableMapOf<String, String>()
+            val present = b.getJSONArray("present")
+            for (i in 0 until present.length()) records[present.getString(i)]?.let { next[present.getString(i)] = it }
+            val rs = b.getJSONArray("records")
+            for (i in 0 until rs.length()) next[rs.getJSONObject(i).getString("id")] = canon(rs.getJSONObject(i))
+            head = sent
+            records = next
+            return JSONObject().put("rev", h.get("rev"))
+        }
+
+        /**
+         * Another device writes `n` new items, one revision each: the server's head then stands `n` revisions ahead
+         * of the head the phone agreed on, with no link to the phone's own head ([HED-2]).
+         */
+        fun otherDeviceWrites(device: Device, n: Int) {
+            repeat(n) { i ->
+                val view = Store.open(head!!, device)
+                val item = JSONObject().put("v", 1).put("type", "login").put("created", 1).put("modified", 300)
+                    .put("fields", JSONObject().put("title", "other-$i").put("password", "pw-other-$i"))
+                val rec = view.putItem(ByteArray(0), item.toString())
+                val next = view.commit()!!
+                val present = JSONObject(view.body()).getJSONObject("items").keyList()
+                view.erase()
+                view.destroy()
+                val recs = JSONArray(records.values.map(::JSONObject) + JSONObject(rec))
+                call("PUT", "", "{\"head\":$next,\"present\":${JSONArray(present)},\"records\":$recs}")
+            }
         }
     }
 
@@ -160,5 +214,123 @@ class SyncHostileServerTest {
         // The open store still stands at the phone's own head, and so does what is saved.
         assertEquals(mine, p.store.head())
         assertEquals(expected, p.savedPasswords())
+    }
+
+    /** A phone with four items synced with an honest server, and then one change that is not uploaded yet. */
+    private fun phoneWithLocalChangeOnHonest(): Triple<Phone, Honest, String> {
+        val p = Phone()
+        val bank = p.put(null, "bank", "pw-bank", 100)
+        for (t in listOf("mail", "shop", "work")) p.put(null, t, "pw-$t", 100)
+        val server = Honest()
+        assertEquals("uploaded", p.sync(server))
+        p.put(bank, "bank", "new-bank-password", 200)
+        return Triple(p, server, bank)
+    }
+
+    private val others = listOf("pw-other-0", "pw-other-1", "pw-other-2")
+
+    @Test
+    fun anEditNotYetUploadedSurvivesAServerHeadSeveralRevisionsAhead() {
+        // SY2: the server's head verifies as newer, but it does not hold the edit made here.
+        val (p, server, _) = phoneWithLocalChangeOnHonest()
+        server.otherDeviceWrites(p.device, 3)
+        assertEquals("merged", p.sync(server))
+        assertEquals((expected + others).sorted(), p.savedPasswords())
+        assertEquals("current", p.sync(server))
+    }
+
+    @Test
+    fun aPhoneWithNothingPendingStillFastForwards() {
+        val (p, server, _) = phoneWithLocalChangeOnHonest()
+        assertEquals("pushed", p.sync(server))
+        server.otherDeviceWrites(p.device, 3)
+        assertEquals("pulled", p.sync(server))
+        assertEquals((expected + others).sorted(), p.savedPasswords())
+    }
+
+    @Test
+    fun aRevocationMadeHereReachesAServerSeveralRevisionsAhead() {
+        // SY2: a new epoch one revision after the agreed head, while the server is three revisions ahead.
+        val p = Phone()
+        val other = Device.create(seedGenerate(), ByteArray(32) { 9 }, p.account)
+        val t = enrollmentCode()
+        p.store.addDevice(t, other.enrollmentRequest(t, p.account, "Tablet", false), p.device.id(), now())
+        p.store.commit()?.let { p.kv.put("heads", p.sid, it) }
+        p.put(null, "bank", "pw-bank", 100)
+        val server = Honest()
+        assertEquals("uploaded", p.sync(server))
+        server.otherDeviceWrites(p.device, 3)
+        val otherId = b64(other.id())
+        val rotated = p.sync.rotate(p.store, listOf(otherId), p.records)
+        val head = p.store.commit()!!
+        p.sync.saveRecords(p.sid, rotated)
+        p.kv.put("heads", p.sid, head)
+        p.records = rotated
+        p.sync.addRevocation(p.sid, otherId)
+        assertEquals("merged", p.sync(server))
+        val h = JSONObject(server.head!!)
+        assertEquals(2L, h.getLong("epoch"))
+        val onServer = Store.open(server.head!!, p.device)
+        val body = JSONObject(onServer.body())
+        onServer.erase()
+        onServer.destroy()
+        assertEquals(false, body.getJSONObject("devices").has(otherId))
+        assertEquals(4, body.getJSONObject("items").length())
+        // The epoch record of the new epoch is kept for peers and export files ([ROT-5]).
+        val kept = p.sync.knownEpochs(p.sid, p.store.head())
+        assertEquals(1, kept.length())
+        assertEquals(2L, kept.getJSONObject(0).getLong("epoch"))
+    }
+
+    @Test
+    fun aPeersNewerHeadIsAnsweredWithForkWhileAnEditIsPending() {
+        val (p, server, _) = phoneWithLocalChangeOnHonest()
+        // Two revisions ahead of the head with the edit: one ahead would already be a fork by [HED-2] step 1.
+        server.otherDeviceWrites(p.device, 3)
+        val body = JSONObject().put("head", JSONObject(server.head!!)).put("epochs", JSONArray())
+            .put("records", JSONArray(server.records.values.map(::JSONObject)))
+        val e = assertThrows(SyncError::class.java) { p.sync.acceptPut(p.device, p.account, p.sid, p.store, p.records, body) }
+        assertEquals("fork", e.message)
+        assertEquals(expected, p.savedPasswords())
+    }
+
+    @Test
+    fun epochRecordsFromTheServerAreKeptOnlyWhenTheyVerifyAsAChain() {
+        // SY3: one hostile answer must not break every later export.
+        val (p, _, _) = phoneWithLocalChange()
+        val server = Keeping()
+        assertEquals("uploaded", p.sync(server))
+        val local = p.store.head()
+        val junk = object : StoreApi {
+            override fun call(method: String, path: String, body: String?) = JSONObject().put("head", JSONObject(local))
+                .put("epochs", JSONArray().put(JSONObject().put("x", 1))).put("records", JSONArray(p.records.values.map(::JSONObject)))
+        }
+        assertEquals("current", p.sync(junk))
+        assertEquals(0, JSONArray(p.kv.get("epochs", p.sid)).length())
+        // A list stored by an older version is checked again when it is read, and the export still builds.
+        p.kv.put("epochs", p.sid, "[{\"x\":1},\"junk\"]")
+        val epochs = p.sync.knownEpochs(p.sid, local)
+        assertEquals(0, epochs.length())
+        val items = JSONArray(p.records.values.map(::JSONObject))
+        val stores = JSONArray().put(JSONObject().put("head", JSONObject(local)).put("epochs", epochs).put("items", items))
+        exportBuild(p.account, now(), canon(stores))
+    }
+
+    @Test
+    fun aPeersDirectSuccessorIsAdoptedAlthoughAnEditIsPending() {
+        // What a pull ends in: the peer rebased this phone's head and puts the result back, one revision on.
+        val (p, _, _) = phoneWithLocalChangeOnHonest()
+        val view = Store.open(p.store.head(), p.device)
+        val item = JSONObject().put("v", 1).put("type", "login").put("created", 1).put("modified", 300)
+            .put("fields", JSONObject().put("title", "peer").put("password", "pw-peer"))
+        val rec = view.putItem(ByteArray(0), item.toString())
+        val next = view.commit()!!
+        view.erase()
+        view.destroy()
+        val body = JSONObject().put("head", JSONObject(next)).put("epochs", JSONArray())
+            .put("records", JSONArray((p.records.values + rec).map(::JSONObject)))
+        p.records = p.sync.acceptPut(p.device, p.account, p.sid, p.store, p.records, body).first
+        assertEquals(next, p.store.head())
+        assertEquals((expected + "pw-peer").sorted(), p.savedPasswords())
     }
 }

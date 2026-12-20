@@ -465,6 +465,20 @@ impl Store {
 // ---------------------------------------------------------------------------------------------------------------------
 // Free functions (the same as rootpass-wasm)
 
+/// The epoch records to keep for a verified head ([ROT-5]): those of `epochs` (a JSON array; entries that do not parse
+/// are skipped) that verify as a chain back from `head`, with the head's own, as a canonical JSON array.
+#[uniffi::export]
+pub fn chain_epochs(head: String, epochs: String) -> R<String> {
+    let h = head_from(&head)?;
+    let list: Vec<EpochRecord> = match json(&epochs)? {
+        Value::Array(a) => a.iter().filter_map(|e| EpochRecord::from_value(e).ok()).collect(),
+        _ => Vec::new(),
+    };
+    Ok(to_string(&Value::Array(
+        h.chain_epochs(&list).iter().map(EpochRecord::to_value).collect(),
+    )))
+}
+
 /// Verify a head against the newest one held (`previous` empty for first contact) ([HED-2], [HED-3]).
 #[uniffi::export]
 pub fn verify_head(head: String, previous: String, epochs: String, account: String, store: Vec<u8>) -> R<()> {

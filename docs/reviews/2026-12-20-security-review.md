@@ -6,7 +6,7 @@
 | Subject | The whole repository at commit `1fe640b` (version 0.3.1): the core, the bindings, `rootpassd`, the extension, the Android app, CI and release workflows |
 | Read against | [SPEC.md](../../spec/SPEC.md), [THREAT_MODEL.md](../THREAT_MODEL.md), [DECISIONS.md](../DECISIONS.md), [ARCHITECTURE.md](../ARCHITECTURE.md) and [REVIEW.md](../REVIEW.md) at the same commit; the `rootcard` crate 0.3.6 as vendored by Cargo |
 | Reviewer | **Claude Fable 5.2**, an AI model by Anthropic, asked by the owner. This is an AI review: every part of it (plan, reading, tests, this text) was done by the model, and no human has checked the findings |
-| Status | SY1 and A1 are fixed in the change that adds this report, at the owner's request; each says how. Fixed since: A2, A3, A5, A6 (Android), A7, E1, E2, E3, E4, E5 (extension), E6. Everything else is open. File and line references are to `1fe640b` |
+| Status | SY1 and A1 are fixed in the change that adds this report, at the owner's request; each says how. Fixed since: A2, A3, A5, A6 (Android), A7, E1, E2, E3, E4, E5 (extension), E6, SY2, SY3. Everything else is open. File and line references are to `1fe640b` |
 | Kind | Internal code and design review. It does not replace the external review ([#4](https://github.com/rootcard/rootpass/issues/4)), and it is not evidence that rootpass is safe to use |
 
 ## Verdict
@@ -27,8 +27,8 @@ The weak part is what the clients do with verified data:
 - Neither client clears the clipboard in the usual copy, switch, paste sequence (E1, A2).
 - The Android signing key is available to every CI run of a branch in the repository (CI1).
 
-39 findings: 3 high, 6 medium, 21 low, 9 info. SY1 and A1 are fixed in the change that adds this report. SY2 is open
-and should be fixed before anyone relies on a test build.
+39 findings: 3 high, 6 medium, 21 low, 9 info. SY1 and A1 are fixed in the change that adds this report. SY2 was open
+and should be fixed before anyone relies on a test build; it is fixed since (#69).
 
 ## Scope and method
 
@@ -72,11 +72,11 @@ Severity is judged against the threat model, not against a generic scale:
 | Id | Severity | Part | Finding | Status |
 |---|---|---|---|---|
 | SY1 | high | extension, Android | The merge path stores the server's records unchecked and deletes local ones | fixed |
-| SY2 | high | extension, Android | A newer head is taken as a fast-forward without proof that it extends the local one: unsynced edits are lost | open |
+| SY2 | high | extension, Android | A newer head is taken as a fast-forward without proof that it extends the local one: unsynced edits are lost | fixed (#69) |
 | A1 | high | Android | The trusted-browser list pins test keys, one of them public | fixed |
 | CI1 | medium | CI | The Android signing key is available to every CI run of a branch in the repository | open |
 | S1 | medium | server | One address can lock an identity out of signing in | open |
-| SY3 | medium | extension, Android | Epoch records from the server are stored before they are verified | open |
+| SY3 | medium | extension, Android | Epoch records from the server are stored before they are verified | fixed ([#70](https://github.com/rootcard/rootpass/issues/70)) |
 | E1 | medium | extension | The clipboard is not cleared when the vault page is not focused or is closed | fixed ([#71](https://github.com/rootcard/rootpass/issues/71)) |
 | A2 | medium | Android | The clipboard is not cleared when rootpass is not in front | fixed ([#72](https://github.com/rootcard/rootpass/issues/72)) |
 | A3 | medium | Android | The web origin comes from the first node that has one, not from the fields that are filled | fixed ([#73](https://github.com/rootcard/rootpass/issues/73)) |
@@ -404,6 +404,15 @@ server, and the revoked device keeps its key entry there until A's revision coun
 local head is the agreed base and nothing is pending; in every other case rebase on the agreed base. The same in
 `acceptPut` and for export files. Say in [HED-2] or [CLI-8] that a verified newer head is not thereby a descendant.
 
+*Status: fixed (#69).* [HED-2] and [CLI-8] now say it. Both clients choose the path from the device's own state
+(`hasPending` in `sync.js` and `Sync.kt`: a head other than the agreed one, changed items, a pending revocation or
+kit): only a device with nothing pending fast-forwards; otherwise a newer head, or one that does not follow from the
+device's own (its rotation), is verified against the agreed head and the changes are re-applied on top. `acceptPut`
+answers `fork` while something is pending, so the peer asks for a pull; an export file is then read as diverged. A
+new store keeps its first head as the base. Regression tests with a scripted server, which fail on the old code:
+`apps/extension/test/sync.test.mjs` and `SyncHostileServerTest.kt` (the lost edit, the stuck revocation, the peer's
+put).
+
 #### SY3. Epoch records from the server are stored before they are verified (medium)
 
 `sync.js:216–218`, `Sync.kt:264–266`: if the server's `epochs` list is longer than the stored one it replaces it,
@@ -415,6 +424,13 @@ can switch it off silently.
 
 *Recommendation:* store only the epoch records a successful `verifyHead` followed; validate on read; report export
 errors.
+
+*Status: fixed (#70).* New rule [ROT-5]: a device keeps only the epoch records that verify as a chain back from a head
+it has verified, checked by the core (`Head::chain_epochs`, `chainEpochs` in both bindings). Both clients store the
+server's, a peer's or a file's records only through it, after the head is verified, and check the stored list again
+whenever it is read (uploads, peers, export). The extension shows an export error. Regression tests: the core's
+`chain_epochs_keeps_only_the_verified_chain`, and a junk `epochs` answer in `sync.test.mjs` and
+`SyncHostileServerTest.kt`, after which the export still builds.
 
 #### SY4. Store-level changes are lost in a merge; a manual key rotation is undone (low)
 
