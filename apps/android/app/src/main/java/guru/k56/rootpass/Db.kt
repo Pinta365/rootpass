@@ -12,6 +12,16 @@ interface Kv {
     fun put(table: String, key: String, value: String)
     fun del(table: String, key: String)
     fun all(table: String): Map<String, String>
+
+    /**
+     * Several writes, all or none (SY5): each op is a put (`value` set) or a delete (`value` null). A process that ends
+     * half-way leaves a head with its records. This default applies them in turn; [Db] keeps the promise.
+     */
+    fun batch(ops: List<Op>) {
+        for (o in ops) if (o.value == null) del(o.table, o.key) else put(o.table, o.key, o.value)
+    }
+
+    class Op(val table: String, val key: String, val value: String?)
 }
 
 /**
@@ -21,8 +31,50 @@ interface Kv {
  * here is ciphertext or public, except the device meta, which holds `D` under the Keystore key ([DEV-4]) and `R` under
  * a key from `D` ([UNL-1]).
  */
-class Db(context: Context) : Kv {
-    private val root = File(context.noBackupFilesDir, "db")
+class Db(dir: File) : Kv {
+    constructor(context: Context) : this(context.noBackupFilesDir)
+
+    private val root = File(dir, "db")
+
+    /** The writes of a [batch] in progress: written first, applied, then removed. */
+    private val journal = AtomicFile(File(dir, "db-journal"))
+
+    init {
+        replay()
+    }
+
+    /** Finish a batch that a process left half-way: its journal is complete, so applying it again is safe. */
+    @Synchronized
+    private fun replay() {
+        if (!journal.baseFile.exists()) return
+        val ops = try {
+            org.json.JSONArray(journal.readFully().toString(Charsets.UTF_8))
+        } catch (_: Exception) {
+            journal.delete()
+            return
+        }
+        for (i in 0 until ops.length()) {
+            val o = ops.getJSONArray(i)
+            if (o.isNull(2)) del(o.getString(0), o.getString(1)) else put(o.getString(0), o.getString(1), o.getString(2))
+        }
+        journal.delete()
+    }
+
+    @Synchronized
+    override fun batch(ops: List<Kv.Op>) {
+        if (ops.isEmpty()) return
+        val list = org.json.JSONArray()
+        for (o in ops) list.put(org.json.JSONArray().put(o.table).put(o.key).put(o.value ?: org.json.JSONObject.NULL))
+        val out = journal.startWrite()
+        try {
+            out.write(list.toString().toByteArray(Charsets.UTF_8))
+            journal.finishWrite(out)
+        } catch (e: Exception) {
+            journal.failWrite(out)
+            throw e
+        }
+        replay()
+    }
 
     private fun file(table: String, key: String): File {
         val dir = File(root, table)
@@ -67,6 +119,7 @@ class Db(context: Context) : Kv {
     /** Remove everything (a reset of this device). */
     @Synchronized
     fun clear() {
+        journal.delete()
         root.deleteRecursively()
     }
 }

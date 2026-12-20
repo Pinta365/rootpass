@@ -6,7 +6,7 @@
 | Subject | The whole repository at commit `1fe640b` (version 0.3.1): the core, the bindings, `rootpassd`, the extension, the Android app, CI and release workflows |
 | Read against | [SPEC.md](../../spec/SPEC.md), [THREAT_MODEL.md](../THREAT_MODEL.md), [DECISIONS.md](../DECISIONS.md), [ARCHITECTURE.md](../ARCHITECTURE.md) and [REVIEW.md](../REVIEW.md) at the same commit; the `rootcard` crate 0.3.6 as vendored by Cargo |
 | Reviewer | **Claude Fable 5.2**, an AI model by Anthropic, asked by the owner. This is an AI review: every part of it (plan, reading, tests, this text) was done by the model, and no human has checked the findings |
-| Status | SY1 and A1 are fixed in the change that adds this report, at the owner's request; each says how. Fixed since: A2, A3, A5, A6 (Android), A7, E1, E2, E3, E4, E5 (extension), E6, SY2, SY3. Everything else is open. File and line references are to `1fe640b` |
+| Status | SY1 and A1 are fixed in the change that adds this report, at the owner's request; each says how. Fixed since: A2, A3, A5, A6 (Android), A7, E1, E2, E3, E4, E5 (extension), E6, SY2, SY3, SY4, SY5. Everything else is open. File and line references are to `1fe640b` |
 | Kind | Internal code and design review. It does not replace the external review ([#4](https://github.com/rootcard/rootpass/issues/4)), and it is not evidence that rootpass is safe to use |
 
 ## Verdict
@@ -89,8 +89,8 @@ Severity is judged against the threat model, not against a generic scale:
 | C1 | low | core, design | A revoked device and the server together can keep a lagging device in the old key's line | open |
 | C2 | low | core, design | The enrollment code admits whoever holds it and the first half | open |
 | B1 | low | bindings | A random source that fails in the middle of an operation gives zeros | open |
-| SY4 | low | extension, Android | Store-level changes are lost in a merge; a manual key rotation is undone | open |
-| SY5 | low | extension, Android | Local writes are not atomic, and one unreadable record blocks unlock | open |
+| SY4 | low | extension, Android | Store-level changes are lost in a merge; a manual key rotation is undone | fixed ([#66](https://github.com/rootcard/rootpass/issues/66)) |
+| SY5 | low | extension, Android | Local writes are not atomic, and one unreadable record blocks unlock | fixed ([#66](https://github.com/rootcard/rootpass/issues/66)) |
 | E2 | low | extension | An open vault page does not lock with the screen | fixed ([#66](https://github.com/rootcard/rootpass/issues/66)) |
 | E3 | low | extension | The origin check passes sandboxed documents, and fills are not limited to the top frame | fixed ([#66](https://github.com/rootcard/rootpass/issues/66)) |
 | E4 | low | extension | "Visible" looks at the field's own style only | fixed ([#66](https://github.com/rootcard/rootpass/issues/66)) |
@@ -380,7 +380,7 @@ item the new head lists, the record that was sent or else the one the device hol
 (`listedRecords` in `sync.js` and `Sync.kt`), and refuse with `incomplete` when there is none; nothing unchecked
 reaches `saveRecords`. The fast-forward checks with a separate view before it adopts, and Android's join skips a copy
 with a damaged or missing record. Regression tests with a scripted server: `apps/extension/test/sync.test.mjs` and
-`SyncHostileServerTest.kt`. SY5 (a write interrupted half-way) is a separate fault and is open.
+`SyncHostileServerTest.kt`. SY5 (a write interrupted half-way) is a separate fault, fixed since (#66).
 
 #### SY2. A newer head is taken as a fast-forward without proof that it extends the local one (high)
 
@@ -442,6 +442,13 @@ answering `fork`.
 *Recommendation:* record a pending rotation and body-level changes the way revocations and items are recorded, and
 report success when a sync has agreed.
 
+*Status: fixed (#66).* [CLI-8] now lists what a merge re-applies. Both clients compare the device's head with the
+agreed head: a device approved here is carried over with its keys, label, approver and time (the core's
+`OpenStore::carry_device`, `carryDevice` in both bindings); a folder added, renamed or removed here takes effect where
+the server's side left it as it was; a new store key made here rotates again unless the server's side rotated since.
+No extra state is needed, so nothing is dropped after the client reported the change. Regression tests that fail on
+the old code: `sync.test.mjs` and `SyncHostileServerTest.kt`, and the core's `carry_device_onto_another_head`.
+
 #### SY5. Local writes are not atomic, and one unreadable record blocks unlock (low)
 
 The extension uses one IndexedDB transaction per write (`db.js:22–35`), Android one file per write (`Db.kt:41–52`);
@@ -452,6 +459,14 @@ after unlock. No attacker is needed; with SY1 this is what makes one damaged rec
 
 *Recommendation:* write records, head, base and the changed-item list as one unit (one transaction; on Android a
 staged directory or a journal); at unlock, skip and report unreadable records instead of failing.
+
+*Status: fixed (#66).* The extension writes a change (records, head, changed-item marks) and every sync result
+(records, head, base, changed items, epoch records) in one IndexedDB transaction (`db.batch`); Android writes them as
+one journalled batch that is finished when the storage is opened again (`Db.batch`). Unlock leaves out a record that
+does not read, says how many, and the next sync takes it from the server where it matches the device's own head.
+Regression tests: a sync that ends at each of its writes in `sync.test.mjs` (the store unlocks before or after the
+merge), the repair in both clients' sync tests, a damaged record at unlock in `browser.mjs`, and `DbTest` on the
+emulator.
 
 ### Extension
 

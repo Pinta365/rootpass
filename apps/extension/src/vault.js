@@ -19,8 +19,8 @@ import { TYPE_ICONS, icon } from './icons.js';
 import { totpCode } from './totp.js';
 import { health, healthLabels, inHealthFilter } from './health.js';
 import {
-  SyncError, acceptPut, finishKit, finishRevocations, hasPending, knownEpochs, markDirty, rotateStore, server, storeReply,
-  syncStore,
+  SyncError, acceptPut, finishKit, finishRevocations, hasPending, keep, knownEpochs, rotateStore, saveChange, server,
+  storeReply, syncStore,
 } from './sync.js';
 import { asServer, peers } from './peer.js';
 import * as db from './db.js';
@@ -226,13 +226,27 @@ async function reopenStore(e) {
   }
 }
 
+let unreadableNote = '';
+
 function decryptAll() {
   const body = JSON.parse(store.body());
   items = new Map();
+  // A record that does not read under the head (an interrupted write, a damaged disk) does not block unlock (SY5): it
+  // is left out here, and the next sync takes it from the server or a peer where they hold it ([HED-11]).
+  let unreadable = 0;
   for (const id of Object.keys(body.items)) {
     const rec = records.get(id);
-    if (rec) items.set(id, JSON.parse(store.read(rec)));
+    if (!rec) continue;
+    try {
+      items.set(id, JSON.parse(store.read(rec)));
+    } catch {
+      records.delete(id);
+      unreadable++;
+    }
   }
+  unreadableNote = unreadable === 0 ? '' : `${unreadable === 1 ? '1 item' : `${unreadable} items`} could not be read ` +
+    'on this device. Sync to restore them from your other copies.';
+  if (unreadableNote) status(unreadableNote);
   $('store-name').textContent = body.name;
   renderFolders(body.folders ?? {});
 }
@@ -418,8 +432,7 @@ async function rotateHere(revokeIds, kitBox) {
     if (kitBox) store.setKit(kitBox, now(), random);
     const head = store.commit(random);
     records = rotated;
-    for (const [rid, r] of rotated) await db.put('records', `${storeId}/${rid}`, r);
-    await db.put('heads', storeId, head);
+    await keep(storeId, rotated, head); // the new head with every re-encrypted record, at once (SY5)
   } finally {
     syncing = false;
   }
@@ -572,6 +585,7 @@ $('move').addEventListener('click', async () => {
   const folders = JSON.parse(store.body()).folders ?? {};
   let moved = 0;
   let failed = false;
+  const changed = new Map();
   try {
     for (const id of selected) {
       const item = items.get(id);
@@ -579,10 +593,9 @@ $('move').addEventListener('click', async () => {
       const next = moveTo(item, folder, folders, now());
       if (!next) continue;
       const rec = store.putItem(unb64(id), JSON.stringify(next), random);
-      await db.put('records', `${storeId}/${id}`, rec);
+      changed.set(id, rec);
       records.set(id, rec);
       items.set(id, JSON.parse(store.read(rec)));
-      await markDirty(storeId, id);
       moved++;
     }
   } catch (e) {
@@ -590,7 +603,7 @@ $('move').addEventListener('click', async () => {
     status(`Move stopped after ${moved} items: ${e.message}`);
   }
   try {
-    await commit(); // one commit for the batch
+    await commit(changed); // one commit for the batch
   } catch (e) {
     status(`The move could not be saved: ${e.message}`);
     return;
@@ -626,12 +639,10 @@ $('delete-selected').addEventListener('click', async (ev) => {
     status(`Delete stopped after ${gone.length} items: ${e.message}`);
   }
   try {
-    await commit(); // one commit for the batch, before the records go
+    await commit(new Map(gone.map((id) => [id, null]))); // one commit for the batch, with the records it drops
     for (const id of gone) {
-      await db.del('records', `${storeId}/${id}`);
       records.delete(id);
       items.delete(id);
-      await markDirty(storeId, id);
     }
   } catch (e) {
     status(`The delete could not be saved: ${e.message}`);
@@ -1043,9 +1054,13 @@ function closeEditor(back = true) {
   else if (back) closeDetail();
 }
 
-async function commit() {
+/**
+ * Commit the open store and keep the new head together with the item records it changed (`id → record`, or `null`
+ * for a removed item) and their changed-item marks, in one transaction (SY5, [CLI-8]).
+ */
+async function commit(changed = new Map()) {
   const head = store.commit(random);
-  if (head) await db.put('heads', storeId, head);
+  if (head || changed.size > 0) await saveChange(storeId, head, changed);
 }
 
 let pw = false; // whether this is a password identity ([S1-2]); set at unlock
@@ -1201,7 +1216,7 @@ $('unlock').addEventListener('submit', async (ev) => {
     halves = undefined;
     $('locked').hidden = true;
     $('open').hidden = false;
-    status('');
+    status(unreadableNote);
     render();
     renderDevices();
     touch();
@@ -1243,11 +1258,9 @@ $('editor').addEventListener('submit', async (ev) => {
   try {
     const rec = store.putItem(editing.id ? unb64(editing.id) : new Uint8Array(), JSON.stringify(item), random);
     const id = JSON.parse(rec).id;
-    await db.put('records', `${storeId}/${id}`, rec);
-    await commit();
+    await commit(new Map([[id, rec]]));
     records.set(id, rec);
     items.set(id, JSON.parse(store.read(rec)));
-    await markDirty(storeId, id);
     closeEditor(false);
     render();
     show(id);
@@ -1267,11 +1280,9 @@ $('delete').addEventListener('click', async (ev) => {
   const { id } = editing;
   try {
     store.removeItem(unb64(id));
-    await commit();
-    await db.del('records', `${storeId}/${id}`);
+    await commit(new Map([[id, null]]));
     records.delete(id);
     items.delete(id);
-    await markDirty(storeId, id);
     closeEditor(false);
     closeDetail();
     render();
@@ -2076,21 +2087,21 @@ $('import-go').addEventListener('click', async () => {
     return;
   }
   let added = 0;
+  const changed = new Map();
   try {
     for (const item of parsed.items) {
       const rec = store.putItem(new Uint8Array(), canonicalString(item), random);
       const id = JSON.parse(rec).id;
-      await db.put('records', `${storeId}/${id}`, rec);
+      changed.set(id, rec);
       records.set(id, rec);
       items.set(id, JSON.parse(store.read(rec)));
-      await markDirty(storeId, id);
       added++;
     }
   } catch (e) {
     status(`Import stopped after ${added} items: ${e.message}`);
   }
   try {
-    await commit();
+    await commit(changed);
   } catch (e) {
     status(`Import could not be saved: ${e.message}`);
     return;

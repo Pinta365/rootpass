@@ -137,7 +137,7 @@ class SyncFlowTest {
         a.sync.addRevocation(a.sid, bId)
         a.records = a.sync.rotate(a.store, listOf(bId), a.records)
         a.commit()
-        a.sync.saveRecords(a.sid, a.records)
+        a.sync.saveRecords(a.sid, a.records, a.store.head())
         assertEquals("pushed", a.sync(account))
         a.sync.finishRevocations(a.api, a.sid)
         assertEquals(2, a.items().size)

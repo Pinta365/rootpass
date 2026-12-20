@@ -567,3 +567,34 @@ fn sources_do_not_mix() {
         Err(Error::Rootcard(rootcard::Error::BadField))
     );
 }
+
+/// [CLI-8]: a merge carries a device approved here since the agreed head onto the other side's head; the carried
+/// device opens the merged head. An id the other view does not list is refused.
+#[test]
+fn carry_device_onto_another_head() {
+    let mut s = setup(b"carry");
+    let mut store = OpenStore::create(&s.account, "S", &s.a, "A", false, None, NOW, &mut s.rng).unwrap();
+    store.put_item(None, &login("x"), &mut s.rng).unwrap();
+    let base = store.commit(&mut s.rng).unwrap().unwrap().clone();
+    // Here: B is approved. There: another view of the base adds an item.
+    store
+        .add_device(&new_device(&s.b, "B"), Some(&s.a.id), NOW + 5, &mut s.rng)
+        .unwrap();
+    store.commit(&mut s.rng).unwrap();
+    let mut there = OpenStore::open(reparse(&base), &s.a).unwrap();
+    there.put_item(None, &login("y"), &mut s.rng).unwrap();
+    there.commit(&mut s.rng).unwrap();
+    let id = rootcard::encoding::base64url_encode(&s.b.id);
+    there.carry_device(&id, store.body(), &mut s.rng).unwrap();
+    let merged = there.commit(&mut s.rng).unwrap().unwrap().clone();
+    let on_b = OpenStore::open(reparse(&merged), &s.b).unwrap();
+    assert_eq!(on_b.body().devices[&id], store.body().devices[&id]);
+    assert_eq!(on_b.body().items.len(), 2);
+    // Reject: a device the other view does not list, and one already there.
+    let other = rootcard::encoding::base64url_encode(&[9u8; 16]);
+    assert_eq!(
+        there.carry_device(&other, store.body(), &mut s.rng),
+        Err(Error::Rootcard(rootcard::Error::BadField))
+    );
+    assert_eq!(there.carry_device(&id, store.body(), &mut s.rng), Err(Error::BadKeys));
+}

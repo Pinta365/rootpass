@@ -403,6 +403,12 @@ impl Store {
         self.with(|s| Ok(s.set_folder(id, &name, &mut random()?).map_err(err)?.to_vec()))
     }
 
+    /// Carry the device `id` over from `from`, another view of this store, as it was added there ([CLI-8]).
+    pub fn carry_device(&self, from: &Store, id: String) -> R<()> {
+        let body = from.with(|s| Ok(s.body().clone()))?;
+        self.with(|s| s.carry_device(&id, &body, &mut random()?).map_err(err))
+    }
+
     /// Remove a folder ([FLD-8]); its items stay. Returns whether it existed.
     pub fn remove_folder(&self, id: Vec<u8>) -> R<bool> {
         let id = arr::<16>(&id)?;

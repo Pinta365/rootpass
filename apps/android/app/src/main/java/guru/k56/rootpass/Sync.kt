@@ -146,11 +146,50 @@ class Sync(private val db: Kv) {
         return out
     }
 
-    fun saveRecords(storeId: String, records: Map<String, String>) {
-        for (k in db.all("records").keys) {
-            if (k.startsWith("$storeId/") && k.removePrefix("$storeId/") !in records) db.del("records", k)
+    /**
+     * Keep a store's new state in one batch (SY5): `records` (all the head lists, or null to leave them as they are),
+     * the head, and the meta that goes with it where given. A process that ends half-way never leaves a head without
+     * its records.
+     */
+    fun keep(
+        storeId: String,
+        records: Map<String, String>?,
+        head: String,
+        base: String? = null,
+        dirty: String? = null,
+        epochs: String? = null,
+    ) {
+        val ops = mutableListOf<Kv.Op>()
+        if (records != null) {
+            for (k in db.all("records").keys) {
+                if (k.startsWith("$storeId/") && k.removePrefix("$storeId/") !in records) ops.add(Kv.Op("records", k, null))
+            }
+            for ((id, r) in records) ops.add(Kv.Op("records", "$storeId/$id", r))
         }
-        for ((id, r) in records) db.put("records", "$storeId/$id", r)
+        if (epochs != null) ops.add(Kv.Op("epochs", storeId, epochs))
+        if (base != null) ops.add(Kv.Op("meta", "base:$storeId", base))
+        if (dirty != null) ops.add(Kv.Op("meta", "dirty:$storeId", dirty))
+        ops.add(Kv.Op("heads", storeId, head))
+        db.batch(ops)
+    }
+
+    /** All the records the head lists, written at once with the head (SY5). */
+    fun saveRecords(storeId: String, records: Map<String, String>, head: String) = keep(storeId, records, head)
+
+    /**
+     * Keep a change made on this device in one batch (SY5): the item records written (`id → record`) or removed
+     * (`id → null`), the new head if there is one, and the changed-item marks for the next sync ([CLI-8]).
+     */
+    fun saveChange(storeId: String, head: String?, changed: Map<String, String?>) {
+        val dirty = db.get("meta", "dirty:$storeId")?.let(::JSONObject) ?: JSONObject()
+        val ops = mutableListOf<Kv.Op>()
+        for ((id, rec) in changed) {
+            ops.add(Kv.Op("records", "$storeId/$id", rec))
+            dirty.put(id, true)
+        }
+        ops.add(Kv.Op("meta", "dirty:$storeId", dirty.toString()))
+        if (head != null) ops.add(Kv.Op("heads", storeId, head))
+        db.batch(ops)
     }
 
     /**
@@ -185,11 +224,9 @@ class Sync(private val db: Kv) {
             db.get("meta", "kit:$storeId") != null
     }
 
-    private fun agreed(storeId: String, head: String, extra: JSONArray? = null) {
-        db.put("epochs", storeId, canon(knownEpochs(storeId, head, extra)))
-        db.put("meta", "base:$storeId", head)
-        db.put("meta", "dirty:$storeId", "{}")
-        db.put("heads", storeId, head)
+    /** Keep a head both sides agreed on, with its records if they changed, in one batch. */
+    private fun agreed(storeId: String, head: String, extra: JSONArray? = null, records: Map<String, String>? = null) {
+        keep(storeId, records, head, base = head, dirty = "{}", epochs = canon(knownEpochs(storeId, head, extra)))
     }
 
     private fun readOr(store: Store, rec: String?): JSONObject? = try {
@@ -330,6 +367,20 @@ class Sync(private val db: Kv) {
                 remoteRecords[r.getString("id")] = canon(r)
                 remoteRevs[r.getString("id")] = "${r.get("epoch")}/${r.get("rev")}"
             }
+            // Records the phone lacks (unlock leaves out one it cannot read: an interrupted write, a damaged disk) are
+            // taken from the server where they match the phone's own head ([HED-11], SY5); nothing else changes.
+            val missing = listed(store).keyList().filter { it !in records }
+            if (missing.isNotEmpty()) {
+                val fixed = records.toMutableMap()
+                for (id in missing) {
+                    val r = remoteRecords[id] ?: continue
+                    if (readOr(store, r) != null) fixed[id] = r
+                }
+                if (fixed.size > records.size) {
+                    records = fixed
+                    keep(storeId, records, local)
+                }
+            }
             if (remoteHead == local) {
                 agreed(storeId, local, remoteEpochs)
                 return Result(records, "current")
@@ -347,8 +398,7 @@ class Sync(private val db: Kv) {
                 // records are checked with a separate view first, so a refused head leaves the open store as it was.
                 val recs = listedRecords(Store.open(remoteHead, device), remoteRecords, records, close = true)
                 store.adopt(remoteHead, device, epochs)
-                saveRecords(storeId, recs)
-                agreed(storeId, remoteHead, remoteEpochs)
+                agreed(storeId, remoteHead, remoteEpochs, recs)
                 return Result(recs, "pulled")
             }
             if (order == "stale") {
@@ -376,7 +426,8 @@ class Sync(private val db: Kv) {
                 throw SyncError(e.code())
             }
             val baseStore = Store.open(base, device)
-            val baseItems = listed(baseStore)
+            val baseBody = JSONObject(baseStore.body())
+            val baseItems = baseBody.getJSONObject("items")
             baseStore.erase()
             baseStore.destroy()
             val dirty = db.get("meta", "dirty:$storeId")?.let(::JSONObject) ?: JSONObject()
@@ -416,14 +467,39 @@ class Sync(private val db: Kv) {
                     recs.remove(id)
                 }
             }
+            // Store-level changes made here since the agreed head are made again on top ([CLI-8]): a device approved
+            // here, and a folder added, renamed or removed here where the server's side left it as it was (the
+            // server's wins when both changed it, as on a tie).
+            val pendingRevoke = pendingRevocations(storeId)
+            val localBody = JSONObject(store.body())
+            val freshBody = JSONObject(fresh.body())
+            val baseDevices = baseBody.getJSONObject("devices")
+            val freshDevices = freshBody.getJSONObject("devices")
+            for (id in localBody.getJSONObject("devices").keyList()) {
+                if (!baseDevices.has(id) && !freshDevices.has(id) && id !in pendingRevoke) fresh.carryDevice(store, id)
+            }
+            fun folder(body: JSONObject, id: String): String? =
+                body.optJSONObject("folders")?.optJSONObject(id)?.optString("name")
+            val folderIds = (localBody.optJSONObject("folders")?.keyList().orEmpty() +
+                baseBody.optJSONObject("folders")?.keyList().orEmpty()).toSet()
+            for (id in folderIds) {
+                val mine = folder(localBody, id)
+                if (mine == folder(baseBody, id) || folder(freshBody, id) != folder(baseBody, id)) continue
+                if (mine == null) fresh.removeFolder(unb64(id)) else fresh.setFolder(unb64(id), mine)
+            }
             var head = fresh.commit() ?: remoteHead
             val listedNow = listed(fresh)
             recs.keys.retainAll { listedNow.has(it) }
-            // A revocation or a new kit made here is made again on top of the server's head ([ROT-1], [KIT-4]).
+            // A revocation, a new kit or a new store key made here is made again on top of the server's head ([ROT-1],
+            // [KIT-4], [ROT-3]); a rotation there since the agreed head already gave the store a key the old one
+            // does not open.
             val devices = JSONObject(fresh.body()).getJSONObject("devices")
-            val revoke = pendingRevocations(storeId).filter { devices.has(it) }
+            val revoke = pendingRevoke.filter { devices.has(it) }
             val kitBox = db.get("meta", "kit:$storeId")?.let(::unb64)?.takeUnless { fresh.hasKit(it) }
-            if (revoke.isNotEmpty() || kitBox != null) {
+            val baseEpoch = JSONObject(base).getLong("epoch")
+            val rotatedHere = JSONObject(local).getLong("epoch") > baseEpoch &&
+                JSONObject(remoteHead).getLong("epoch") == baseEpoch
+            if (revoke.isNotEmpty() || kitBox != null || rotatedHere) {
                 val rotated = rotate(fresh, revoke, recs)
                 if (kitBox != null) fresh.setKit(kitBox, now())
                 recs.clear()
@@ -437,14 +513,10 @@ class Sync(private val db: Kv) {
             records = recs
             if (head != remoteHead && push(head, recs, remoteRevs) != "ok") {
                 // Someone wrote in between: keep the rebased state locally and go again.
-                saveRecords(storeId, recs)
-                db.put("epochs", storeId, canon(knownEpochs(storeId, head, remoteEpochs)))
-                db.put("heads", storeId, head)
-                db.put("meta", "base:$storeId", remoteHead)
+                keep(storeId, recs, head, base = remoteHead, epochs = canon(knownEpochs(storeId, head, remoteEpochs)))
                 return@repeat
             }
-            saveRecords(storeId, recs)
-            agreed(storeId, head, remoteEpochs)
+            agreed(storeId, head, remoteEpochs, recs)
             return Result(recs, "merged")
         }
         throw SyncError("busy")
@@ -454,7 +526,8 @@ class Sync(private val db: Kv) {
     fun storeReply(store: Store, storeId: String, records: Map<String, String>): JSONObject {
         val head = store.head()
         val recs = JSONArray()
-        for (id in listed(store).keyList()) recs.put(JSONObject(records[id] ?: throw SyncError("incomplete")))
+        // A record this device could not read is left out; the peer keeps its own ([HED-11]).
+        for (id in listed(store).keyList()) records[id]?.let { recs.put(JSONObject(it)) }
         return JSONObject().put("head", JSONObject(head)).put("epochs", knownEpochs(storeId, head)).put("records", recs)
     }
 
@@ -504,8 +577,7 @@ class Sync(private val db: Kv) {
         // Check the records with a separate view first ([HED-11]).
         val recs = listedRecords(Store.open(head, device), given, records, close = true)
         store.adopt(head, device, epochs)
-        saveRecords(storeId, recs)
-        agreed(storeId, head, JSONArray(epochs))
+        agreed(storeId, head, JSONArray(epochs), recs)
         return recs to reply
     }
 }
