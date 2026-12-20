@@ -9,6 +9,7 @@ import { REASONS, REENTRY_DAYS, passwordReason } from './instance.js';
 import { S1_ERRORS, isPassword, kitSheet, secretName, typedR } from './s1.js';
 import { generatePassword } from './generator.js';
 import { ASKS, IDLE_MS, answer } from './answer.js';
+import { CLIPBOARD_MS } from './clipboard.js';
 import { SAVE_WAIT_MS, savePlan } from './autofill.js';
 import {
   TYPES, buildItem, inFilter, compare, datesText, customFields, urlLines, isConflict, matches, moveTo, noteIsSecret,
@@ -30,7 +31,6 @@ const status = (t) => {
   $('status').classList.toggle('error', ERROR.test(t));
 };
 const now = () => Math.floor(Date.now() / 1000);
-const CLIPBOARD_MS = 30_000;
 
 let core;
 let device;
@@ -147,9 +147,14 @@ function touch() {
 
 async function copy(value) {
   await navigator.clipboard.writeText(value ?? '');
-  status('Copied. The clipboard is cleared in 30 seconds.');
   clearTimeout(clipboardTimer);
-  clipboardTimer = setTimeout(() => navigator.clipboard.writeText('').catch(() => {}), CLIPBOARD_MS); // [CLI-4]
+  // [CLI-4]: the keeper clears it, since this page cannot without focus or once closed. This page's own timer is only
+  // the fallback for a browser where the keeper does not start.
+  const kept = await keeper({ kind: 'clear-clipboard' }) === true
+    || (await chrome.runtime.sendMessage({ to: 'background', kind: 'keeper' }).catch(() => false)
+      && await keeper({ kind: 'clear-clipboard' }) === true);
+  if (!kept) clipboardTimer = setTimeout(() => navigator.clipboard.writeText('').catch(() => {}), CLIPBOARD_MS);
+  status('Copied. The clipboard is cleared in 30 seconds.');
 }
 
 const button = (text, onClick, cls) => {

@@ -1,5 +1,5 @@
 // Service worker. It holds no secrets. It opens the keeper, an offscreen document that keeps this device unlocked for
-// the popup after the vault page closes ([CLI-3], [CLI-5]), and locks every page when the screen locks.
+// the popup after the vault page closes ([CLI-3], [CLI-5]) and clears the clipboard ([CLI-4]), and locks every page when the screen locks.
 const KEEPER = 'src/keeper.html';
 
 async function keeperOpen() {
@@ -8,8 +8,8 @@ async function keeperOpen() {
   if (open.length > 0) return;
   await chrome.offscreen.createDocument({
     url: KEEPER,
-    reasons: ['LOCAL_STORAGE'],
-    justification: 'Keeps the unlocked password store in memory for autofill until it locks.',
+    reasons: ['LOCAL_STORAGE', 'CLIPBOARD'],
+    justification: 'Keeps the unlocked password store in memory for autofill until it locks, and clears copied passwords from the clipboard.',
   }).catch((e) => {
     if (!/single offscreen/i.test(e.message)) throw e;
   });

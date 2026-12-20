@@ -148,7 +148,7 @@ try {
     const named = await a.evaluate(tabA, "[...document.querySelectorAll('.secret-name')].every((e) => e.textContent === 'master password')");
     check('the vault asks for the master password, not a rootcard password', named === true, String(named));
     await a.evaluate(tabA, `(() => { document.getElementById('new').click(); const f = document.getElementById('editor');
-      f.elements.title.value = 'Example'; f.requestSubmit(); })()`);
+      f.elements.title.value = 'Example'; f.elements.password.value = 'clipboard secret 1'; f.requestSubmit(); })()`);
     await a.waitFor(tabA, "document.querySelectorAll('#items li button.link').length");
 
     // [EXP-3], [PW-4]: the typed master password is checked against the open store.
@@ -178,6 +178,39 @@ try {
     const again = await a.waitFor(tabA, "!document.getElementById('open').hidden && 'open'", 30000);
     const at = await a.evaluate(tabA, "import('./db.js').then((d) => d.get('meta', 'rootcard')).then((c) => c.at)");
     check('the right master password unlocks and is remembered as typed', again === 'open' && at > 0, `${again} ${at} ${await text(a, tabA)}`);
+
+    // [CLI-4]: a copied password is cleared after 30 seconds, also when the vault page has lost focus to the site (the
+    // usual case: copy, switch, paste) and when it has closed. Another extension page reads the clipboard.
+    {
+      await a.send('Browser.grantPermissions', { origin: `chrome-extension://${idA}`, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
+      const copyPassword = async () => {
+        await a.evaluate(tabA, "document.getElementById('status').textContent = ''; document.querySelector('#items li button[title=\"Copy password\"]').click()");
+        await a.waitFor(tabA, "document.getElementById('status').textContent.startsWith('Copied') && 'y'", 10000);
+      };
+      const other = await a.page(`chrome-extension://${idA}/src/prf-check.html`);
+      const clipboard = async () => {
+        await a.send('Page.bringToFront', {}, other);
+        return a.evaluate(other, "navigator.clipboard.readText().catch((e) => 'error ' + e.message)");
+      };
+      await a.send('Page.bringToFront', {}, tabA);
+      await copyPassword();
+      const copied = await clipboard();
+      await sleep(31_000);
+      const after = await clipboard();
+      check('the clipboard is cleared while the vault page is in the background', copied === 'clipboard secret 1' && after === '', `${copied === 'clipboard secret 1'} ${JSON.stringify(after)}`);
+      await a.send('Page.bringToFront', {}, tabA);
+      await copyPassword();
+      const again = await clipboard();
+      await a.send('Page.navigate', { url: 'about:blank' }, tabA);
+      await sleep(31_000);
+      const closed = await clipboard();
+      check('the clipboard is cleared after the vault page closes', again === 'clipboard secret 1' && closed === '', `${again === 'clipboard secret 1'} ${JSON.stringify(closed)}`);
+      await a.send('Target.closeTarget', { targetId: (await a.send('Target.getTargets')).targetInfos.find((t) => t.url.endsWith('prf-check.html')).targetId });
+      await a.send('Page.navigate', { url: `chrome-extension://${idA}/src/vault.html` }, tabA);
+      await sleep(1500);
+      await a.evaluate(tabA, "document.getElementById('unlock').requestSubmit()");
+      await a.waitFor(tabA, "!document.getElementById('open').hidden && 'open'", 30000);
+    }
 
     const pwServer = process.env.ROOTPASS_TEST_PW_SERVER;
     if (!pwServer) {
