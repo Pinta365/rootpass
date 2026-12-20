@@ -667,8 +667,9 @@ needs a device test.
 *Status: partly fixed* ([#67](https://github.com/rootcard/rootpass/issues/67)). A trusted browser is no longer
 matched through Digital Asset Links (with A3); the kit code field uses a password keyboard type, shown in the clear;
 the save screen names the package beside the app's label; `signIn` compares the log's account with the lookup's; new
-Keystore keys require an unlocked device, and any `ProviderException` from StrongBox falls back. Open: the any-login
-picker in a browser without an origin, and minified, non-debuggable builds.
+Keystore keys require an unlocked device, and any `ProviderException` from StrongBox falls back; in a browser
+without an origin the picker checks no asset links, warns that the page is unknown and marks every login "not
+verified for this page". Open: minified, non-debuggable builds.
 
 ## Checked and found sound
 

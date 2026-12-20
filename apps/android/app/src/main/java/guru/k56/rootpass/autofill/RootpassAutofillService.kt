@@ -122,6 +122,7 @@ class RootpassAutofillService : AutofillService() {
             val intent = Intent(context, AutofillActivity::class.java)
                 .putExtra(AutofillActivity.EXTRA_TARGET_PACKAGE, target.packageName)
                 .putExtra(AutofillActivity.EXTRA_ORIGIN, target.webOrigin)
+                .putExtra(AutofillActivity.EXTRA_BROWSER, target.browser)
                 .putExtra(AutofillActivity.EXTRA_KINDS, target.fields.keys.map { it.name }.toTypedArray())
                 .putParcelableArrayListExtra(AutofillActivity.EXTRA_IDS, ArrayList(target.fields.values))
                 .putExtra(AutofillActivity.EXTRA_ITEM, item)
