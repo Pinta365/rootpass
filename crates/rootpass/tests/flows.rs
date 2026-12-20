@@ -332,6 +332,63 @@ fn kit_replacement() {
     assert_eq!(again.rotate(&[], &records, &mut s.rng).err(), Some(Error::Stale));
 }
 
+/// [KIT-4], [CLI-8], [HED-12]: a kit replaced here is carried onto another head from this device's own body, with no
+/// kit box kept outside it; the carried kit opens the merged head after its rotation.
+#[test]
+fn carry_kit_onto_another_head() {
+    let mut s = setup(b"carry-kit");
+    let old = kit::generate(&mut s.rng);
+    let old_box = kit::kit_box(&old, &s.r, &s.account);
+    let mut store = OpenStore::create(&s.account, "S", &s.a, "A", false, Some(old_box), NOW, &mut s.rng).unwrap();
+    let rec = store.put_item(None, &login("x"), &mut s.rng).unwrap();
+    let base = store.commit(&mut s.rng).unwrap().unwrap().clone();
+    // Here: a new kit with a rotation. There: another view of the base adds an item.
+    let new = kit::generate(&mut s.rng);
+    let new_box = kit::kit_box(&new, &s.r, &s.account);
+    store.rotate(&[], std::slice::from_ref(&rec), &mut s.rng).unwrap();
+    store.set_kit(&new_box, NOW + 5, &mut s.rng).unwrap();
+    store.commit(&mut s.rng).unwrap();
+    let mut there = OpenStore::open(reparse(&base), &s.a).unwrap();
+    let rec2 = there.put_item(None, &login("y"), &mut s.rng).unwrap();
+    there.commit(&mut s.rng).unwrap();
+    let records = there.rotate(&[], &[rec, rec2], &mut s.rng).unwrap();
+    assert!(there.carry_kit(store.body(), &mut s.rng).unwrap());
+    let merged = there.commit(&mut s.rng).unwrap().unwrap().clone();
+    assert_eq!(there.body().kit, Some((new_box, NOW + 5)));
+    // The new kit opens the merged head and reads its items; the old one does not.
+    let by_new = OpenStore::open_with_kit(reparse(&merged), &kit::kit_secret(&new, &s.r, &s.account)).unwrap();
+    assert_eq!(by_new.read(&records[1]).unwrap(), login("y"));
+    assert!(OpenStore::open_with_kit(reparse(&merged), &kit::kit_secret(&old, &s.r, &s.account)).is_err());
+    // Nothing to carry: the same kit again, or a view without a kit.
+    assert!(!there.carry_kit(store.body(), &mut s.rng).unwrap());
+    let plain = OpenStore::create(&s.account, "P", &s.a, "A", false, None, NOW, &mut s.rng).unwrap();
+    assert!(!there.carry_kit(plain.body(), &mut s.rng).unwrap());
+    assert_eq!(there.body().kit, Some((new_box, NOW + 5)));
+}
+
+/// [HED-3], [CLI-8]: adopting as a separate view leaves the store usable when the newer head is refused.
+#[test]
+fn adopted_keeps_the_store_on_refusal() {
+    let mut s = setup(b"adopted");
+    let mut store = OpenStore::create(&s.account, "S", &s.a, "A", false, None, NOW, &mut s.rng).unwrap();
+    store.put_item(None, &login("x"), &mut s.rng).unwrap();
+    let h1 = store.commit(&mut s.rng).unwrap().unwrap().clone();
+    let mut ahead = OpenStore::open(reparse(&h1), &s.a).unwrap();
+    ahead.put_item(None, &login("y"), &mut s.rng).unwrap();
+    let h2 = ahead.commit(&mut s.rng).unwrap().unwrap().clone();
+    // Reject: a head that does not verify; the store still stands at its own head and takes changes.
+    let mut forged = h2.clone();
+    forged.sig[0] ^= 1;
+    assert!(store.adopted(forged, &s.a, &[]).is_err());
+    assert_eq!(store.head(), &h1);
+    // Accept: the newer head as a new view.
+    let next = store.adopted(reparse(&h2), &s.a, &[]).unwrap();
+    assert_eq!(next.head(), &h2);
+    assert_eq!(next.body().items.len(), 2);
+    store.put_item(None, &login("z"), &mut s.rng).unwrap();
+    assert!(store.commit(&mut s.rng).unwrap().is_some());
+}
+
 /// [FLD-8]: folders live in the body; added, renamed, removed, and limited.
 #[test]
 fn folders() {
