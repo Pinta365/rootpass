@@ -195,7 +195,7 @@ private fun Picker(pkg: String, origin: String?, browser: Boolean, types: List<S
             browser -> Banner("$pkg did not tell which page this is, or the page holds frames of other sites. No login is verified for it: check the address bar before you pick one.", Tone.WARNING)
             verified == null -> Banner("Checking which websites $pkg belongs to…")
             bound.isNotEmpty() -> Banner("The app $pkg is verified for ${bound.joinToString { it.removePrefix("https://") }}. Logins for that site are listed first.")
-            else -> Banner("Into the app $pkg, which is not verified for any website. Check that this is the app you expect before you pick a login.", Tone.WARNING)
+            else -> Banner("Into the app $pkg, which is not verified for any website. Check that this is the app you expect before you pick an item.", Tone.WARNING)
         }
         Field("Search", q, { q = it }, last = true)
         LazyColumn {
