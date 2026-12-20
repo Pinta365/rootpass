@@ -32,6 +32,8 @@ Environment=ROOTPASSD_TRUST_PROXY=1
 #Environment=ROOTPASSD_PASSWORD_ACCOUNTS=1
 #Environment=ROOTPASSD_MAX_STORES=16
 #Environment=ROOTPASSD_MAX_MIB=64
+# Sign-in requests per client address and minute ([SRV-10]); the default.
+#Environment=ROOTPASSD_RATE_LIMIT=30
 # Optional, for direct sync between networks ([SRV-18]): STUN and TURN servers as a JSON array.
 #Environment=ROOTPASSD_ICE=[{"urls":"stun:turn.example.com:3478"},{"urls":"turn:turn.example.com:3478","username":"rootpass","credential":"…"}]
 ExecStart=/usr/local/bin/rootpassd

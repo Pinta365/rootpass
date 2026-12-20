@@ -67,6 +67,8 @@ pub struct Config {
     pub ice: Vec<Value>,
     /// Whether password identities may be created here ([SRV-20]). Off unless the operator turns it on.
     pub password_accounts: bool,
+    /// Sign-in requests per address per [`RATE_WINDOW`] ([SRV-10]); [`RATE_LIMIT`] unless the operator sets another.
+    pub rate_limit: u32,
 }
 
 impl Config {
@@ -79,6 +81,7 @@ impl Config {
             max_bytes: 64 * 1024 * 1024,
             ice: Vec::new(),
             password_accounts: false,
+            rate_limit: RATE_LIMIT,
         }
     }
 }
@@ -237,7 +240,7 @@ impl Server {
             *e = (window, 0);
         }
         e.1 += 1;
-        if e.1 > RATE_LIMIT {
+        if e.1 > self.config.rate_limit {
             return Err(ApiError::new(429, "rate_limited"));
         }
         Ok(())

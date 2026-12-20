@@ -199,29 +199,73 @@ jobs:
         run: |
           cargo build -p rootpass-ffi -p rootpass-server --release
           cargo run -q -p rootpass-ffi --example test_identity > "$RUNNER_TEMP/identity.json"
-          ROOTPASSD_PORT=8799 ROOTPASSD_PASSWORD_ACCOUNTS=1 target/release/rootpassd > "$RUNNER_TEMP/rootpassd.log" 2>&1 &
+          ROOTPASSD_PORT=8799 ROOTPASSD_PASSWORD_ACCOUNTS=1 ROOTPASSD_RATE_LIMIT=1000 target/release/rootpassd > "$RUNNER_TEMP/rootpassd.log" 2>&1 &
           echo "ROOTPASS_TEST_SERVER=http://127.0.0.1:8799" >> "$GITHUB_ENV"
           echo "ROOTPASS_TEST_IDENTITY=$RUNNER_TEMP/identity.json" >> "$GITHUB_ENV"
-      - name: Signing key (optional secret, docs/ANDROID.md)
-        env:
-          KEYSTORE_B64: ${{ secrets.ROOTPASS_ANDROID_KEYSTORE }}
-        run: |
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/rootpass.jks"
-            echo "ROOTPASS_KEYSTORE=$RUNNER_TEMP/rootpass.jks" >> "$GITHUB_ENV"
-          fi
       - name: Resolve the Gradle plugins (retried; the plugin portal fails now and then)
         working-directory: apps/android
         run: for i in 1 2 3; do ./gradlew -q help && exit 0; sleep 20; done; exit 1
+      # Unsigned by any key of the project: no secret is given to a job that runs on pull requests (review CI1). The
+      # debug APK carries the runner's own debug key.
       - name: Unit tests, lint and the debug APK
         working-directory: apps/android
         env:
-          ROOTPASS_KEYSTORE_PASSWORD: ${{ secrets.ROOTPASS_ANDROID_KEYSTORE_PASSWORD }}
-          ROOTPASS_KEY_ALIAS: ${{ secrets.ROOTPASS_ANDROID_KEY_ALIAS }}
           ROOTPASS_VERSION_CODE: ${{ github.run_number }}
         run: ./gradlew testDebugUnitTest lintDebug assembleDebug
-      - name: Signed release bundle for Play (only with the signing key)
-        if: env.ROOTPASS_KEYSTORE != ''
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rootpass-android-debug
+          path: apps/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
+
+  # The signed release build (review CI1): only on main, and in the environment `android-signing`, which holds the
+  # signing secrets and admits only main (docs/ANDROID.md). A pull request never reaches this job or the secrets.
+  android-release:
+    name: Android release build, signed (main only)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: android
+    environment: android-signing
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android, x86_64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      # Gradle's dependencies and wrapper (no build cache is on), keyed on the build files.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-android-${{ hashFiles('apps/android/**/*.gradle.kts', 'apps/android/gradle/libs.versions.toml', 'apps/android/gradle/wrapper/gradle-wrapper.properties') }}
+      - name: Android SDK packages and cargo-ndk
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;37.0.0" "ndk;30.0.16248370" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
+          cargo install cargo-ndk --version 4.1.2 --locked
+      - name: Build the core for Android and its Kotlin binding
+        working-directory: apps/android
+        run: sh scripts/build-rust.sh
+      - name: Signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.ROOTPASS_ANDROID_KEYSTORE }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then echo "The environment android-signing has no ROOTPASS_ANDROID_KEYSTORE"; exit 1; fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/rootpass.jks"
+          echo "ROOTPASS_KEYSTORE=$RUNNER_TEMP/rootpass.jks" >> "$GITHUB_ENV"
+      - name: Resolve the Gradle plugins (retried; the plugin portal fails now and then)
+        working-directory: apps/android
+        run: for i in 1 2 3; do ./gradlew -q help && exit 0; sleep 20; done; exit 1
+      - name: Signed release bundle and APK
         working-directory: apps/android
         env:
           ROOTPASS_KEYSTORE_PASSWORD: ${{ secrets.ROOTPASS_ANDROID_KEYSTORE_PASSWORD }}
@@ -235,12 +279,6 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/rootpass.jks"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: rootpass-android-debug
-          path: apps/android/app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 30
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: env.ROOTPASS_KEYSTORE != ''
         with:
           name: rootpass-android-release
           path: |

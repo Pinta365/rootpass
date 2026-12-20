@@ -276,7 +276,7 @@ these exceptions:
 | T-P8: the enrollment code defends against the server | It is also, for ten minutes, a second half: whoever holds the first half and sees the code can enroll a device of their own | C2 |
 | G-P7, T-P10, AR-P2: a revoked device can race the rotation at the server | With the server's help it can also keep a device that has not seen the rotation writing under a key it reads, until that device meets the real head | C1 |
 | T-P20: cards and identities only on https | The Android app offers cards and identities to any app | A4 |
-| AR-P8: a compromised developer or store account | The Android signing key is also readable by every CI run of a branch in the repository | CI1 |
+| AR-P8: a compromised developer or store account | The Android signing key is also readable by every CI run of a branch in the repository, until its secrets are moved from the repository into the environment `android-signing` limited to main (docs/ANDROID.md); CI itself signs only on main since #63 | CI1 |
 
 The findings that touch no statement here (limits, hardening of `rootpassd`, the bindings' random source, spec
 wording) are in the review only. The issues that track the hardening work are #63 to #67.

@@ -12,6 +12,8 @@
 //!   ([SRV-18]); without it devices find each other only on the same network
 //! - `ROOTPASSD_MAX_STORES`, `ROOTPASSD_MAX_MIB`: the quotas per identity, stores and MiB of heads and records
 //!   (default 16 and 64) ([SRV-10])
+//! - `ROOTPASSD_RATE_LIMIT`: sign-in requests per client address and minute (default 30) ([SRV-10]); a test server
+//!   that many tests reach from one address sets it higher
 //! - `ROOTPASSD_TRUST_PROXY=1`: take the client address from `X-Forwarded-For`, its last element, the one your proxy
 //!   added (only behind your own proxy)
 //!
@@ -284,6 +286,9 @@ fn main() {
     if let Ok(ice) = std::env::var("ROOTPASSD_ICE") {
         config.ice =
             parse_ice(&ice).unwrap_or_else(|| fail("ROOTPASSD_ICE must be a JSON array of objects with \"urls\""));
+    }
+    if let Some(n) = limit("ROOTPASSD_RATE_LIMIT") {
+        config.rate_limit = u32::try_from(n).unwrap_or_else(|_| fail("ROOTPASSD_RATE_LIMIT is too large"));
     }
     if let Some(n) = limit("ROOTPASSD_MAX_STORES") {
         config.max_stores = n;
