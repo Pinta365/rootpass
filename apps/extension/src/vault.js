@@ -227,6 +227,7 @@ async function reopenStore(e) {
 }
 
 let unreadableNote = '';
+let unlockNote = ''; // what unlock has to say once the vault is open
 
 function decryptAll() {
   const body = JSON.parse(store.body());
@@ -1160,9 +1161,16 @@ async function confirmDevice(reason) {
     if (s.home !== identity.home) await db.put('meta', 'identity', { ...identity, home: s.home });
     const cfg = await db.get('meta', 'sync');
     if (cfg?.registered && (reason === 'instance' || reason === 'fork')) {
+      // A server that refuses now (busy, offline) does not keep the vault shut: it holds only ciphertext, and the
+      // next sync that the server refuses asks for the rootcard password to register again.
       const reg = server(cfg.url);
-      await reg.register(s, device);
-      api = reg;
+      try {
+        await reg.register(s, device);
+        api = reg;
+      } catch (e) {
+        if (!(e instanceof SyncError) && e.name !== 'TypeError') throw e;
+        unlockNote = `The sync server did not take this device back yet (${e.code ?? e.message}). Sync again later.`;
+      }
     }
   } finally {
     await s.close().catch(() => {});
@@ -1216,7 +1224,8 @@ $('unlock').addEventListener('submit', async (ev) => {
     halves = undefined;
     $('locked').hidden = true;
     $('open').hidden = false;
-    status(unreadableNote);
+    status([unreadableNote, unlockNote].filter(Boolean).join(' '));
+    unlockNote = '';
     render();
     renderDevices();
     touch();

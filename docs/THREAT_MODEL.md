@@ -272,7 +272,11 @@ these exceptions:
 
 | Stated here | What the review found | Finding |
 |---|---|---|
+<<<<<<< HEAD
 | AR-P20, [EXP-2]: the export file is the backup when there is no server copy, or when the server fails | A server can move an Android phone from direct mode back to copy mode (#79) | E5 |
+=======
+| G-P3, T-P5: a device keeps what it has when the server misbehaves; [CLI-8]: no edit is lost | A merge drops store-level changes; an interrupted write can leave a store that does not unlock | SY4, SY5 |
+>>>>>>> origin/main
 | T-P18: an attacker with many addresses can slow sign-ins down | One address that knows the account id can stop new sign-ins for an identity; a session token can remove every device of a password identity | S1, S2 |
 | T-P8: the enrollment code defends against the server | It is also, for ten minutes, a second half: whoever holds the first half and sees the code can enroll a device of their own | C2 |
 | G-P7, T-P10, AR-P2: a revoked device can race the rotation at the server | With the server's help it can also keep a device that has not seen the rotation writing under a key it reads, until that device meets the real head | C1 |
