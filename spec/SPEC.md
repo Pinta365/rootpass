@@ -910,6 +910,7 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   | Enrollment code lifetime | 10 min |
   | Server challenge lifetime | 60 s |
   | Import file | 64 MiB |
+  | A response a client reads from the server or the home | 64 MiB → `too_large` |
 
 ---
 
