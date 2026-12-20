@@ -43,6 +43,10 @@ Run them before every commit. CI runs them too.
    A spec rule that changes updates THREAT_MODEL.md if a threat or mitigation changes; work that finishes an issue
    closes it (`Closes #n`) with the rule ids; new open work becomes a labelled issue, never a roadmap file; a review
    finding not fixed now becomes a `security` issue and goes into THREAT_MODEL.md.
+   The user site [rootpass.56k.guru](https://rootpass.56k.guru) ([hexagon/rootpass-site](https://github.com/hexagon/rootpass-site))
+   explains rootpass for users and links here; it holds no copy of the spec, threat model, decisions, feature matrix
+   or deployment guide, and this repository wins where they differ. The site follows this repository by its own sync
+   (its AGENTS.md); a change here does not edit the site in the same commit.
 8. **Dependencies:** new crates need a reason in the PR and must pass `cargo deny`. CI actions are pinned to full
    commit SHAs with the tag in a comment.
 9. **Language:** code, comments, docs and commits in English. `rustfmt` with `max_width = 120`.
