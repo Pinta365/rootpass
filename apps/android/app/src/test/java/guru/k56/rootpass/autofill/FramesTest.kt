@@ -108,4 +108,13 @@ class FramesTest {
         assertEquals(loginsOnly, browserKinds(fields, null))
         assertEquals(emptyMap<Kind, Int>(), browserKinds(mapOf(Kind.CC_NUMBER to 3), "http://a.example"))
     }
+
+    @Test
+    fun cardsAndIdentitiesInAnAppOnlyThroughThePicker() {
+        // [CLI-9], review A4: a page with a known origin is offered every type by name; an app only logins.
+        val all = listOf("login", "card", "identity")
+        assertEquals(all, suggestedTypes(all, "https://a.example"))
+        assertEquals(listOf("login"), suggestedTypes(all, null))
+        assertEquals(emptyList<String>(), suggestedTypes(listOf("card", "identity"), null))
+    }
 }

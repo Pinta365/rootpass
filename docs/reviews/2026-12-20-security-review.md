@@ -96,7 +96,7 @@ Severity is judged against the threat model, not against a generic scale:
 | E4 | low | extension | "Visible" looks at the field's own style only | fixed ([#66](https://github.com/rootcard/rootpass/issues/66)) |
 | E5 | low | extension | The server can move an identity from direct mode back to copy mode unnoticed | fixed ([#66](https://github.com/rootcard/rootpass/issues/66), Android [#79](https://github.com/rootcard/rootpass/issues/79)) |
 | E6 | low | extension | A captured login waits in session storage with no deadline of its own | fixed ([#66](https://github.com/rootcard/rootpass/issues/66)) |
-| A4 | low | Android | Cards and identities are offered to any app and on http pages | partly fixed ([#67](https://github.com/rootcard/rootpass/issues/67)) |
+| A4 | low | Android | Cards and identities are offered to any app and on http pages | fixed ([#67](https://github.com/rootcard/rootpass/issues/67)) |
 | A5 | low | Android | The confirmation screens have no protection against overlays | fixed ([#67](https://github.com/rootcard/rootpass/issues/67)) |
 | A6 | low | Android | Responses from the server and the home have no size limit | fixed ([#67](https://github.com/rootcard/rootpass/issues/67)) |
 | A7 | low | Android | An asset-links cache key can exceed the file-name limit and end the process | fixed ([#67](https://github.com/rootcard/rootpass/issues/67)) |
@@ -680,8 +680,13 @@ the group of the focused field.
 
 *Status: partly fixed* ([#67](https://github.com/rootcard/rootpass/issues/67)). In a trusted browser cards and
 identities are offered and filled only on a known `https` page, and only in its own document (A3); `browserKinds`,
-`FramesTest.cardsAndIdentitiesOnlyOnHttps`. Other apps are still offered them for any marked field, and one tap
-still fills every field of the type: that part stays open.
+`FramesTest.cardsAndIdentitiesOnlyOnHttps`.
+
+*Status: fixed* ([#67](https://github.com/rootcard/rootpass/issues/67), [CLI-9]). In any other app cards and
+identities are no longer suggested by name: the user picks them in rootpass's own screen, which names the receiving
+app's package and warns when the app is not verified for a website (`suggestedTypes`,
+`FramesTest.cardsAndIdentitiesInAnAppOnlyThroughThePicker`). The pick still fills every marked field of that item's
+type, which is what the user chose for that app.
 
 #### A5. The confirmation screens have no protection against overlays (low)
 

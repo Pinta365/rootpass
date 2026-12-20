@@ -971,7 +971,8 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   names the receiving app's package and says whether the login is verified for it. Cards and identities are filled only into fields the app or page marks for that kind
   (Android autofill hints, the HTML tokens of [CLI-10]) or whose id, name or hint names it, after the user picks the
   item. In a trusted browser they are offered and filled only on a page whose origin is known and `https`, and only
-  in its own document, as [CLI-10] asks of the extension. One-time codes ([TOT-2]) are filled like the login they belong to. Suggestions show titles and the username,
+  in its own document, as [CLI-10] asks of the extension. In any other app they are never suggested by name: the user
+  picks them in rootpass's own screen, which names the receiving app's package. One-time codes ([TOT-2]) are filled like the login they belong to. Suggestions show titles and the username,
   cardholder or name, never a secret. When a login that has a one-time code is filled into a screen without a code
   field, the current code is put on the clipboard as a sensitive clip that is cleared after 30 seconds. The app offers
   to save a login typed into a form with a password field (Android `SaveInfo`); after the system asks, rootpass's own

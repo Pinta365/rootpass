@@ -74,7 +74,7 @@ Legend: ✓ done · `#n` missing, tracked in that issue · n/a not relevant, wit
 |---|---|---|---|
 | Fill logins after a user action, only on a matching origin | [CLI-5], [ITM-4] | ✓ popup and keyboard shortcut | ✓ Autofill Service ([CLI-9]) |
 | Fill one-time codes into a code field | [TOT-2] | ✓ | ✓ (or to the clipboard when the screen has no code field) |
-| Fill cards and identities into marked fields | [CLI-10], [CLI-9] | ✓ | ✓ |
+| Fill cards and identities into marked fields | [CLI-10], [CLI-9] | ✓ | ✓ (in an app only from rootpass's own picker, which names the app) |
 | Fill logins in other apps, verified by Digital Asset Links | [CLI-9] | n/a (a browser has no other apps) | ✓ |
 | Save or update a login typed into a page or app, confirmed in rootpass's own screen | [CLI-11], [CLI-9] | ✓ Save login in the popup | ✓ Android save prompt |
 | Inline suggestions in a page's login fields | | #44 | n/a (the system shows suggestions) |
