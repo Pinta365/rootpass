@@ -57,7 +57,9 @@ phone's rootpass data. Builds signed with one stable key (below) update in place
 ## Signing
 
 Every build is signed. Without a key of its own, Gradle signs debug builds with the machine's debug key, which differs
-on every CI runner. To give all builds one key:
+on every CI runner. CI signs only the release build on main with the project's key, so install the release APK
+(`rootpass-X.Y.Z.apk` or the CI artifact `rootpass-android-release`) to update in place; a debug APK from CI is for a
+quick test only. To set the key up:
 
 1. **Create the key** once, on a computer you trust, and keep a backup offline (losing it means a fresh install on every
    phone):
@@ -69,12 +71,19 @@ on every CI runner. To give all builds one key:
 
    PKCS12 uses one password for the store and the key. RSA 4096 because Google Play App Signing takes RSA keys;
    10 000 days is past Play's minimum validity.
-2. **Add it to CI** as repository secrets (Settings → Secrets and variables → Actions):
-   - `ROOTPASS_ANDROID_KEYSTORE`: `base64 -w0 rootpass.jks`
-   - `ROOTPASS_ANDROID_KEYSTORE_PASSWORD`: the password
-   - `ROOTPASS_ANDROID_KEY_ALIAS`: `rootpass`
+2. **Add it to CI** as secrets of the environment `android-signing`, never as repository secrets: a repository secret
+   is readable by any workflow run of any branch in the repository, a pull request's included, while an environment
+   secret is given only to a job the environment admits (review CI1). In Settings → Environments → `android-signing`
+   (the first run on main creates it; or *New environment*):
+   - *Deployment branches and tags*: *Selected branches and tags*, with the one rule `main`.
+   - *Environment secrets*:
+     - `ROOTPASS_ANDROID_KEYSTORE`: `base64 -w0 rootpass.jks`
+     - `ROOTPASS_ANDROID_KEYSTORE_PASSWORD`: the password
+     - `ROOTPASS_ANDROID_KEY_ALIAS`: `rootpass`
 
-   The CI job decodes it into the runner's temp directory, signs, and deletes it. Locally, set the environment
+   Then delete the repository secrets of the same names (Settings → Secrets and variables → Actions). Only the CI job
+   `android-release` uses the environment; it runs on pushes to main only, decodes the key into the runner's temp
+   directory, signs, and deletes it. Pull requests build unsigned: their debug APK carries the runner's own debug key. Locally, set the environment
    variables `ROOTPASS_KEYSTORE` (path), `ROOTPASS_KEYSTORE_PASSWORD`, `ROOTPASS_KEY_ALIAS` and, if different,
    `ROOTPASS_KEY_PASSWORD`; `./gradlew assembleRelease` then also signs the release APK.
 3. **Check** an APK: `apksigner verify --print-certs app-debug.apk` shows the certificate digest; publish that digest
@@ -91,11 +100,11 @@ generates its own app signing key, Play builds and CI builds of the same package
 builds use the package `guru.k56.rootpass.debug`, so they never collide with a Play install; F-Droid signs with its own key
 unless the build is reproducible.
 
-**Release bundle for Play.** With the secrets set, the CI job also runs `bundleRelease` and `assembleRelease`, verifies
+**Release bundle for Play.** On main, the CI job `android-release` runs `bundleRelease` and `assembleRelease`, verifies
 both signatures and uploads the artifact `rootpass-android-release` (`app-release.aab` for Play, `app-release.apk`
 for sideloading). `versionCode` is the CI run number (`ROOTPASS_VERSION_CODE`, 1 locally), so every bundle can be
-uploaded over the previous one; `versionName` is the workspace version. Without the secrets, no release artifact is
-built. Upload the `.aab` in Play Console (internal testing first); if Play holds this key as the app signing key and
+uploaded over the previous one; `versionName` is the workspace version. Without the secrets the job fails, so a
+main without a signed build is visible. Upload the `.aab` in Play Console (internal testing first); if Play holds this key as the app signing key and
 no separate upload key is registered, the bundle is accepted as signed.
 
 ## How it fits together
