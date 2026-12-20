@@ -1,6 +1,8 @@
 package guru.k56.rootpass
 
+import android.app.AlarmManager
 import android.app.Application
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipDescription
@@ -11,6 +13,7 @@ import android.content.IntentFilter
 import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
+import android.os.SystemClock
 
 /** The application: storage, and the lock when the screen turns off ([CLI-3]). */
 class RootpassApp : Application() {
@@ -40,14 +43,23 @@ class RootpassApp : Application() {
     }
 }
 
-/** Copy with the clipboard clear ([CLI-4]): marked sensitive, and cleared after 30 seconds if still ours. */
+/**
+ * Copy with the clipboard clear ([CLI-4]): marked sensitive, and cleared after 30 seconds unless another clip has
+ * replaced it. Since Android 10 an app that is not in front cannot read the clipboard (it gets `null`), which is the
+ * usual case after copy and switch, so an unreadable clipboard is cleared too ([clipStillOurs]). A timer on the main
+ * thread clears on time while the process lives; an inexact alarm ([ClipClearReceiver]) clears if the process ended
+ * first. Whichever runs first cancels the other.
+ */
 object Clip {
-    private const val CLEAR_MS = 30_000L
-    private const val LABEL = "Rootpass"
+    /** The delay; instrumented tests shorten it. */
+    @Volatile
+    internal var clearMs = 30_000L
+    internal const val LABEL = "Rootpass"
     private val main = Handler(Looper.getMainLooper())
 
     fun copy(context: Context, text: String) {
-        val cm = context.getSystemService(ClipboardManager::class.java) ?: return
+        val app = context.applicationContext
+        val cm = app.getSystemService(ClipboardManager::class.java) ?: return
         val clip = ClipData.newPlainText(LABEL, text)
         clip.description.extras = PersistableBundle().apply {
             // ClipDescription.EXTRA_IS_SENSITIVE (API 33): keeps the value out of the clipboard preview.
@@ -55,9 +67,47 @@ object Clip {
         }
         cm.setPrimaryClip(clip)
         main.removeCallbacksAndMessages(null)
-        main.postDelayed({
-            val current = cm.primaryClipDescription
-            if (current?.label == LABEL && current.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN)) cm.clearPrimaryClip()
-        }, CLEAR_MS)
+        main.postDelayed({ clear(app) }, clearMs)
+        // Replaces the alarm of an earlier copy (same PendingIntent). Inexact, so it fires at or after the timer.
+        app.getSystemService(AlarmManager::class.java)?.setAndAllowWhileIdle(
+            AlarmManager.ELAPSED_REALTIME_WAKEUP,
+            SystemClock.elapsedRealtime() + clearMs,
+            alarm(app),
+        )
     }
+
+    /** Clears the clipboard if it still holds (or may hold) rootpass's clip, and cancels both schedules. */
+    internal fun clear(context: Context) {
+        val app = context.applicationContext
+        main.removeCallbacksAndMessages(null)
+        app.getSystemService(AlarmManager::class.java)?.cancel(alarm(app))
+        val cm = app.getSystemService(ClipboardManager::class.java) ?: return
+        val d = cm.primaryClipDescription
+        if (clipStillOurs(d != null, d?.label, d?.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) == true)) {
+            cm.clearPrimaryClip()
+        }
+    }
+
+    /** Instrumented tests only: drops the timer as if the process had ended, leaving the alarm. */
+    internal fun dropTimerForTests() = main.removeCallbacksAndMessages(null)
+
+    private fun alarm(context: Context): PendingIntent = PendingIntent.getBroadcast(
+        context,
+        0,
+        Intent(context, ClipClearReceiver::class.java),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+}
+
+/**
+ * Whether the clipboard may still hold rootpass's clip ([CLI-4]). [readable] is false when the platform hides the
+ * clipboard from an app that is not in front (Android 10+): rootpass cannot tell, so it clears. A readable clip that
+ * is not rootpass's plain-text clip was copied later by someone else and stays.
+ */
+internal fun clipStillOurs(readable: Boolean, label: CharSequence?, plainText: Boolean): Boolean =
+    !readable || (label?.toString() == Clip.LABEL && plainText)
+
+/** The alarm of [Clip]: clears the clipboard when the process ended before the timer ran. Not exported. */
+class ClipClearReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) = Clip.clear(context)
 }

@@ -6,7 +6,7 @@
 | Subject | The whole repository at commit `1fe640b` (version 0.3.1): the core, the bindings, `rootpassd`, the extension, the Android app, CI and release workflows |
 | Read against | [SPEC.md](../../spec/SPEC.md), [THREAT_MODEL.md](../THREAT_MODEL.md), [DECISIONS.md](../DECISIONS.md), [ARCHITECTURE.md](../ARCHITECTURE.md) and [REVIEW.md](../REVIEW.md) at the same commit; the `rootcard` crate 0.3.6 as vendored by Cargo |
 | Reviewer | **Claude Fable 5.2**, an AI model by Anthropic, asked by the owner. This is an AI review: every part of it (plan, reading, tests, this text) was done by the model, and no human has checked the findings |
-| Status | SY1 and A1 are fixed in the change that adds this report, at the owner's request; later fixes are marked in the summary table. Each fixed finding says how. Everything else is open. File and line references are to `1fe640b` |
+| Status | SY1 and A1 are fixed in the change that adds this report, at the owner's request; each says how. Fixed since: A2, E1. Everything else is open. File and line references are to `1fe640b` |
 | Kind | Internal code and design review. It does not replace the external review ([#4](https://github.com/rootcard/rootpass/issues/4)), and it is not evidence that rootpass is safe to use |
 
 ## Verdict
@@ -78,7 +78,7 @@ Severity is judged against the threat model, not against a generic scale:
 | S1 | medium | server | One address can lock an identity out of signing in | open |
 | SY3 | medium | extension, Android | Epoch records from the server are stored before they are verified | open |
 | E1 | medium | extension | The clipboard is not cleared when the vault page is not focused or is closed | fixed ([#71](https://github.com/rootcard/rootpass/issues/71)) |
-| A2 | medium | Android | The clipboard is not cleared when rootpass is not in front | open |
+| A2 | medium | Android | The clipboard is not cleared when rootpass is not in front | fixed ([#72](https://github.com/rootcard/rootpass/issues/72)) |
 | A3 | medium | Android | The web origin comes from the first node that has one, not from the fields that are filled | open |
 | CI2 | low | CI | Gradle dependencies are pinned by version only | open |
 | S2 | low | server | A stolen session token can remove every device of a password identity | open |
@@ -574,6 +574,12 @@ the platform's own clearing (about an hour on Android 13 and later, none before)
 *Recommendation:* treat an unreadable description as "still ours" and clear; schedule the clearing so that it
 survives the process; test with the app in the background.
 
+*Status: fixed* ([#72](https://github.com/rootcard/rootpass/issues/72)). `Clip.clear` clears when the clipboard is
+unreadable and leaves only a readable clip that is not rootpass's (`clipStillOurs`, `ClipTest`); an inexact alarm
+(`ClipClearReceiver`) backs the timer when the process ends. `ClipboardTest` on the emulator copies, goes to the home
+screen, checks that the clipboard is hidden from the app, and finds it cleared on return, by the timer and by the
+alarm alone; it fails on the old code. [CLI-4] now says so.
+
 #### A3. The web origin comes from the first node that has one, not from the fields that are filled (medium)
 
 `autofill/Fields.kt:140–167`: `parse` takes domain and scheme from the first visible node with a web domain and then
@@ -763,10 +769,8 @@ These are the things [REVIEW.md](../REVIEW.md) asks about most, and what the rea
   [#64](https://github.com/rootcard/rootpass/issues/64) (server),
   [#65](https://github.com/rootcard/rootpass/issues/65) (core, bindings, spec),
   [#66](https://github.com/rootcard/rootpass/issues/66) (extension, with SY4 and SY5) and
-  [#67](https://github.com/rootcard/rootpass/issues/67) (Android). SY2, SY3, E1, A2 and A3 have an issue each:
-  [#69](https://github.com/rootcard/rootpass/issues/69), [#70](https://github.com/rootcard/rootpass/issues/70),
-  [#71](https://github.com/rootcard/rootpass/issues/71), [#72](https://github.com/rootcard/rootpass/issues/72) and
-  [#73](https://github.com/rootcard/rootpass/issues/73).
+  [#67](https://github.com/rootcard/rootpass/issues/67) (Android). SY2, SY3, E1, A2 and A3 have one issue each,
+  [#69](https://github.com/rootcard/rootpass/issues/69) to [#73](https://github.com/rootcard/rootpass/issues/73).
 - A fix for a finding here needs a regression test ([AGENTS.md](../../AGENTS.md) rule 6). SY1 now has tests that run
   each client's sync against a scripted hostile server; SY2 and SY3 need the same, and they can share the harness.
 - The clients' sync code exists twice. The faults are identical in both, which suggests moving the algorithm into
