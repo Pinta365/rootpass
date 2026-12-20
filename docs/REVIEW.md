@@ -27,7 +27,7 @@ unnoticed. The goals, attackers and accepted risks are in [THREAT_MODEL.md](THRE
 | Area | Code | Rules | Notes |
 |---|---|---|---|
 | Key derivation, device keys | `crates/rootpass/src/device.rs`, `keys.rs`, `seed.rs` | DEV-*, RC-1…RC-4, HED-7, HED-8 | `R ‖ D` through HKDF, wraps of `VK` |
-| Master password as the first half | `crates/rootpass/src/account.rs`, `seed.rs` (`from_password`), `server.rs`; `crates/rootpass-server/src/lib.rs` (`register_password`, `check_signed`); `apps/extension/src/s1.js`, `setup.js` (`setUpWithPassword`), `device.js` | S1-1, S1-2, PW-1…PW-7, KIT-5, SRV-20…SRV-22 | No verifier of the password without `D` or `K`; see [reviews/2026-12-20-master-password.md](reviews/2026-12-20-master-password.md) |
+| Master password as the first half | `crates/rootpass/src/account.rs`, `seed.rs` (`from_password`), `server.rs`; `crates/rootpass-server/src/lib.rs` (`register_password`, `check_signed`); `apps/extension/src/s1.js`, `setup.js` (`setUpWithPassword`), `device.js` | S1-1, S1-2, PW-1…PW-14, KIT-5, SRV-20…SRV-22 | No verifier of the password without `D` or `K`; see [reviews/2026-12-20-master-password.md](reviews/2026-12-20-master-password.md) |
 | Kit | `crates/rootpass/src/kit.rs` | KIT-1…KIT-5 | 128-bit code with checksum; `kit_secret = HKDF(K ‖ R)` |
 | Heads, chain, rotation | `crates/rootpass/src/head.rs`, `store.rs` | HED-1…HED-12, ROT-1…ROT-4 | Signature, `prev` chain, epoch records; the anti-rollback and anti-fork logic |
 | Items, padding | `crates/rootpass/src/item.rs`, `pad.rs` | ITM-1…ITM-5, PAD-1 | AES-256-GCM with aad over the record |

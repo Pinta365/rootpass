@@ -629,6 +629,7 @@ fn generate() -> Value {
             error,
         ));
     }
+    password_change(&mut v);
 
     Map::new()
         .with("v", 1i64)
@@ -636,6 +637,158 @@ fn generate() -> Value {
         .with("random", "TestRandom(\"rootpass reject vectors v1\")")
         .with("vectors", v)
         .into()
+}
+
+/// [PW-10], [PW-11], [KIT-4]: who opens a store after a master password change, from a generator of its own so that
+/// the vectors above do not move. `R` and `R'` are random here: the derivation from a password is vectored above.
+fn password_change(v: &mut Vec<Value>) {
+    let mut rng = TestRandom::new(b"rootpass reject vectors v1 password change");
+    let account = rootpass::account::generate(&mut rng);
+    let (r, r2): ([u8; 32], [u8; 32]) = (rng.bytes(), rng.bytes());
+    let (da, db): ([u8; 32], [u8; 32]) = (rng.bytes(), rng.bytes());
+    let (k, k2): ([u8; 32], [u8; 32]) = (rng.bytes(), rng.bytes());
+    let a = DeviceKeys::new_device(&r, &da, &account, &mut rng).unwrap();
+    let b = DeviceKeys::new_device(&r, &db, &account, &mut rng).unwrap();
+    let mut st = OpenStore::create(
+        &account,
+        "Personal",
+        &a,
+        "Laptop",
+        false,
+        Some(kit::kit_box(&k, &r, &account)),
+        NOW,
+        &mut rng,
+    )
+    .unwrap();
+    st.add_device(
+        &NewDevice::of(&b, &account, "Phone", false).unwrap(),
+        Some(&a.id),
+        NOW,
+        &mut rng,
+    )
+    .unwrap();
+    let rec = st.put_item(None, &item("example.com"), &mut rng).unwrap();
+    let before = st.commit(&mut rng).unwrap().unwrap().clone();
+    let a2 = DeviceKeys::derive(&r2, &da, &account, a.id).unwrap();
+    st.change_password(&a, &a2, &kit::kit_box(&k2, &r2, &account), NOW, &[rec], &mut rng)
+        .unwrap();
+    let changed = st.commit(&mut rng).unwrap().unwrap().clone();
+    let mut at_b = OpenStore::open(changed.clone(), &b).unwrap();
+    let b2 = DeviceKeys::derive(&r2, &db, &account, b.id).unwrap();
+    at_b.rekey(&b, &b2, &mut rng).unwrap();
+    let rekeyed = at_b.commit(&mut rng).unwrap().unwrap().clone();
+
+    let dev = |head: &Head, r: &[u8; 32], d: &[u8; 32], id: &[u8; 16]| {
+        Map::new()
+            .with("account", account.as_str())
+            .with("head", head.to_map())
+            .with("r", b64(r))
+            .with("d", b64(d))
+            .with("device", b64(id))
+    };
+    type Open<'a> = (
+        &'a str,
+        &'a Head,
+        &'a [u8; 32],
+        &'a [u8; 32],
+        &'a [u8; 16],
+        Option<&'a str>,
+    );
+    let opens: [Open; 6] = [
+        ("the changing device with its new keys", &changed, &r2, &da, &a.id, None),
+        (
+            "the changing device with its old keys",
+            &changed,
+            &r,
+            &da,
+            &a.id,
+            Some("unlock_failed"),
+        ),
+        (
+            "another device with its old keys, before it rekeys",
+            &changed,
+            &r,
+            &db,
+            &b.id,
+            None,
+        ),
+        (
+            "another device with the new password, before it rekeys",
+            &changed,
+            &r2,
+            &db,
+            &b.id,
+            Some("unlock_failed"),
+        ),
+        ("a rekeyed device with its new keys", &rekeyed, &r2, &db, &b.id, None),
+        (
+            "a rekeyed device with its old keys",
+            &rekeyed,
+            &r,
+            &db,
+            &b.id,
+            Some("unlock_failed"),
+        ),
+    ];
+    for (name, head, r, d, id, error) in opens {
+        v.push(vector(
+            name,
+            "open_store",
+            &["PW-10", "PW-11", "HED-8"],
+            dev(head, r, d, id),
+            error,
+        ));
+    }
+    let with_kit = |head: &Head, k: &[u8; 32], r: &[u8; 32]| {
+        Map::new()
+            .with("account", account.as_str())
+            .with("head", head.to_map())
+            .with("kit", kit::format(k).as_str())
+            .with("r", b64(r))
+    };
+    for (name, kk, rr, error) in [
+        ("the new kit with the new password", &k2, &r2, None),
+        ("the new kit with the old password", &k2, &r, Some("unlock_failed")),
+        (
+            "the old kit with the old password after a change",
+            &k,
+            &r,
+            Some("unlock_failed"),
+        ),
+        ("the old kit with the new password", &k, &r2, Some("unlock_failed")),
+    ] {
+        v.push(vector(
+            name,
+            "open_with_kit",
+            &["PW-10", "KIT-3", "KIT-4"],
+            with_kit(&changed, kk, rr),
+            error,
+        ));
+    }
+    v.push(vector(
+        "the old kit still opens a copy from before the change",
+        "open_with_kit",
+        &["PW-10", "KIT-3"],
+        with_kit(&before, &k, &r),
+        None,
+    ));
+    for (name, head, previous, error) in [
+        (
+            "a password head rotates from the head before it",
+            &changed,
+            &before,
+            None,
+        ),
+        ("a rekey head extends the password head", &rekeyed, &changed, None),
+    ] {
+        let mut input = Map::new()
+            .with("account", account.as_str())
+            .with("store", b64(&before.store))
+            .with("head", head.to_map())
+            .with("epochs", Vec::<Value>::new());
+        input.insert("previous", previous.to_map().into());
+        v.push(vector(name, "verify_head", &["PW-10", "PW-11", "HED-2"], input, error));
+    }
 }
 
 fn s<'a>(m: &'a Map, k: &str) -> &'a str {

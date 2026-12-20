@@ -468,6 +468,44 @@ impl Store {
         })
     }
 
+    /// Change the master password here ([PW-10]): `old` is the device's keys that opened the store, `new` its keys from
+    /// the new password, `kit_box` the new kit's box. Rotates the store key; `records` as for [`Store::rotate`]. Returns
+    /// the new records as a JSON array; commit next.
+    pub fn change_password(
+        &self,
+        old: &Device,
+        new: &Device,
+        kit_box: Vec<u8>,
+        now: i64,
+        records: String,
+    ) -> R<String> {
+        if std::ptr::eq(old, new) {
+            return Err(bad_field());
+        }
+        let k = arr::<32>(&kit_box)?;
+        let recs = records_from(&json(&records)?)?;
+        with_device(old, |o| {
+            with_device(new, |n| {
+                self.with(|s| {
+                    let out = s.change_password(o, n, &k, now, &recs, &mut random()?).map_err(err)?;
+                    Ok(to_string(&Value::Array(
+                        out.iter().map(|r| r.to_map().into()).collect(),
+                    )))
+                })
+            })
+        })
+    }
+
+    /// Move this device's entry from `old` to its keys from the new master password ([PW-11]); commit next.
+    pub fn rekey(&self, old: &Device, new: &Device) -> R<()> {
+        if std::ptr::eq(old, new) {
+            return Err(bad_field());
+        }
+        with_device(old, |o| {
+            with_device(new, |n| self.with(|s| s.rekey(o, n, &mut random()?).map_err(err)))
+        })
+    }
+
     /// Commit pending changes as the next head. Returns it, or `null` if nothing changed.
     pub fn commit(&self) -> R<Option<String>> {
         self.with(|s| {

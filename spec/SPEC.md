@@ -224,13 +224,73 @@ against a rootcard identity.
   error would enroll a device with another `R`. Each store body of a password identity therefore holds `pin(R)`
   ([HED-6]), the enrollment request carries the applicant's `pin(R)` ([ENR-3]), and an approver adds the device only if
   the two are equal → `seed_changed`.
-- **[PW-6]** **No reset and, in this version, no change.** Nobody can reset a master password. A forgotten one is
-  final once no device caches `R` (THREAT_MODEL.md AR-P27); a device in everyday mode keeps opening its stores, so the
-  client asks for the password at the re-entry interval ([UNL-3]) to keep it in the user's memory. Changing the master
-  password changes `R`, hence every device entry and the kit, and is not defined in this version; until it is, the way
-  to another password is a new identity ([S1-1]).
+- **[PW-6]** **No reset.** Nobody can reset a master password. A forgotten one is final once no device caches `R`
+  (THREAT_MODEL.md AR-P27); a device in everyday mode keeps opening its stores, so the client asks for the password at
+  the re-entry interval ([UNL-3]) to keep it in the user's memory. A user who knows the password can change it (§3.2).
 - **[PW-7]** [RC-1]–[RC-6] do not apply to a password identity: there is no private data, no instance and no log.
   [RC-7] does: `R` and the master password are erased as soon as the client has derived what it needs ([IMP-1]).
+
+### 3.2 Changing the master password
+
+A new master password gives the identity a new first half `R'` under the same account id. Every device's keys
+([DEV-5]) and the kit ([KIT-3], [KIT-5]) are derived from `R`, but only a device itself can derive its own keys, since
+only it has its `D`. So the device where the user changes the password replaces its own keys and the kit and rotates
+the store key; every other device replaces its own keys when it is next unlocked. Until then each device opens the
+stores with the keys it has: no device is locked out at any step, an interrupted change is resumed, and the old
+password opens nothing written after the change except together with the `D` of a device that has not been unlocked
+since. THREAT_MODEL.md T-P28 and AR-P30.
+
+- **[PW-8]** **Starting a change.** On a device where every store of the identity is open. With sync on, the device
+  syncs first and starts only if it then holds the newest head of each store (in `copy` mode, the server's). The user
+  types the current master password, whose `R` must equal the `R` that opened the device's entry → `wrong_password`,
+  and the new one twice ([PW-3]) → `weak_password`; a new password that gives the same `R` → `bad_field`. The client
+  draws a new kit code `K'` ([KIT-1]; a new one while [KIT-5] finds the auth seed unusable), shows the kit with the
+  account id and the user confirms that it is saved ([KIT-2]). Nothing has changed so far: cancelling leaves
+  everything as it was, and the kit shown is void.
+- **[PW-9]** **Change record.** Before it writes anything else, the device stores a change record encrypted under its
+  cache key ([UNL-1]): `R`, `R'`, and on the device that made the change the kit's `box` and `auth` public keys (never
+  `K'`). From then on the device derives its keys from both halves ([DEV-5]) and opens each head with whichever of
+  them its entry needs ([HED-8]), so every later step can be repeated after an interruption. A device in strict mode
+  ([UNL-2]) keeps the record too, until the change is complete ([PW-12]); it is the only time such a device keeps an `R`.
+- **[PW-10]** **The password head.** The device that made the change writes, for each store whose body holds
+  `pin(R)`, one head that rotates the store key ([ROT-1], with no device revoked) and in the same head: wraps the new
+  `VK` for its own entry to its new `box` (from `R' ‖ D`) and lists its new `box` and `auth` in its body entry (same id,
+  label, `by` and `added`); wraps it for the kit to the new kit `box` and lists that in `kit` with the time; and sets
+  `seed` to `pin(R')`. Every other device's entry is wrapped to the `box` its body entry lists, so those devices open
+  the new epoch with the keys they have. The old kit is in no head of the new epoch ([KIT-4]).
+- **[PW-11]** **Rekeying the other devices.** A device whose entry opens with an `R` whose pin is not the body's
+  `seed` learns that the password was changed elsewhere. Before it shows the vault it asks for the new master password,
+  saying that it was changed on another device, derives `R'` and checks `pin(R')` against `seed` in constant time →
+  `wrong_password`. It stores a change record ([PW-9], without a kit) and writes a head (`rev + 1`, the same epoch) that
+  wraps `VK` afresh to its new `box` ([HED-9]) and lists its new `box` and `auth` in its body entry. The user may
+  postpone this: the device then keeps working with its old keys and asks again at every unlock. In strict mode, a
+  typed password that does not open the device's entry may be the new one: the client says so and asks for the
+  previous password once, opens with it, and takes the first as `R'` if its pin is `seed`.
+- **[PW-12]** **At the server, and completion.** Once a head that lists the device's new keys is agreed ([CLI-8]: in
+  `copy` mode accepted by the server; in `direct` mode or on a device that does not sync, written), the device
+  replaces its own `auth` key at the server ([SRV-22]: `POST /v0/devices` with its own id and its new `auth`, signed by
+  its registered key), and the device that made the change then sets the new kit `auth` key (`PUT /v0/kit`). While it
+  holds a change record, a device signs in with its new `auth` key and, if the server answers 401, with its old one;
+  only when both are refused is the sign-in refused ([CLI-13]). The change is complete on the device when each store's
+  newest head lists its new keys with `seed` = `pin(R')` and the server has both keys; it then caches `R'` instead of
+  `R` (in everyday mode) and keeps the old `R` in the record for the re-entry interval ([UNL-3]) so that heads written
+  before it learned of the change still open; in strict mode it erases the record at once.
+- **[PW-13]** **Changes that meet.** A head that overtakes a change in progress ([CLI-8]) is handled by its `seed`:
+  - still `pin(R)` (an edit on another device): the device merges as usual and writes the password head or its rekey
+    head again on top;
+  - `pin(R')`: the change is already in it; the device only rekeys itself if its entry still needs the old keys;
+  - another pin: another change won. The device drops its own: it tells the user that the master password was
+    changed on another device at the same time and that the kit it just showed is void, and continues as in [PW-11]
+    with the winning password. A device that already set its kit `auth` key at the server (possible only in `direct`
+    mode) asks the user to make a new kit ([KIT-4]) once it has the winning password.
+  A head whose own entry needs keys the device no longer has (an export file or a peer's copy from before the change)
+  opens only after the user types the master password it was written under. In `direct` mode, a device that still
+  keeps its old `R` ([PW-12]) sends each signal twice, signed with its new and its old `auth` key
+  ([PER-1]), so that a peer that has not yet received the change still verifies one of them.
+- **[PW-14]** **Only the current password makes a kit or enrolls.** A new kit ([KIT-4]) is made only with the `R`
+  whose pin is the body's `seed`, so a device that has not rekeyed asks for the new password first. A new device that
+  typed the old password is refused by the approver ([PW-5]) → `seed_changed`, and the kit made at the change opens
+  only with the new password ([KIT-3]).
 
 ---
 
@@ -300,7 +360,8 @@ enrolled.
 - **[KIT-4]** A new kit (after loss or exposure) replaces the kit wrap in every store and, if the old kit may be
   exposed, rotates every store key (§10). Since a lost kit may be found, clients rotate on every replacement: the new
   kit is wrapped for the new epoch only, so the old kit opens nothing written after it. Making a new kit needs `R`
-  from the rootcard vault (the rootcard password), checked against the device's pin ([RC-4]), and the kit is confirmed
+  from the rootcard vault (the rootcard password), checked against the device's pin ([RC-4]), or in a password
+  identity the `R` whose pin is the body's `seed` ([PW-14]), and the kit is confirmed
   as at setup ([KIT-2]). A replacement made offline or overtaken by another device's head is made again on top of the
   newer head ([CLI-8]).
 
@@ -384,7 +445,8 @@ it too ([SRV-6]), so that it refuses writes from parties without `VK`.
   `bad_key`; derive `wk`; decrypt → `unlock_failed`; the result is 32 bytes → `unlock_failed`; the head key derived
   from it ([HED-7]) equals the head's `key` → `unlock_failed`; the body decrypts ([HED-10]) and lists the entry with
   box `B` (`devices[id].box`, or `kit.box`) → `unlock_failed`.
-- **[HED-9]** A wrap is created fresh whenever its entry is added or the epoch changes. Wraps are never copied between
+- **[HED-9]** A wrap is created fresh whenever its entry is added, its device changes its keys ([PW-10], [PW-11]) or
+  the epoch changes. Wraps are never copied between
   epochs or stores.
 
 ### 6.5 Body
@@ -479,7 +541,9 @@ A failed tag → `bad_item`. Each encryption uses a fresh nonce.
 
 In a password identity, "read `R` from the rootcard vault" below means "derive it from the master password ([PW-2])",
 there is no pin and no rootcard log, and a wrong password shows as `unlock_failed` in step 4 or, where a cache exists,
-as a derived `R` that differs from the cached one ([PW-4]).
+as a derived `R` that differs from the cached one ([PW-4]). A device that holds a change record ([PW-9]) derives keys
+from each `R` it holds and opens each head with the one its entry needs; at a re-entry ([UNL-3]) it also accepts the
+new password of a change made elsewhere, checked against the body's `seed` ([PW-11]).
 
 **[UNL-1]** A device unlocks in this order:
 1. Obtain `D` with user verification ([DEV-2]–[DEV-4]).
@@ -611,7 +675,8 @@ THREAT_MODEL.md AR-P2.
   device signs a fresh challenge with its `auth` key over the message of [SRV-21], so that a stolen session token
   cannot add a device. `POST /v0/devices` with `{ device, auth, nonce, sig }` and `by` = `approver` registers a device
   the session's device has enrolled ([ENR-4]); `PUT /v0/kit` with `{ auth, nonce, sig }`, `by` = `kit-key` and
-  `device` = the signing device sets the identity's kit `auth` key. `PUT /v0/accounts/<account>/mailbox/<name>`
+  `device` = the signing device sets the identity's kit `auth` key. A `POST /v0/devices` that names the session's own
+  device replaces its `auth` key, after a master password change ([PW-12]); its sessions stay open. `PUT /v0/accounts/<account>/mailbox/<name>`
   needs no session and posts an enrollment request ([SRV-8]) for an identity the server knows → 404 `not_found`
   otherwise; it is rate limited as a sign-in ([SRV-10]). For a rootcard identity the first two answer 403 `not_allowed`
   and the third 404.
@@ -751,7 +816,8 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   An answer carries the offer's `sid`. The receiver checks the size → `too_large`, the schema → `bad_field`,
   `unsupported_version`, `account` → `account_mismatch`, that `to` is itself, `from` is not, and `time` is within 120
   seconds of its clock → `bad_signal`, then looks up `from` among the devices it trusts ([PER-3]) → `bad_signal` and
-  verifies `sig` with that device's `auth` key → `bad_signature`. *Rationale:* the description carries the DTLS
+  verifies `sig` with that device's `auth` key → `bad_signature`. A device that has just changed its keys may send a
+  signal twice, signed with each of its `auth` keys ([PW-13]); the receiver drops the one it cannot verify. *Rationale:* the description carries the DTLS
   certificate fingerprint, so a signed description binds the connection to the two devices; the server and a TURN
   relay cannot take part in it. Neither `box` key travels ([HED-12]).
 - **[PER-2]** **Channel.** The devices open one ordered, reliable data channel named `rootpass/1`. Each message is the
@@ -866,7 +932,8 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   device is carried over with its keys, label, approver and time; a folder added, renamed or removed here takes
   effect where the server's side left that folder as it was (the server's version wins when both changed it); a
   revocation or a new kit made here is made again on top, and so is a new store key ([ROT-3]) unless the server's side
-  rotated since the agreed head. The result is a new head that extends the server's. A head that verifies as newer
+  rotated since the agreed head. A master password change or a rekey made here follows [PW-13]: it is made again on
+  top unless the server's side changed the password otherwise. The result is a new head that extends the server's. A head that verifies as newer
   ([HED-2]) is not thereby a descendant of the device's head: a head two or more revisions ahead carries no link to it. So the device
   chooses by its own state: it fast-forwards only when its head is the agreed head and nothing is pending (no changed
   items, no pending revocation or kit, [ROT-1], [KIT-4]); otherwise it uploads (the server checks that its head extends
@@ -1021,13 +1088,19 @@ does not open, `bad_field`, `bad_key`, `bad_signature`, `account_mismatch`, `too
 | `bad_totp` | A TOTP URI or secret is malformed or out of range |
 | `bad_signal` | A signal for direct sync is not for this device, too old or from an unknown device |
 
+Clients add `wrong_password`: a typed master password is not the identity's current one ([PW-4], [PW-8], [PW-11]).
+The core reports such a password as `unlock_failed` or `seed_changed`.
+
 ---
 
 ## 16. Test vectors
 
 `spec/vectors/core.json` holds vectors generated by `crates/rootpass` from rootcard's deterministic `TestRandom`: the
 derivations of §3–§5, padding, a store's first two heads with an item and its record, an enrollment request, and under `password` a
-password identity ([PW-1], [PW-2], [KIT-5], its first head and body, an enrollment request, [SRV-21], [SRV-9]). The
+password identity ([PW-1], [PW-2], [KIT-5], its first head and body, an enrollment request, [SRV-21], [SRV-9]), and
+under `password_change` a change of its master password: the password head ([PW-10]) that the changing device opens
+with its new keys, the other device with its old ones and the new kit with the new password, and the other device's
+rekey head ([PW-11]). The
 test suite checks that they are current and that they verify and open. `spec/vectors/reject.json` holds accept and
 reject vectors per rule in the shape rootcard uses (`name`, `op`, `rules`, `input`, and `error` for a rejection) for
 head verification (chain, forks, rollback, rotation, schema), opening a store with a device or the kit, reading items, TOTP,
