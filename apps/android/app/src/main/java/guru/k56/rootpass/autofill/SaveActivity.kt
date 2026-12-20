@@ -111,7 +111,7 @@ private fun SaveForm(c: Captured, appLabel: String?, done: (String?) -> Unit) {
         when {
             previous != null -> Banner("“${Items.title(previous)}” gets the password you just typed. Its other fields stay as they are.")
             c.origin != null -> Banner("For ${c.origin}")
-            else -> Banner("Typed into the app ${appLabel ?: c.packageName}. The login gets no web address.", Tone.WARNING)
+            else -> Banner("Typed into the app ${appLabel?.let { "$it (${c.packageName})" } ?: c.packageName}. The login gets no web address.", Tone.WARNING)
         }
         SectionCard("") {
             if (previous == null) {

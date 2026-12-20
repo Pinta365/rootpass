@@ -254,7 +254,8 @@ private fun SetupScreen(activity: MainActivity, done: () -> Unit) {
                 }
                 if (mode == SetupMode.RECOVER) {
                     SectionCard("Emergency kit") {
-                        Field("Kit code", kit, { kit = it }, placeholder = "RP1-…")
+                        // A password keyboard type (shown in the clear) so the keyboard neither suggests nor learns it (review A9).
+                        Field("Kit code", kit, { kit = it }, keyboard = KeyboardType.Password, placeholder = "RP1-…")
                         OutlinedButton(onClick = { pick.launch(arrayOf("application/json", "*/*")) }, modifier = Modifier.fillMaxWidth()) {
                             Text(if (file == null) "Use an export file instead of the server" else "Export file chosen (${file!!.size} bytes)")
                         }
