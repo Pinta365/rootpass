@@ -1288,9 +1288,9 @@ the file alone. A second implementation passes both files.
 
 ## 18. Sharing between identities *(draft, not implemented)*
 
-*Status:* the design agreed in #31, written as rules for review. Nothing here is implemented, and it does not go
-ahead of the external review (#4). Clients and servers of format version 1 reject a shared head (`bad_field`: a key
-entry of kind `member`, a `roster`), so a store shared before every device is updated fails closed ([SHR-18]).
+*Status:* the design agreed in #31, written as rules for review. Nothing here is implemented. Clients and servers of
+format version 1 reject a shared head (`bad_field`: a key entry of kind `member`, a `roster`), so a store shared
+before every device is updated fails closed ([SHR-18]).
 
 Terms: the **owner** of a store is the identity whose account id is the head's `account`. A **member** is another
 identity that the owner wraps the store's `VK` to. A **shared store** is one whose first head carries a `roster`
@@ -1299,10 +1299,16 @@ and members alike (#91), only when the member's sync server is the owner's (#92)
 and every member can read and edit items (#93). Only whole stores are shared; an item moves between stores by being
 re-encrypted under the target store's keys.
 
+- **[SHR-20]** **A store is named by its owner and its id.** Store ids are unique per identity only, so wherever a
+  client or the server keeps, compares or names a store once sharing is supported (saved heads, the agreed head and
+  pending changes of [CLI-8], the newest roster counter [SHR-11], the stores that did not open and the marks of
+  [CLI-15], item names in autofill, the server's storage and endpoints [SHR-17]), it uses the pair (`account`,
+  `store`). A store id that is already held for another account is a different store.
+
 ### 18.1 Share key
 
-- **[SHR-1]** **Share key set.** An identity that shares, or is shared with, has one `share_secret`, 32 random bytes.
-  With `ctx = canonical({ "account": <the identity's account id> })`:
+- **[SHR-1]** **Share key set.** An identity that shares, or is shared with, has one current `share_secret`, 32 random
+  bytes. With `ctx = canonical({ "account": <the identity's account id> })`:
   ```
   share_box_secret = HKDF(share_secret, "", frame("rootpass/share/box/v1",  ctx))    X25519  → "box"
   share_sign_seed  = HKDF(share_secret, "", frame("rootpass/share/sign/v1", ctx))    Ed25519 → "sign"
@@ -1310,35 +1316,58 @@ re-encrypted under the target store's keys.
   If `share_sign_seed` is unusable (rootcard [CRY-9]), the device draws a new `share_secret`. `box` receives the wraps
   of stores shared to the identity ([SHR-9]); `sign` signs the rosters of the stores it owns ([SHR-10]).
 - **[SHR-2]** **Where it lives.** `share_secret` is kept only in the identity's private stores, as an item of type
-  `share_key` with `fields: { "secret": "<b64u 32 bytes>", "created": t }` (docs/ITEMS.md), one in each private store. A
-  client never shows it as an item, never reads or adopts one from a shared store, never moves or copies one into a
-  shared store → `bad_item`, and never writes one into a plaintext export ([EXP-3]). A new private store gets it as the
-  others hold it. Two devices that made a share key at the same time keep the one whose `box` is published ([SHR-3]);
-  otherwise `share_secret` changes only by [SHR-5]. *Rationale:* an item rather than a body field, because a client of
-  format version 1 keeps an item of an unknown type and does not show it ([ITM-3]), while it rejects a body with an
-  unknown member.
-- **[SHR-3]** **Publishing.** The identity publishes `app.rootpass.share = { "v": 1, "box": "x25519:…", "sign":
-  "ed25519:…" }` in its rootcard public profile, signed with its account key, and again after a new rootcard instance
-  (rootcard [VER-6]). A client reads another identity's profile only verified (rootcard [DAT-2]) and never older than
-  one it has seen (rootcard [DAT-3]). At every unlock a client compares the published keys with its own `share_secret`
-  and warns the user when they differ.
+  `share_key` (docs/ITEMS.md) with `fields: { "secret": "<b64u 32 bytes>", "gen": g, "created": t, "published"?: true,
+  "retired"?: [ { "secret", "gen" }, … ] }`, one in each private store. `gen` is the key's generation, 1 for the first;
+  `retired` holds earlier secrets that may still be needed to unwrap ([SHR-5]). A client never shows it as an item,
+  never reads or adopts one from a shared store, never moves or copies one into a shared store → `bad_item`, and never
+  writes one into a plaintext export ([EXP-3]). A new private store gets it as the others hold it.
+  **Which one is current.** Where the private stores hold different `share_key` items, the one with the greater `gen`
+  is current and is written to every private store; a device never takes a lower `gen` than one it has held. Two keys
+  of the same `gen` (two devices that made or replaced it at the same time): the one whose `box` is published
+  ([SHR-3]) wins, else the one with the smaller `sign` key bytes; the other goes into `retired`. *Rationale:* an item
+  rather than a body field, because a client of format version 1 keeps an item of an unknown type and does not show it
+  ([ITM-3]), while it rejects a body with an unknown member.
+- **[SHR-3]** **Publishing.** The identity publishes `app.rootpass.share = { "v": 1, "gen": g, "box": "x25519:…",
+  "sign": "ed25519:…" }` in its rootcard public profile, which needs its account key: the client asks for the rootcard
+  password to publish. A current key that is not yet published lacks `published`; the client sets it once the profile
+  holds the key, and until then asks for the password at every unlock and neither shares a store nor accepts one. It
+  publishes again after a new rootcard instance (rootcard [VER-6]). A client reads another identity's profile only
+  verified (rootcard [DAT-2]) and never older than one it has seen (rootcard [DAT-3]). At every unlock a client compares
+  the published keys with its current `share_secret`: a published `gen` lower than its own, or the same with other keys,
+  is published again; a greater one, or one it does not hold, is a warning to the user, and the client never adopts a
+  key from the profile.
 - **[SHR-4]** **Fingerprints and pins.** The fingerprint of a share key set is `fp =
   SHA-256(frame("rootpass/share/fingerprint/v1", canonical({ "account", "box", "sign" })))`, shown as its first 16 bytes
   in Crockford base32 (26 characters, grouped as the client likes). A client takes another identity's share keys only
   from that identity's public profile, shows the fingerprint, and keeps them after the user confirms as an item of type
-  `contact` (docs/ITEMS.md) with `fields: { "account", "handle", "box", "sign", "confirmed": t }` in a private store,
-  under the same rules as [SHR-2]. The owner wraps only to a pinned `box`, never to one read from a body; a member
-  verifies rosters only with a pinned `sign`. A pinned identity whose published keys change is used again only after the
-  user confirms the new fingerprint; nothing follows a new key by itself.
-- **[SHR-5]** **Rotating the share key.** Revoking a device ([ROT-1]) of an identity that has a share key, and
-  replacing its kit because the old one may be exposed ([KIT-4]), also replace the share key: a new `share_secret` in
-  every private store, published again ([SHR-3]). Whoever held the device or the kit can read the old one from the
-  private stores. The rotation that the revocation or the new kit makes in each store the identity owns carries a
-  roster signed with the new `sign` key ([SHR-10]), and so does every later one; a member accepts such a roster only
-  after the user confirms the owner's new fingerprint ([SHR-4]). An owner's client that sees a member's published
-  `box` change rotates that store ([ROT-1]) after the user confirms the member's new fingerprint, and wraps to the new
-  `box`. *Rationale:* a new key endorsed by the old `sign` key would let a revoked device, which holds the old one,
-  endorse a key of its own (THREAT_MODEL.md AR-P33).
+  `contact` (docs/ITEMS.md) with `fields: { "account", "handle", "gen", "box", "sign", "confirmed": t }` in a private
+  store, under the same rules as [SHR-2]. Where the private stores hold different `contact` items for one account, the
+  one with the greater `gen`, and of the same `gen` the later `confirmed`, wins and is written to every private store.
+  The owner wraps only to a pinned `box`, never to one read from a body; a member verifies rosters only with a pinned
+  `sign`. A pinned identity whose published keys change is used again only after the user confirms the new
+  fingerprint; nothing follows a new key by itself, and a lower `gen` than the pin's is never confirmed.
+- **[SHR-5]** **Replacing the share key.** Revoking a device ([ROT-1]) of an identity that has a share key, and
+  replacing its kit because the old one may be exposed ([KIT-4]), also replace the share key: whoever held the device
+  or the kit can read it from the private stores. The client asks for the rootcard password ([SHR-3]), records the
+  replacement with the revocation or the kit ([CLI-15] 4), and writes a new `share_secret` with `gen + 1` to every
+  private store, the old one moving to `retired`; it then publishes the new key. The rotation that the revocation or
+  the new kit makes in each store the identity owns carries a roster signed with the new `sign` key ([SHR-10]), and so
+  does every later roster.
+  1. **The identity's own devices** unwrap with the current secret or a retired one, so a store shared to the identity
+     keeps opening until its owner wraps it to the new `box`. A retired secret only unwraps: it never signs, and an
+     owner device accepts a roster signed with a retired key of its own only when it is the roster of the head it
+     already holds for the store, or at a first contact that [CLI-15] 5 aligns and so signs again. A roster signed with
+     an own `sign` key the device does not hold leaves the store unopened ([CLI-15] 1) until its private stores have
+     synced, never rejected for good: the device syncs its private stores before the shared ones. A retired secret is
+     dropped once every store shared to the identity that the device holds opens with the current one; a store that is
+     wrapped only to a dropped secret is offered again only after the owner shares it again.
+  2. **Owners.** An owner's client that sees a member's published `box` change rotates that store ([ROT-1]) after the
+     user confirms the member's new fingerprint, and wraps to the new `box`. A member accepts a roster signed with the
+     owner's new key only after the user confirms the owner's new fingerprint ([SHR-4]).
+
+  *Rationale:* a new key endorsed by the old `sign` key would let a revoked device, which holds the old one, endorse a
+  key of its own; until each owner rotates, the revoked device can still open the stores shared to the identity
+  (THREAT_MODEL.md AR-P33).
 
 ### 18.2 Shared stores
 
@@ -1358,98 +1387,133 @@ re-encrypted under the target store's keys.
   follows, → `bad_body`:
   ```
   Body { "v": 1, "name", "items", "folders"?,
-         "devices": { "<device id>": { "box_c": "<b64u>", "auth": "ed25519:…", "by", "weak"?, "added" }, ... },
+         "devices": { "<device id>": { "box_c": "<b64u>", "auth": "ed25519:…" }, ... },
          "kit"?:    { "box_c": "<b64u>", "added": t },
          "members": { "<account id>": { "handle": "<rootcard handle>", "box": "x25519:…", "added": t }, ... } }
   ```
-  It has no `seed` and no device `label`; every member entry in `keys` has an entry in `members` and no other
-  identity does.
+  It has no `seed`, and a device entry has no `label`, `by`, `weak` or `added`: members learn neither the owner's
+  device names nor which device approved which, or which are weaker. The owner's devices take those from the same
+  entries in the owner's private stores. Every member entry in `keys` has an entry in `members` and no other identity
+  does.
 - **[SHR-8]** **Commitments to box keys.** In a shared body the owner's device and kit box keys appear only as
-  `box_c = b64u(SHA-256(frame("rootpass/share/commit/v1", box)))`, so members never learn them ([HED-12]). The last
-  step of unwrapping ([HED-8]) compares the commitment of the unwrapping key's `B` with `box_c`. The owner's devices
-  take the box keys they wrap to from the same entries in the owner's private stores, where every device of the
-  identity is enrolled ([ENR-4]).
+  `box_c = b64u(SHA-256(frame("rootpass/share/commit/v1", box)))`, where `box` is the raw 32-byte X25519 public key,
+  so members never learn them ([HED-12]). The last step of unwrapping ([HED-8]) compares the commitment of the
+  unwrapping key's `B` with `box_c`. The owner's devices take the box keys they wrap to from the same entries in the
+  owner's private stores, where every device of the identity is enrolled ([ENR-4]).
 - **[SHR-9]** **Wrapping to a member.** As [HED-8], with the label `rootpass/share/wrap/v1`, `id` the member's
   account id, `account` the owner's account id and `B` the member's pinned `box` ([SHR-4]). The member unwraps with
-  `share_box_secret`, checks `members[id].box` against its own `box` → `unlock_failed`, and opens the store as a
-  device does from there ([UNL-1] step 4). Every device of the member identity opens it this way with the
-  `share_secret` of its private stores; a member's devices have no entries of their own, so enrolling or revoking one
-  changes nothing in the stores shared to it (revoking one replaces the share key, [SHR-5]).
+  `share_box_secret` (current or retired, [SHR-5]), checks `members[id].box` against the `box` it unwrapped with
+  → `unlock_failed`, and opens the store as a device does from there ([UNL-1] step 4). Every device of the member
+  identity opens it this way with the `share_secret` of its private stores; a member's devices have no entries of
+  their own, so enrolling or revoking one changes nothing in the stores shared to it (revoking one replaces the share
+  key, [SHR-5]).
 
 ### 18.3 The roster
 
 - **[SHR-10]** **Signed roster.** Every head of a shared store carries `"roster": { "n": n, "sig": "<b64u>" }`, with
   ```
   sig = Ed25519.sign(owner's share sign key, frame("rootpass/share/roster/v1", canonical({
-          "account", "store", "epoch", "n", "key", "keys": <the head's keys, wraps included>,
+          "account", "store", "epoch", "n", "key", "rotated"?: <the head's rotated, when present>,
+          "keys": <the head's keys, wraps included>,
           "body": "<b64u SHA-256(canonical({ devices, kit?, members, name } of the body))>" })))
   ```
   Every client verifies it on every head of a shared store, after [HED-2] and once the body is decrypted: `sig`
-  verifies strictly with the owner's `sign` key (an owner device's own key, or the key a member pinned), and the
-  signed `account`, `store`, `epoch`, `key` and `keys` equal the head's and the hash equals the decrypted body's
-  → `bad_roster`. `roster` is a member of the head, so the head signature ([HED-1]) covers it as well, and the
-  schema check of [HED-2] accepts it only in this form.
-- **[SHR-11]** **Roster counter.** `n` is 1 at rev 1 and increases by one with every change to what the roster
-  signs (a member or device added or removed, a new kit, a new epoch, a new name), across epochs; a head that changes
-  none of it keeps `roster` byte for byte. Every party that keeps a head ([HED-3]) also keeps the newest `n` it has
-  verified for the store, and rejects a head whose `n` is lower, or equal with another `sig` → `bad_roster`.
-  *Rationale:* changes that do not rotate the store key leave older rosters valid within an epoch; without the
-  counter a member could write a head that carries one, and bring back a member who left or drop a new one.
-- **[SHR-12]** **Who changes what.** Only the owner's devices write a head that changes the roster, the epoch or `keys`.
-  A member's head keeps `epoch`, `key`, `keys` and `roster` byte for byte and changes only items and folders; `name` is
-  bound by the roster, so a member cannot rename the store. A member's device cannot sign a roster, so anything else
-  fails [SHR-10] at every other client, and a client does not offer a member to rename the store, give it a new store
-  key ([ROT-3]) or change its devices, kit or members.
+  verifies strictly with the owner's `sign` key (an owner device's own key, [SHR-5] 1, or the key a member pinned), and
+  the signed `account`, `store`, `epoch`, `key`, `rotated` and `keys` equal the head's and the hash equals the
+  decrypted body's → `bad_roster`. `roster` is a member of the head, so the head signature ([HED-1]) covers it as
+  well, and the schema check of [HED-2] accepts it only in this form. *Rationale:* [HED-2] checks `rotated` only when
+  the verifier enters the epoch; without the roster over it, a member could replace it within the epoch and lock out
+  every device that missed the rotation.
+- **[SHR-11]** **Roster counter.** `n` is 1 at rev 1 and increases by one with every change to what the roster signs
+  (a member or device added or removed, a new kit, a new epoch, a new name), across epochs; a head that changes none of
+  it keeps `roster` byte for byte. A client keeps, per shared store, the `n` of the last head it and the server agreed
+  on ([CLI-8]), and of an imported head ([EXP-6]), and rejects a head from the server, a peer or a file whose `n` is
+  lower, or equal with another `sig` → `bad_roster`. Its own heads that the server has not taken do not count: when the
+  server's head changed since the agreed head, the owner's device makes its roster changes again on top ([CLI-8]),
+  with `n` = the server's `n` + 1, and signs again. The server cannot verify a roster; it refuses only a head whose
+  `n` is lower than the stored head's ([SHR-17]). *Rationale:* changes that do not rotate the store key leave older
+  rosters valid within an epoch; without the counter a member could write a head that carries one, and bring back a
+  member who left or drop a new one.
+- **[SHR-12]** **Who changes what.** Only the owner's devices write a head that changes the roster, the epoch, `rotated`
+  or `keys`. A member's head keeps `epoch`, `key`, `rotated`, `keys` and `roster` byte for byte and changes only items
+  and folders; `name` is bound by the roster, so a member cannot rename the store. A member's device cannot sign a
+  roster, so anything else fails [SHR-10] at every other client, and a client does not offer a member to rename the
+  store, give it a new store key ([ROT-3]) or change its devices, kit or members.
+- **[SHR-13]** **Bounded revisions.** A member holds `VK`, so it could write a head or an item at `rev` 2³² and leave
+  the store without a successor ([HED-4], [ITM-1]). Every upload of a shared store the server already holds is one head
+  on top of the server's: the client makes it as [CLI-8] re-applies changes, also when the server's head has not
+  changed, so it has `rev` = the server's `rev` + 1, and each item record it changes has the stored record's `rev` + 1,
+  or 1 for a new item. The server refuses anything else → 409 `stale` ([SHR-17]). A member and a server together can
+  still end a store this way; the way out is a new shared store (THREAT_MODEL.md AR-P35).
 
 ### 18.4 Members
 
-- **[SHR-13]** **Adding a member.** The owner's client finds the identity by handle or account id (rootcard
+- **[SHR-14]** **Adding a member.** The owner's client finds the identity by handle or account id (rootcard
   `GET /id/lookup`, `GET /id/{account}/public`), shows its handle, full account id and fingerprint, and pins it
   ([SHR-4]) after the user confirms. It adds the key entry and the `members` entry in a new head with `n + 1`, signs
-  the roster, and adds the member at the server ([SHR-16]).
-- **[SHR-14]** **Accepting.** A client finds a store shared to its identity in the server's list ([SRV-13]). It
-  verifies it as a first contact ([HED-2] with `account` the owner's id), opens it ([SHR-9]), checks the roster
-  ([SHR-10]) and shows the store's name, the owner's handle and fingerprint from the owner's public profile, and the
-  full account id. It keeps the store only after the user confirms ([HED-12]), and pins the owner then ([SHR-4]).
-  Share box keys are public, so anyone can wrap a store to a member and sign a roster with a key of their own: this
-  confirmation, with the owner's fingerprint, and the server's member list ([SHR-16]) are what keep a store of an
-  attacker's choosing out (T-P11). A store shared at another server than the
-  client's own is not offered (#92).
-- **[SHR-15]** **Removing and leaving.** The owner removes a member with a rotation ([ROT-1]) that drops the key entry
-  and the `members` entry, and removes the member at the server. A member that leaves deletes its copy and tells the
-  server, which removes it from the store's member list; the owner's client then makes the rotation at its next sync.
-  Until then the member's wrap stays in the head, as for a device that is revoked offline.
-- **[SHR-16]** **Server.** The server keeps a member list per shared store. Only the owner's sessions change it, with
-  `Ed25519.sign(device auth, frame("rootpass/server/member/v1", canonical({ "account", "device", "members": [<account
-  ids>], "nonce", "store", "url" })))` on a fresh challenge, as [SRV-23]; a member may only remove itself. A member's
-  session lists ([SRV-13]), reads and writes the stores it is a member of, and deletes none ([SRV-9]); it may write a
-  head only if `epoch`, `key`, `keys` and `roster` equal the stored head's byte for byte → 403 `not_allowed`. A shared
-  store counts towards the owner's quota ([SRV-10]). Switching to direct mode while the identity owns or is a member of
-  a shared store → 409 `shared`.
-- **[SHR-17]** **Recovery and export.** No identity recovers another's access: a member that lost every device
-  recovers its private stores with its own kit ([UNL-4]), and with them `share_secret` and the stores shared to it. An
-  export file ([EXP-1]) carries `roster` with the head; importing a shared store verifies it ([SHR-10], [SHR-11]) and
-  takes the owner's `sign` key only from a pin.
-- **[SHR-18]** **Rollout.** Before the first share, the client tells the user that every device of the identity must
-  run a version that supports sharing, since older ones cannot open shared stores.
+  the roster, and sets the server's member list ([SHR-17]).
+- **[SHR-15]** **Accepting.** A client finds a store shared to its identity in the server's list ([SRV-13], with
+  `account`). It verifies it as a first contact ([HED-2] with `account` the owner's id), opens it ([SHR-9]), checks the
+  roster ([SHR-10]) and shows the store's name, the owner's handle and fingerprint from the owner's public profile, and
+  the full account id. It keeps the store only after the user confirms ([HED-12]), and pins the owner then ([SHR-4]).
+  A store the user declines is removed from the server's member list as when leaving ([SHR-16]), and so is not offered
+  again. Share box keys are public, so anyone can wrap a store to a member and sign a roster with a key of their own:
+  this confirmation, with the owner's fingerprint, and the server's member list ([SHR-17]) are what keep a store of an
+  attacker's choosing out (T-P11). A store shared at another server than the client's own is not offered (#92).
+- **[SHR-16]** **Removing and leaving.** The owner removes a member with a rotation ([ROT-1]) that drops the key entry
+  and the `members` entry, and sets the server's member list without it. A member that leaves or declines deletes its
+  copy and removes itself from the store's member list at the server. The owner's client sees the member list lack a
+  member the roster still holds, and asks the owner before it rotates the member out: the server's word alone removes
+  nobody's entry. Until then the member's wrap stays in the head, as for a device that is revoked offline.
+- **[SHR-17]** **Server.** The server names a shared store by (`account`, `store`) ([SHR-20]) and keeps a member list
+  for it.
+  1. **Endpoints.** `GET /v0/stores` ([SRV-13]) lists, with `account`, the identity's own stores and those it is a
+     member of. A member reads and writes a store shared to it at `/v0/accounts/<owner>/stores/<store>`, with the
+     requests and answers of `/v0/stores/<store>`, and leaves with `POST /v0/accounts/<owner>/stores/<store>/leave`. The
+     owner sets the complete member list with `PUT /v0/stores/<store>/members` and `{ members: [<account ids>], nonce,
+     sig }`, `sig = Ed25519.sign(device auth, frame("rootpass/server/member/v1", canonical({ "account", "device",
+     "members", "nonce", "store", "url" })))` on a fresh challenge, as [SRV-23] → `unauthorized`.
+  2. **What a member may write.** A member's session reads and writes only the stores it is a member of, and deletes
+     none ([SRV-9]); a head it writes keeps `epoch`, `key`, `rotated`, `keys` and `roster` of the stored head byte for
+     byte → 403 `not_allowed`. Every head of a shared store, from the owner or a member, is the stored `rev` + 1, its
+     changed item records each the stored record's `rev` + 1 or 1 ([SHR-13]), and its `roster.n` not lower than the
+     stored head's ([SHR-11]) → 409 `stale`.
+  3. **Quota and lifetime.** Shared stores count towards the owner's quota ([SRV-10]) under a limit of their own, by
+     default a quarter of it, so members cannot stop the sync of the owner's private stores → 507 `quota`. Forgetting
+     the owner's identity ([SRV-9]) deletes the stores it owns with their member lists; a member's copy then stays on
+     its devices and is offered for export. Switching to direct mode while the identity owns or is a member of a
+     shared store → 409 `shared`.
+- **[SHR-18]** **Recovery, export and rollout.** No identity recovers another's access: a member that lost every
+  device recovers its private stores with its own kit ([UNL-4]), and with them `share_secret` and the stores shared to
+  it. An export file ([EXP-1]) carries `roster` with the head; importing a shared store verifies it ([SHR-10],
+  [SHR-11]) and takes the owner's `sign` key only from a pin. Items of type `share_key` and `contact` are never offered
+  from an export ([EXP-6]), so an old file brings back neither an exposed key nor an outdated pin. Before the first
+  share, the client tells the user that every device of the identity must run a version that supports sharing, since
+  older ones cannot open shared stores.
 
 ### 18.5 With several stores
 
 - **[SHR-19]** **Stores shared to the identity among its own** ([CLI-15]). A device holds the stores shared to its
   identity as it holds its own: it opens them at unlock, autofill and the store selector use them (the selector marks
-  shared stores), it syncs them, and it offers a new one by [SHR-14] instead of [CLI-15] 5. Everything else in
-  [CLI-15] concerns only the stores the identity **owns**:
-  1. A new store ([CLI-15] 3) gets the devices that every open store the identity owns lists, and the kit of an open
-     private store; a store shared to the identity never lends it a device or the kit.
-  2. Device changes ([CLI-15] 4) are made, recorded and caught up in the stores the identity owns. A store shared to
-     it has no entries for its devices ([SHR-9]) and is never changed by them; revoking a device replaces the share key
-     instead ([SHR-5]). The device list shows the devices of the stores the identity owns.
-  3. A kit unlock ([UNL-4]) enrolls the new device in the stores the identity owns; the stores shared to it open with
-     the `share_secret` of the recovered private stores ([SHR-17]).
-  4. A move to another server ([CLI-14]) while the identity owns or is a member of a shared store → `shared`: members
+  shared stores), it syncs them, and it offers a new one by [SHR-15] instead of [CLI-15] 5; such a store is never
+  aligned with the identity's own. Everything else in [CLI-15] concerns only the stores the identity **owns**:
+  1. A new store ([CLI-15] 3) gets the devices that every open store the identity owns lists, with their box keys and
+     the kit from a private store; a store shared to the identity never lends it a device or the kit.
+  2. Device changes ([CLI-15] 4) are made, recorded and caught up in the stores the identity owns, with the box keys of
+     its private stores. A store shared to it has no entries for its devices ([SHR-9]) and is never changed by them;
+     revoking a device replaces the share key instead ([SHR-5]). The device list shows the devices of the private
+     stores.
+  3. **A shared store the identity owns that a device has not held** ([CLI-15] 5), made on another of its devices, is
+     shown as shared and owned by the identity instead of by the device that created it, since a shared body names no
+     approver ([SHR-7]); its roster must verify with an own `sign` key ([SHR-5] 1). It is aligned with a private
+     store, never with a store shared to the identity: the selected store if it is private, else the first private store
+     by id. Devices and the kit are compared and carried in by `box_c` and `auth` against that store's entries, and the
+     new `VK` it always gets comes with a roster signed with the current key at `n + 1`.
+  4. A kit unlock ([UNL-4]) enrolls the new device in the stores the identity owns; the stores shared to it open with
+     the `share_secret` of the recovered private stores ([SHR-18]).
+  5. A move to another server ([CLI-14]) while the identity owns or is a member of a shared store → `shared`: members
      must use the owner's server (#92).
-  5. The stores shared to the identity count towards the 64 stores a device holds ([LIM-1]); at the server they count
-     towards the owner's quota ([SHR-16]).
+  6. The stores shared to the identity count towards the 64 stores a device holds ([LIM-1]).
 
 Codes this section adds (to §15 once implemented):
 
@@ -1457,7 +1521,7 @@ Codes this section adds (to §15 once implemented):
 |---|---|
 | `bad_roster` | A shared store's roster is missing, does not verify, does not match the head or body, or is older than one already verified |
 
-The server adds 403 `not_allowed` and 409 `shared` ([SHR-16]); a client refuses a move to another server with
+The server adds 403 `not_allowed` and 409 `shared` ([SHR-17]); a client refuses a move to another server with
 `shared` ([SHR-19]).
 
 *Note:* member account ids appear in the clear in `keys`, and the server holds each store's member list, so the
