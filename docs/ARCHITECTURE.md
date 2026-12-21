@@ -25,6 +25,7 @@ parts are the same everywhere. [FEATURES.md](FEATURES.md) tracks them per client
 | Unlock | The device half behind the platform's user verification; everyday or strict mode; the first half's password again when due | [UNL-1]–[UNL-3], [RC-6] |
 | Lock | Keys and items only in memory while unlocked; lock on idle, on demand and when the device locks | [CLI-3] |
 | Sync settings | **Only on this device**, or **Sync** with the server's address and the checkbox **Keep an encrypted copy of the stores on the server**. Turning sync off asks: keep the server for the other devices, or delete everything on the server. A refused device never registers again by itself | [CLI-13], [SRV-16] |
+| Move to another server | Under Sync while it is on: the new address and *This is my last device: delete everything on the old server*; nothing changes until the new server holds the same head; the mode moves along; each device moves by itself | [CLI-14] |
 | Sync | Agreed head and changed items per store; the later edit wins and the other is kept as a marked conflict copy | [CLI-8], [FLD-6] |
 | Devices | List, add by code after seeing the label, remove with a key rotation | [ENR-2]–[ENR-4], [ROT-1] |
 | Backup | Encrypted export file and the reminder when no server holds a copy; unencrypted export only after the password | [EXP-1]–[EXP-3] |

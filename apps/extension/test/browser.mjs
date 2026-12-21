@@ -513,6 +513,29 @@ try {
       check('sync is turned on again from nothing', /uploaded/.test(fresh ?? ''), `${fresh} | ${await a.evaluate(tabA, `${state} + ' | ' + document.getElementById('status').textContent`)}`);
       const other = await turnOn(second.b, second.tabB);
       check('the other browser only has to turn sync on', /current|pulled|pushed|merged/.test(other ?? ''), other);
+
+      // [CLI-14]: move to another server. Each browser moves by itself; the last one deletes everything on the old one.
+      const pwServer2 = process.env.ROOTPASS_TEST_PW_SERVER2;
+      if (!pwServer2) {
+        console.log('skip - move to another server: set ROOTPASS_TEST_PW_SERVER2 to a second rootpassd with ROOTPASSD_PASSWORD_ACCOUNTS=1');
+      } else {
+        await sleep((61 - (Math.floor(Date.now() / 1000) % 60)) * 1000); // a fresh sign-in window ([SRV-10])
+        const move = async (br, tab, url, last) => {
+          await br.evaluate(tab, `(() => { document.getElementById('status').textContent = ''; const f = document.getElementById('move-server');
+            f.elements.url.value = ${JSON.stringify(url)}; f.elements.last.checked = ${last}; f.requestSubmit(); })()`);
+          return br.waitFor(tab, "/Moved|Could not move/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 60000);
+        };
+        const where = (br, tab) => br.evaluate(tab, "import('./db.js').then((d) => d.get('meta', 'sync')).then((c) => `${c.url}/${c.mode ?? 'copy'}/${c.registered}`)");
+        const same = await move(a, tabA, pwServer, false);
+        check('a move to the same server is refused', /Could not move: that is the server/.test(same ?? ''), same);
+        const moved = await move(a, tabA, pwServer2, false);
+        check('the first browser moves to the new server and keeps its mode', /^Moved to .*Move each of your other devices/.test(moved ?? '') && await where(a, tabA) === `${new URL(pwServer2).origin}/copy/true`, `${moved} ${await where(a, tabA)}`);
+        await a.evaluate(tabA, "document.getElementById('sync-now').click()");
+        const after = await a.waitFor(tabA, `/current|pulled|pushed|merged|failed/.test(${state}) && ${state}`, 30000);
+        check('the moved browser syncs with the new server', /current|pulled|pushed|merged/.test(after ?? '') && after.includes(new URL(pwServer2).origin), after);
+        const last = await move(second.b, second.tabB, pwServer2, true);
+        check('the last browser moves and the old server deletes everything', /^Moved to .*deleted everything/.test(last ?? '') && await where(second.b, second.tabB) === `${new URL(pwServer2).origin}/copy/true`, `${last} ${await where(second.b, second.tabB)}`);
+      }
       // The server counts sign-ins per address and minute ([SRV-10]) and every browser here has one address: let the
       // window pass before the next part signs in to the same server.
       if (process.env.ROOTPASS_TEST_SERVER) await sleep((61 - (Math.floor(Date.now() / 1000) % 60)) * 1000);

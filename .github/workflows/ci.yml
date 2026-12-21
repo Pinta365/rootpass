@@ -121,8 +121,10 @@ jobs:
         run: |
           rootcard/target/debug/examples/host > "$RUNNER_TEMP/host.log" 2>&1 &
           ROOTPASSD_PORT=8799 ROOTPASSD_PASSWORD_ACCOUNTS=1 ROOTPASSD_DATA="$RUNNER_TEMP/rootpassd/" target/debug/rootpassd > "$RUNNER_TEMP/rootpassd.log" 2>&1 &
+          # A second server to move to ([CLI-14]).
+          ROOTPASSD_PORT=8798 ROOTPASSD_PASSWORD_ACCOUNTS=1 target/debug/rootpassd > "$RUNNER_TEMP/rootpassd2.log" 2>&1 &
           for i in $(seq 1 30); do
-            curl -fsS -o /dev/null http://127.0.0.1:8787/.well-known/rootcard && curl -sS -o /dev/null http://127.0.0.1:8799/ && break
+            curl -fsS -o /dev/null http://127.0.0.1:8787/.well-known/rootcard && curl -sS -o /dev/null http://127.0.0.1:8799/ && curl -sS -o /dev/null http://127.0.0.1:8798/ && break
             sleep 1
           done
           password="ci $(openssl rand -hex 16)"
@@ -138,6 +140,7 @@ jobs:
             echo "ROOTPASS_TEST_PASSWORD=$password"
             echo "ROOTPASS_TEST_SERVER=http://127.0.0.1:8799"
             echo "ROOTPASS_TEST_PW_SERVER=http://127.0.0.1:8799"
+            echo "ROOTPASS_TEST_PW_SERVER2=http://127.0.0.1:8798"
             echo "ROOTPASS_TEST_ROOTCARD=$PWD/rootcard/target/debug/rootcard"
             echo "ROOTPASS_TEST_CARD=$(ls "$RUNNER_TEMP"/identity/*.card.json)"
           } >> "$GITHUB_ENV"
@@ -354,8 +357,10 @@ jobs:
           cargo build -p rootpass-server --bin rootpassd
           rootcard/target/debug/examples/host > "$RUNNER_TEMP/host.log" 2>&1 &
           ROOTPASSD_PORT=8799 ROOTPASSD_DATA="$RUNNER_TEMP/rootpassd/" target/debug/rootpassd > "$RUNNER_TEMP/rootpassd.log" 2>&1 &
+          # A second server to move to ([CLI-14]).
+          ROOTPASSD_PORT=8798 target/debug/rootpassd > "$RUNNER_TEMP/rootpassd2.log" 2>&1 &
           for i in $(seq 1 30); do
-            curl -fsS -o /dev/null http://127.0.0.1:8787/.well-known/rootcard && curl -sS -o /dev/null http://127.0.0.1:8799/ && break
+            curl -fsS -o /dev/null http://127.0.0.1:8787/.well-known/rootcard && curl -sS -o /dev/null http://127.0.0.1:8799/ && curl -sS -o /dev/null http://127.0.0.1:8798/ && break
             sleep 1
           done
           password="ci-$(openssl rand -hex 16)"
@@ -399,8 +404,9 @@ jobs:
             adb shell input keyevent 66
             adb reverse tcp:8787 tcp:8787
             adb reverse tcp:8799 tcp:8799
+            adb reverse tcp:8798 tcp:8798
             adb reverse tcp:8797 tcp:8797
-            ./gradlew -Pe2e connectedE2eAndroidTest -Pandroid.testInstrumentationRunnerArguments.rootcardFresh=http://127.0.0.1:8797/fresh -Pandroid.testInstrumentationRunnerArguments.rootcardHost=http://127.0.0.1:8787 -Pandroid.testInstrumentationRunnerArguments.rootpassServer=http://127.0.0.1:8799 "-Pandroid.testInstrumentationRunnerArguments.rootcardHandle=$E2E_HANDLE" "-Pandroid.testInstrumentationRunnerArguments.rootcardPassword=$E2E_PASSWORD" || { mkdir -p app/build/reports/androidTests && adb logcat -d -b crash -b main > app/build/reports/androidTests/logcat.txt; exit 1; }
+            ./gradlew -Pe2e connectedE2eAndroidTest -Pandroid.testInstrumentationRunnerArguments.rootpassServer2=http://127.0.0.1:8798 -Pandroid.testInstrumentationRunnerArguments.rootcardFresh=http://127.0.0.1:8797/fresh -Pandroid.testInstrumentationRunnerArguments.rootcardHost=http://127.0.0.1:8787 -Pandroid.testInstrumentationRunnerArguments.rootpassServer=http://127.0.0.1:8799 "-Pandroid.testInstrumentationRunnerArguments.rootcardHandle=$E2E_HANDLE" "-Pandroid.testInstrumentationRunnerArguments.rootcardPassword=$E2E_PASSWORD" || { mkdir -p app/build/reports/androidTests && adb logcat -d -b crash -b main > app/build/reports/androidTests/logcat.txt; exit 1; }
       - name: The test made a fresh rootcard instance ([RC-5]), so the write-back was not skipped
         run: cat "$RUNNER_TEMP/fresh.log" && grep -q '"POST /fresh HTTP/1.1" 200' "$RUNNER_TEMP/fresh.log"
       - name: Host logs

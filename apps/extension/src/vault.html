@@ -154,6 +154,19 @@
             here. If you did not switch, tell the server again:
             <button type="button" id="mode-keep">Keep no copy on the server</button></p>
         </form>
+        <details id="move-box">
+          <summary>Move to another server</summary>
+          <!-- [CLI-14]: nothing changes here until the new server holds the same stores. -->
+          <form id="move-server">
+            <p class="sub">This browser moves its sync to the new server, keeping the choice above. Each of your other
+              devices moves by itself, the same way. Nothing changes here until the new server holds your stores.</p>
+            <label>New server <input name="url" type="url" required></label>
+            <label class="rootcard-only">rootcard password (only if the new server does not know this browser yet, or to
+              delete on the old server) <input name="password" type="password" autocomplete="current-password"></label>
+            <label><input type="checkbox" name="last"> This is my last device: delete everything on the old server</label>
+            <button>Move</button>
+          </form>
+        </details>
       </div>
       <form id="sync-off" hidden>
         <h3>Turn sync off</h3>

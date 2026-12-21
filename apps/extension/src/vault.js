@@ -1741,45 +1741,78 @@ $('sync-off').addEventListener('change', () => {
 });
 $('sync-off-cancel').addEventListener('click', () => showSync());
 
+/**
+ * Join a sync server as turning sync on does ([CLI-13]): sign in with the device key; register only when the server
+ * does not know the device. → 'known' (it signed in), 'joined' (it registered), or 'password' when registering needs
+ * the rootcard password and none was given ([SRV-3]). In a password identity the device creates the identity with its
+ * own key and registers the store's other devices ([SRV-21], [SRV-22]).
+ */
+async function joinServer(reg, password) {
+  const identity = await db.get('meta', 'identity');
+  const account = JSON.parse(store.head()).account;
+  try {
+    await reg.login(account, device);
+    return 'known';
+  } catch (e) {
+    if (e.code !== 'unauthorized' && e.code !== 'not_found') throw e;
+  }
+  if (pw) {
+    await reg.registerPassword('device', account, device);
+    const devices = JSON.parse(store.body()).devices;
+    for (const [id, d] of Object.entries(devices)) {
+      if (id === b64(device.id)) continue;
+      await reg.registerPassword('approver', account, device, unb64(id), unb64(d.auth.split(':')[1])).catch(() => {});
+    }
+  } else {
+    if (!password) return 'password';
+    const rc = await signIn({ base: identity.home, handle: identity.handle, password });
+    try {
+      await reg.register(rc, device);
+    } finally {
+      await rc.close().catch(() => {});
+    }
+  }
+  const ka = await db.get('meta', 'kitauth');
+  if (ka) await db.put('meta', 'kitauth', { key: ka.key }); // the new server needs the kit auth key ([KIT-5])
+  return 'joined';
+}
+
+/** Forget the identity at a server ([SRV-9]): a fresh rootcard proof, or this device's signature in a password identity. */
+async function forgetAt(s, password) {
+  const account = JSON.parse(store.head()).account;
+  if (pw) {
+    await s.forgetPassword(account, device);
+    return;
+  }
+  const identity = await db.get('meta', 'identity');
+  let rc;
+  try {
+    rc = await signIn({ base: identity.home, handle: identity.handle, password });
+  } catch (e) {
+    // A wrong password fails to open the rootcard vault, or the home refuses the sign-in it signed.
+    if (['unlock_failed', 'wrong_account_key', 'bad_signature'].includes(e.code ?? e.message)) throw new Error('wrong rootcard password');
+    throw e;
+  }
+  try {
+    await s.forget(rc);
+  } finally {
+    await rc.close().catch(() => {});
+  }
+}
+
 // Turning sync on ([CLI-13]): sign in with the device key; register only when the server does not know the device.
 $('connect').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const f = ev.target.elements;
-  const identity = await db.get('meta', 'identity');
-  const account = JSON.parse(store.head()).account;
-  let rc;
   try {
     const reg = server(f.url.value.trim());
     syncState('connecting…');
-    let known = true;
-    try {
-      await reg.login(account, device);
-    } catch (e) {
-      if (e.code !== 'unauthorized' && e.code !== 'not_found') throw e;
-      known = false;
-    }
-    if (!known && pw) {
-      // [SRV-21]: this device creates the identity at the server with its own key; no password is involved. It then
-      // registers the store's other devices, so that they only have to turn sync on ([SRV-22]).
-      await reg.registerPassword('device', account, device);
-      const devices = JSON.parse(store.body()).devices;
-      for (const [id, d] of Object.entries(devices)) {
-        if (id === b64(device.id)) continue;
-        await reg.registerPassword('approver', account, device, unb64(id), unb64(d.auth.split(':')[1])).catch(() => {});
-      }
-      const ka = await db.get('meta', 'kitauth');
-      if (ka) await db.put('meta', 'kitauth', { key: ka.key });
-    } else if (!known) {
-      if (!f.password.value) {
-        // [SRV-3]: registering needs a rootcard proof, so the password is asked for only now.
-        $('connect-password').hidden = false;
-        syncState('(off)');
-        status('This server does not know this browser yet. Enter your rootcard password to register it.');
-        return;
-      }
-      rc = await signIn({ base: identity.home, handle: identity.handle, password: f.password.value });
-      f.password.value = '';
-      await reg.register(rc, device);
+    if (await joinServer(reg, f.password.value) === 'password') {
+      // [SRV-3]: registering needs a rootcard proof, so the password is asked for only now.
+      $('connect-password').hidden = false;
+      syncState('(off)');
+      status('This server does not know this browser yet. Enter your rootcard password to register it.');
+      return;
     }
     api = reg; // keep the session for the sync that follows
     await pushKitAuth().catch(() => {});
@@ -1793,7 +1826,6 @@ $('connect').addEventListener('submit', async (ev) => {
       : `could not connect: ${S1_ERRORS[e.code] ?? e.code ?? e.message}`);
   } finally {
     f.password.value = '';
-    await rc?.close().catch(() => {});
   }
 });
 
@@ -1804,28 +1836,13 @@ $('sync-off').addEventListener('submit', async (ev) => {
   const cfg = await db.get('meta', 'sync');
   if (!cfg?.registered || !store) return;
   const forget = f.what.value === 'forget';
-  let rc;
   try {
     if (forget) {
       if (!f.sure.checked) {
         status('Tick the box to confirm that everything on the server is deleted.');
         return;
       }
-      const s = await session(cfg, true);
-      const account = JSON.parse(store.head()).account;
-      if (pw) {
-        await s.forgetPassword(account, device);
-      } else {
-        const identity = await db.get('meta', 'identity');
-        try {
-          rc = await signIn({ base: identity.home, handle: identity.handle, password: f.password.value });
-        } catch (e) {
-          // A wrong password fails to open the rootcard vault, or the home refuses the sign-in it signed.
-          if (['unlock_failed', 'wrong_account_key', 'bad_signature'].includes(e.code ?? e.message)) throw new Error('wrong rootcard password');
-          throw e;
-        }
-        await s.forget(rc);
-      }
+      await forgetAt(await session(cfg, true), f.password.value);
       const ka = await db.get('meta', 'kitauth');
       if (ka) await db.put('meta', 'kitauth', { key: ka.key });
     } else {
@@ -1845,9 +1862,98 @@ $('sync-off').addEventListener('submit', async (ev) => {
     status(`Could not turn sync off: ${code}`);
   } finally {
     f.password.value = '';
-    await rc?.close().catch(() => {});
   }
 });
+
+// Moving to another server ([CLI-14]): nothing changes on this device until the new server holds the same head.
+$('move-server').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const f = ev.target.elements;
+  const cfg = await db.get('meta', 'sync');
+  if (!cfg?.registered || !store) return;
+  let to;
+  try {
+    const reg = server(f.url.value.trim());
+    if (reg.origin === new URL(cfg.url).origin) throw new SyncError('same_server');
+    if (f.last.checked && !pw && !f.password.value) {
+      status('Enter your rootcard password: deleting everything on the old server needs it.');
+      return;
+    }
+    syncState(`syncing… (moving to ${reg.origin})`);
+    // 1. Bring this device up to date with the current server.
+    if (cfg.mode === 'direct') {
+      await runDirect(cfg).catch(() => {}); // best effort: with no copy, the other devices bring the rest
+    } else {
+      await runSync();
+      const head = await call(cfg, 'GET', `/stores/${storeId}`).then((r) => canonicalString(r.head)).catch(() => undefined);
+      if (head !== store.head()) throw new SyncError('stale');
+    }
+    // 2. Join the new server as turning sync on does.
+    const joined = await joinServer(reg, f.password.value);
+    if (joined === 'password') {
+      status('The new server does not know this browser yet. Enter your rootcard password to register it.');
+      await showSync();
+      return;
+    }
+    if (!reg.signedIn) await reg.login(JSON.parse(store.head()).account, device);
+    // 3. A new identity there gets this device's mode before anything is uploaded; else the server's mode counts.
+    const mode = cfg.mode ?? 'copy';
+    let newMode = mode;
+    if (joined === 'joined') {
+      await reg.call('PUT', '/settings', { mode });
+    } else {
+      newMode = (await reg.call('GET', '/settings')).mode;
+      if (newMode === 'copy' && mode === 'direct') newMode = 'direct'; // a copy is only offered (review E5)
+    }
+    // 4. Sync with the new server; with a copy, its head must be the one held here.
+    to = { url: reg.origin, registered: true, mode: newMode };
+    if (newMode === 'copy') {
+      const meta = await db.get('meta', 'device');
+      took(await syncStore(reg, { core, device, account: meta.account, store, storeId, records }));
+      const there = canonicalString((await reg.call('GET', `/stores/${storeId}`)).head);
+      if (there !== store.head()) throw new SyncError('stale');
+    }
+    // 5. Switch. The old server keeps the identity for the other devices unless this is the last one.
+    const old = api;
+    stopDirect();
+    clearTimeout(syncTimer);
+    api = reg;
+    await pushKitAuth().catch(() => {});
+    await db.put('meta', 'sync', to);
+    let note = `Moved to ${reg.origin}. Move each of your other devices the same way.`;
+    if (f.last.checked) {
+      try {
+        let at = old?.origin === new URL(cfg.url).origin && old.signedIn ? old : undefined;
+        if (!at) {
+          at = server(cfg.url);
+          await at.login(JSON.parse(store.head()).account, device);
+        }
+        await forgetAt(at, f.password.value);
+        note = `Moved to ${reg.origin}, and the old server deleted everything it held for this rootpass.`;
+      } catch (e) {
+        note = `Moved to ${reg.origin}, but the old server could not delete this rootpass: ${e.code ?? e.message}`;
+      }
+    } else {
+      await old?.logout().catch(() => {});
+    }
+    f.url.value = '';
+    f.last.checked = false;
+    $('move-box').open = false;
+    await refreshMode();
+    scheduleSync(0);
+    status(note);
+  } catch (e) {
+    await showSync();
+    status(`Could not move: ${MOVE_ERRORS[e.code] ?? S1_ERRORS[e.code] ?? e.code ?? e.message}. Sync stays with ${cfg.url}.`);
+  } finally {
+    f.password.value = '';
+  }
+});
+const MOVE_ERRORS = {
+  same_server: 'that is the server this browser already syncs with',
+  stale: 'the servers do not hold the same stores yet; try again after Sync now',
+  bad_url: 'the address must be https (or http on this computer)',
+};
 $('sync-now').addEventListener('click', () => runSync());
 
 // Approving a new device ([ENR-3], [ENR-4]): fetch its request from the mailbox of the code the user typed, show the

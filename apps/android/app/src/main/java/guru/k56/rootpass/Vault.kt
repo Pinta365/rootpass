@@ -1280,52 +1280,141 @@ object Vault {
     suspend fun connect(url: String, password: String) {
         withContext(Dispatchers.IO) {
             mutex.withLock {
-                val (s, d, _) = requireOpen()
-                val identity = JSONObject(db.get("meta", "identity") ?: throw IllegalStateException("not_set_up"))
-                val account = identity.getString("account")
                 val reg = SyncServer(url)
-                val known = try {
-                    reg.login(account, d)
-                    true
-                } catch (e: HttpError) {
-                    if (e.code != "unauthorized" && e.code != "not_found") throw e
-                    false
-                }
-                if (!known && S1.isPassword(account)) {
-                    try {
-                        reg.registerPassword("device", account, d)
-                    } catch (e: HttpError) {
-                        if (e.code == "unauthorized") {
-                            throw IllegalStateException(
-                                "This Rootpass already syncs with that server from another device: add this phone from " +
-                                    "that device, or set it up again with the emergency kit.",
-                            )
-                        }
-                        throw e
-                    }
-                    val me = b64(d.id())
-                    val devices = JSONObject(s.body()).getJSONObject("devices")
-                    for (id in devices.keyList()) {
-                        if (id == me) continue
-                        val auth = unb64(devices.getJSONObject(id).getString("auth").substringAfter(':'))
-                        runCatching { reg.registerPassword("approver", account, d, unb64(id), auth) }
-                    }
-                    forgetKitAuthSent()
-                } else if (!known) {
-                    if (password.isEmpty()) throw RegistrationNeedsPassword()
-                    val rc = RootcardSession.signIn(identity.getString("home"), identity.getString("handle"), password)
-                    try {
-                        reg.register(rc, d)
-                    } finally {
-                        rc.close()
-                    }
-                }
+                join(reg, password)
                 runCatching { pushKitAuth(reg) }
                 api = reg
                 db.put("meta", "sync", JSONObject().put("url", reg.origin).put("registered", true).toString())
             }
         }
         runSync()
+    }
+
+    /**
+     * Join a server as turning sync on does ([CLI-13]). → true when this phone registered there, false when the server
+     * already knew it. Holds [mutex].
+     */
+    private fun join(reg: SyncServer, password: String): Boolean {
+        val (s, d, _) = requireOpen()
+        val identity = JSONObject(db.get("meta", "identity") ?: throw IllegalStateException("not_set_up"))
+        val account = identity.getString("account")
+        try {
+            reg.login(account, d)
+            return false
+        } catch (e: HttpError) {
+            if (e.code != "unauthorized" && e.code != "not_found") throw e
+        }
+        if (S1.isPassword(account)) {
+            try {
+                reg.registerPassword("device", account, d)
+            } catch (e: HttpError) {
+                if (e.code == "unauthorized") {
+                    throw IllegalStateException(
+                        "This Rootpass already syncs with that server from another device: add this phone from " +
+                            "that device, or set it up again with the emergency kit.",
+                    )
+                }
+                throw e
+            }
+            val me = b64(d.id())
+            val devices = JSONObject(s.body()).getJSONObject("devices")
+            for (id in devices.keyList()) {
+                if (id == me) continue
+                val auth = unb64(devices.getJSONObject(id).getString("auth").substringAfter(':'))
+                runCatching { reg.registerPassword("approver", account, d, unb64(id), auth) }
+            }
+            forgetKitAuthSent()
+        } else {
+            if (password.isEmpty()) throw RegistrationNeedsPassword()
+            val rc = RootcardSession.signIn(identity.getString("home"), identity.getString("handle"), password)
+            try {
+                reg.register(rc, d)
+            } finally {
+                rc.close()
+            }
+        }
+        return true
+    }
+
+    /**
+     * Move to another server ([CLI-14]). Nothing changes on this phone until the new server holds the head it holds
+     * (with a copy): sync with the current server, join the new one, give a new identity there this phone's mode before
+     * anything is uploaded, sync, check the head, then switch. With `last`, forget the identity at the old server
+     * ([SRV-9]) afterwards; a failure there leaves the move done. → the message to show.
+     */
+    suspend fun moveServer(url: String, password: String, last: Boolean): String {
+        val cfg = syncConfig()?.takeIf { it.optBoolean("registered") } ?: throw IllegalStateException("Turn on sync first.")
+        val oldUrl = cfg.getString("url")
+        val reg = SyncServer(url)
+        if (reg.origin == Http.origin(oldUrl)) throw SyncError("same_server")
+        if (last && !isPassword() && password.isEmpty()) {
+            throw IllegalStateException("Enter your rootcard password: deleting everything on the old server needs it.")
+        }
+        val mode = cfg.optString("mode", "copy").ifEmpty { "copy" }
+        // 1. Up to date with the current server. With no copy there, the other devices bring the rest.
+        if (mode == "direct") runCatching { syncOnce() } else syncOnce()
+        val old = withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val gen = epoch.get()
+                val (s, d, sid) = requireOpen()
+                val account = account() ?: throw IllegalStateException("not_set_up")
+                if (mode != "direct" && canon(serverApi(cfg).call("GET", "/stores/$sid").getJSONObject("head")) != s.head()) {
+                    throw SyncError("stale")
+                }
+                // 2. Join the new server; 3. a new identity there gets this phone's mode first (review E5 otherwise).
+                val joined = join(reg, password)
+                if (!reg.signedIn) reg.login(account, d)
+                val newMode = if (joined) {
+                    reg.call("PUT", "/settings", JSONObject().put("mode", mode).toString())
+                    mode
+                } else {
+                    reg.call("GET", "/settings").getString("mode").let { if (it == "copy" && mode == "direct") "direct" else it }
+                }
+                // 4. With a copy, the new server must hold the head this phone holds.
+                if (newMode == "copy") {
+                    records = sync.syncStore(reg, d, account, sid, s, records) { adopt(gen, it) }.records
+                    val held = requireOpen().first.head()
+                    if (canon(reg.call("GET", "/stores/$sid").getJSONObject("head")) != held) throw SyncError("stale")
+                }
+                // 5. Switch.
+                val prev = api
+                runCatching { pushKitAuth(reg) }
+                api = reg
+                db.put("meta", "sync", JSONObject().put("url", reg.origin).put("registered", true).put("mode", newMode).toString())
+                prev
+            }
+        }
+        stopDirect()
+        var note = "Moved to ${reg.origin}. Move each of your other devices the same way."
+        withContext(Dispatchers.IO) {
+            if (!last) {
+                runCatching { old?.logout() }
+                return@withContext
+            }
+            note = try {
+                mutex.withLock {
+                    val d = requireOpen().second
+                    val account = account() ?: throw IllegalStateException("not_set_up")
+                    val at = old?.takeIf { it.origin == Http.origin(oldUrl) && it.signedIn }
+                        ?: SyncServer(oldUrl).also { it.login(account, d) }
+                    if (S1.isPassword(account)) {
+                        at.forgetPassword(account, d)
+                    } else {
+                        val rc = signIn(password)
+                        try {
+                            at.forget(rc)
+                        } finally {
+                            rc.close()
+                        }
+                    }
+                }
+                "Moved to ${reg.origin}, and the old server deleted everything it held for this Rootpass."
+            } catch (e: Exception) {
+                "Moved to ${reg.origin}, but the old server could not delete this Rootpass: ${e.message}"
+            }
+        }
+        scheduleSync(0)
+        return note
     }
 
     /** The server may have forgotten the kit `auth` key with the identity: send it again after the next sign-in ([KIT-5]). */
