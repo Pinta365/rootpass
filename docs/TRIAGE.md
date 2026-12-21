@@ -22,9 +22,10 @@ Every triaged issue has one type, one priority, at least one area and a mileston
 
 | Milestone | Holds |
 |---|---|
-| `v1` | Everything the external review covers: the daily features at Proton Pass level, kit flows, hardening |
+| `v1` | Everything the external review covers: the daily features at Proton Pass level, kit flows, hardening; sharing between identities (owner, 2026-12-22) |
 | `External review` | The review itself (phase 7) and what must happen before the first real use |
-| `v2` | Sharing, secure links, attachments, breach check, CLI and SSH agent |
+| `v1.1` | The native desktop client (#52) |
+| `v2` | Secure links, attachments, passkeys, CLI and SSH agent |
 
 ## Priority
 
@@ -45,7 +46,7 @@ Rules that keep the order honest:
    `P1-high`; if the rule itself is wrong, the issue also gets `area:spec`.
 3. A `decision` issue is settled before its work starts; the owner has asked agents to decide themselves with security
    first and to write the reason in the issue, the spec (SPEC §17) and DECISIONS.md.
-4. Inside one priority, work in milestone order (`v1`, then `External review`, then `v2`), then the oldest first.
+4. Inside one priority, work in milestone order (`v1`, `External review`, `v1.1`, `v2`), then the oldest first.
 
 ## The work queue
 
