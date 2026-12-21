@@ -1065,13 +1065,16 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   enrolled in. Every client does the following:
   1. At unlock it opens every store it holds ([UNL-1] step 4). A store that does not open (a damaged head or record,
      or keys this device does not hold) does not stop the others: it is left as saved, neither synced nor offered
-     ([CLI-15] 5), the client says so, and no master password change ([PW-8]) or move to another server starts while
-     there is one; unlock fails only when no store opens. A device change for every store (item 4) is recorded for it
-     as well and made once it opens. Autofill ([CLI-5], [CLI-9], [CLI-10]) answers from the
+     ([CLI-15] 5), the client says so, and no master password change ([PW-8]), new kit ([KIT-4]), new store (item 3)
+     or move to another server starts while there is one, nor does a master password change complete ([PW-12]);
+     unlock fails only when no store opens. A device change for every store (item 4) is recorded for it as well and
+     made once it opens. A removal is recorded for every store the device holds, whether it lists the device or not. Autofill ([CLI-5], [CLI-9], [CLI-10]) answers from the
      items of every open store, and names an item by its store id and its item id. It syncs every open store
      ([CLI-8]); a store the server refuses over its quota (`quota`, [SRV-10]) does not stop the others, and the client
      says how many stores were not synced. A move to another server ([CLI-14]) checks and uploads every store, and
-     deletes the old server's copy only when that server holds no store the device lacks.
+     deletes the old server's copy only when that server holds no store the device lacks. A device removed from a
+     store the server refuses over its quota is still removed at the server ([SRV-4]); the store's rotation is
+     uploaded once the server takes it.
   2. It shows one store at a time, chosen in a store selector that lists every open store by name. New items, folders
      and imports from other password managers ([EXP-4]) go to the selected store, and the selected store can be
      renamed. A plaintext export ([EXP-3]) covers every open store; an export file ([EXP-1]) already holds every
@@ -1079,20 +1082,35 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   3. **A new store** gets a new store id, the name the user gives it and a new `VK`, with the same entries as the
      other stores: every device that every open store lists, each with its own wrap ([HED-8]) and its body entry
      carried over unchanged, and the selected store's kit if it has one. A device that only some stores list is not
-     passed on (AR-P7). Its first head is the base of its first sync ([CLI-8]).
+     passed on (AR-P7). Its first head is the base of its first sync ([CLI-8]). A new store starts from the
+     identity's current state: the client refuses it while a master password change is not complete or a store did
+     not open, syncs first, makes the device changes it still owes (item 4), and refuses it while one is still
+     waiting or, with a server copy, while the server's head of a store is not the one the device holds.
   4. **Changes to the identity's devices apply to every store:** an approved device is added to each ([ENR-4]), a
      revoked device is removed from each with a rotation of each ([ROT-1]), and a new kit replaces the kit entry of each
      ([KIT-4]). A new store key on the user's request ([ROT-3]) rotates the selected store. The client records a change
      for every store it is for before it changes any of them, so a change that ends half-way is made in the stores it
      did not reach at the next unlock or sync: an approved device is carried over from the store it was approved in,
-     and from no other, unless it is being revoked, and a new kit from the store that got it first ([HED-12]). A master password change
-     ([PW-10]) and a rekey ([PW-11]) are made in every store at the password they are for; the change is complete
-     ([PW-12]) once every store lists the device's new keys.
+     and from no other, unless it is being revoked, and a new kit from the store that got it first ([HED-12]). A master
+     password change ([PW-10]) and a rekey ([PW-11]) are made in every store at the password they are for; the change
+     is complete ([PW-12]) once every store lists the device's new keys. A store still at the old password that the
+     device which made the change did not change (made meanwhile on a device that had not learned of it) is brought to
+     the new one by any device that holds both passwords of the change and has it open, as [PW-10] does, with the kit
+     of a store already at the new password; with a server copy only once the server's head of that store is the one
+     the device holds. A device whose entry such a store still lists under its old keys rekeys it ([PW-11]), also
+     after its own change completed.
   5. **A store the device has not held before** that arrives by sync, in the server's list of the identity's stores
      (`GET /v0/stores`, [SRV-13]) or from a peer ([PER-2]), is verified as a first contact ([HED-2]), checked record by
      record ([HED-11]) and kept only after the user confirms it. The client shows the store's name and the device that
      created it: the device entry that names itself as its approver (`by`) and was added last ([HED-12]). Until then
-     nothing of the store is kept; a store the user declines is offered again after the next unlock.
+     nothing of the store is kept; a store the user declines is offered again after the next unlock. In a password
+     identity a store at another master password is offered only when the device can bring it to the current one
+     (item 4). **Before an accepted store is kept** it is brought in line with the open stores, since it may have been
+     made on a device that had not learned of a change: it is brought to the current password (item 4); every device
+     that every open store lists and it lacks is carried in from the selected store; every device it lists that not
+     every open store lists is removed with a rotation ([ROT-1]); and a kit older (`added`) than the selected store's
+     is replaced by that kit with a rotation ([KIT-4]). A newer kit is left as it is: an accepted store passes nothing
+     on to the other stores. The changes are uploaded at the next sync.
 
   *Rationale:* stores separate items (personal, work) and are what will be shared later (#31); a device that showed
   or filled from only one of them would hide the others' items without saying so.

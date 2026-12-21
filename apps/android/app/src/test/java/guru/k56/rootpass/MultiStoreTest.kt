@@ -41,6 +41,12 @@ class MultiStoreTest {
     private fun login(title: String) = JSONObject().put("v", 1).put("type", "login")
         .put("created", 1).put("modified", 1).put("fields", JSONObject().put("title", title).put("password", "pw"))
 
+    /** The devices that every store of `open` lists, as [Vault]'s `sharedDevices` ([CLI-15] 3, AR-P7). */
+    private fun shared(vararg open: Store): List<String> {
+        val all = open.map { JSONObject(it.body()).getJSONObject("devices") }
+        return all.first().keyList().filter { id -> all.all { it.has(id) } }
+    }
+
     /** A's first store with B enrolled, and a second store made from it as [Vault.addStore] does. */
     private fun twoStores(): Pair<Store, Store> {
         val first = Store.create(account, "Personal", a, "A", false, ByteArray(0), now())
@@ -49,9 +55,95 @@ class MultiStoreTest {
         first.commit()
         val made = Store.create(account, "Work", a, "A", false, ByteArray(0), now() + 1)
         val me = b64(a.id())
-        for (id in JSONObject(first.body()).getJSONObject("devices").keyList()) if (id != me) made.carryDevice(first, id)
+        for (id in shared(first)) if (id != me) made.carryDevice(first, id)
+        made.carryKit(first)
         made.commit()
         return first to made
+    }
+
+    @Test
+    fun aNewStoreGetsOnlyTheDevicesEveryOpenStoreLists() {
+        val (first, work) = twoStores()
+        // `other` lists only A: B, which `first` lists, is not passed on to a store made from both (AR-P7).
+        val other = Store.create(account, "Other", a, "A", false, ByteArray(0), now())
+        other.commit()
+        assertEquals(setOf(b64(a.id())), shared(first, other).toSet())
+        assertEquals(devicesOf(first).toSet(), devicesOf(work).toSet())
+    }
+
+    /** A store made on another device with its own view of the identity's devices and kit. */
+    private fun madeElsewhere(devices: List<Pair<String, Store>>, kit: ByteArray = ByteArray(0)): Store {
+        val w = Store.create(account, "Made elsewhere", a, "A", false, kit, now())
+        for ((id, from) in devices) w.carryDevice(from, id)
+        w.commit()
+        return w
+    }
+
+    @Test
+    fun anAcceptedStoreLosesADeviceTheOpenStoresDoNotAllListWithARotation() {
+        val first = Store.create(account, "Personal", a, "A", false, ByteArray(0), now())
+        val t = enrollmentCode()
+        first.addDevice(t, b.enrollmentRequest(t, account, "B", false), a.id(), now())
+        first.commit()
+        val sel = Store.create(account, "Work", a, "A", false, ByteArray(0), now())
+        sel.commit()
+        val w = madeElsewhere(listOf(b64(b.id()) to first))
+        val out = Sync(MemKv()).align(w, emptyMap(), sel, shared(sel, first))
+        assertNotNull(out)
+        assertEquals(false, out!!.kit)
+        assertEquals(setOf(b64(a.id())), devicesOf(w).toSet())
+        val head = w.commit()!!
+        assertEquals(2L, JSONObject(head).getLong("epoch"))
+        assertTrue(runCatching { Store.open(head, b) }.isFailure)
+    }
+
+    @Test
+    fun anAcceptedStoreGetsADeviceEveryOpenStoreListsWithoutARotation() {
+        val (first, _) = twoStores()
+        val w = madeElsewhere(emptyList())
+        val sync = Sync(MemKv())
+        assertNotNull(sync.align(w, emptyMap(), first, shared(first)))
+        assertTrue(b64(b.id()) in devicesOf(w))
+        val head = w.commit()!!
+        assertEquals(1L, JSONObject(head).getLong("epoch"))
+        Store.open(head, b)
+        // Accept: a store already in line is left as it is.
+        assertNull(sync.align(w, emptyMap(), first, shared(first)))
+    }
+
+    @Test
+    fun anAcceptedStoreWithAnOlderKitGetsTheOpenStoresKitANewerOneIsKept() {
+        val oldKit = kitGenerate()
+        val w = madeElsewhere(emptyList(), kitBox(oldKit, r, account))
+        val sel = Store.create(account, "Personal", a, "A", false, ByteArray(0), now())
+        val newKit = kitGenerate()
+        sel.setKit(kitBox(newKit, r, account), now() + 60)
+        sel.commit()
+        val sync = Sync(MemKv())
+        assertEquals(true, sync.align(w, emptyMap(), sel, shared(sel))?.kit)
+        val head = w.commit()!!
+        Store.openWithKit(head, newKit, r, account)
+        assertTrue(runCatching { Store.openWithKit(head, oldKit, r, account) }.isFailure)
+        // Reject: a store whose kit is newer than the open store's keeps it, and passes nothing back.
+        val newer = kitGenerate()
+        val v = madeElsewhere(emptyList(), kitBox(newer, r, account))
+        v.setKit(kitBox(newer, r, account), now() + 600)
+        v.commit()
+        assertNull(sync.align(v, emptyMap(), sel, shared(v)))
+    }
+
+    @Test
+    fun aNewStoreWaitsForAnApprovalOrAKitNotYetCarriedIntoEveryStore() {
+        val kv = MemKv()
+        val sync = Sync(kv)
+        assertTrue(!sync.pendingMarks(listOf("s")))
+        kv.batch(sync.carryOps(listOf("s"), b64(b.id()), "first"))
+        assertTrue(sync.pendingMarks(listOf("s")))
+        kv.del("meta", "carry:s")
+        kv.batch(sync.kitFromOps(listOf("s"), "first"))
+        assertTrue(sync.pendingMarks(listOf("s")))
+        kv.del("meta", "kitfrom:s")
+        assertTrue(!sync.pendingMarks(listOf("s")))
     }
 
     /** A copy of `s` as the server or a peer sends it: head, epochs and records ([SRV-13], [PER-2]). */

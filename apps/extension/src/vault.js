@@ -21,8 +21,8 @@ import { totpCode } from './totp.js';
 import { health, healthLabels, inHealthFilter } from './health.js';
 import { BREACH_NOTE, checkBreaches } from './breach.js';
 import {
-  SyncError, acceptPut, carryOps, catchUp, eachStore, finishKit, finishRevocations, hasPending, keep, kitFromOps,
-  knownEpochs, openWith, rotateStore, saveChange, server, storeReply, syncStore,
+  SyncError, acceptPut, align, carryOps, catchUp, eachStore, finishKit, finishRevocations, hasPending, keep, kitFromOps,
+  knownEpochs, openWith, pendingMarks, rotateStore, saveChange, server, storeReply, syncStore,
 } from './sync.js';
 import { asServer, peers } from './peer.js';
 import * as db from './db.js';
@@ -487,6 +487,8 @@ $('kit-new').addEventListener('submit', async (ev) => {
   let s;
   let r;
   try {
+    // [CLI-15] 4: the old kit would still open a store that did not open here, so a new kit waits for it.
+    if (unopened.size > 0) throw new Error('a store did not open on this device; a new kit waits until every store opens');
     status(`Checking your ${secretName(pw)}…`);
     const identity = await db.get('meta', 'identity');
     const meta = await db.get('meta', 'device');
@@ -664,6 +666,68 @@ const keysIn = (s) => [device, ...others].find((k) => lists(s, k)) ?? device;
 /** A store's `seed`. */
 const seedOf = (s) => unb64(JSON.parse(s.body()).seed);
 
+/**
+ * [CLI-15] 4: whether store `s`, at the change's old password with this device's old keys, can be brought to the new
+ * one here ([`bringChange`]): this device holds both halves and an open store is at the new password already.
+ */
+function bringable(s) {
+  if (!change || !keysOf(change.old) || !keysOf(change.new)) return false;
+  return equal(seedOf(s), core.seedPin(change.old)) && lists(s, keysOf(change.old)) && Boolean(atNew());
+}
+
+/** An open store at the change's new password that has a kit, to take the kit from. */
+function atNew() {
+  const sid = openIds().find((o) => equal(seedOf(entry(o).store), core.seedPin(change.new)) && JSON.parse(entry(o).store.body()).kit);
+  return sid && entry(sid).store;
+}
+
+/**
+ * [PW-10], [CLI-15] 4: move store `s` from the change's old password to the new one, as the device that made the change
+ * does: this device's new keys, the kit of a store already at the new password, the new `seed` and a new store key.
+ * For a store the device that made the change never held (made elsewhere meanwhile, or found later). Returns the
+ * re-encrypted records.
+ */
+function bringChange(s, recs) {
+  const box = JSON.parse(atNew().body()).kit.box;
+  const kitBox = unb64(box.split(':')[1]);
+  try {
+    const listedIds = Object.keys(JSON.parse(s.body()).items);
+    const all = canonicalString(listedIds.map((id) => JSON.parse(recs.get(id))));
+    const out = new Map();
+    for (const r of JSON.parse(s.changePassword(keysOf(change.old), keysOf(change.new), kitBox, now(), all, random))) {
+      out.set(r.id, canonicalString(r));
+    }
+    return out;
+  } finally {
+    kitBox.fill(0);
+  }
+}
+
+/**
+ * [CLI-15] 4: bring every open store that is [`bringable`] to the new password. With a server copy only once the server
+ * agrees on the store's head, so that this does not race the device that made the change. Returns whether a head was
+ * written.
+ */
+async function bringStores() {
+  const cfg = await db.get('meta', 'sync');
+  const copy = cfg?.registered && cfg.mode !== 'direct';
+  let wrote = false;
+  for (const sid of openIds()) {
+    const e = entry(sid);
+    if (!e || !bringable(e.store)) continue;
+    if (copy && (await db.get('meta', `base:${sid}`)) !== e.store.head()) continue;
+    await exclusive(async () => {
+      const held = entry(sid);
+      if (!held || !bringable(held.store)) return;
+      const out = bringChange(held.store, held.records);
+      await keep(sid, out, held.store.commit(random), { kit: true }); // the new head with every record, at once (SY5)
+      took({ store: held.store, records: out }, sid);
+      wrote = true;
+    });
+  }
+  return wrote;
+}
+
 /** [CLI-15] 4: the next step of a password change over every open store ([`storesStep`]). */
 function changeStep() {
   const pins = change && { old: core.seedPin(change.old), new: core.seedPin(change.new), kit: !!change.kit, done: !!change.done };
@@ -678,6 +742,9 @@ async function settle() {
   if (!pw || !store || settling || syncing) return;
   settling = true;
   try {
+    // [CLI-15] 4: a store still at the old password that the device which made the change did not change (one made
+    // meanwhile on a device that had not learned of it) is brought to the new one here.
+    if (change && (change.done || !change.kit) && (await bringStores())) scheduleSync(0);
     const seed = seedOf(store);
     const step = changeStep();
     if (step === 'change') {
@@ -781,6 +848,7 @@ async function rekeyHead() {
  * half for the re-entry interval (in strict mode only until the server has the new auth key).
  */
 async function finishChange() {
+  if (unopened.size > 0) return; // [PW-12], [CLI-15] 1: complete only once every store lists the new keys
   const cfg = await db.get('meta', 'sync');
   if (cfg?.registered && cfg.mode !== 'direct') {
     // [CLI-15] 4: once the server agrees on every store's head.
@@ -971,8 +1039,9 @@ $('pw-change-confirm').addEventListener('submit', async (ev) => {
 async function revoke(id, label) {
   try {
     const sids = openIds().filter((sid) => JSON.parse(entry(sid).store.body()).devices[id]);
-    // A store that did not open here is marked too, and loses the device when it opens ([CLI-15] 1, 4).
-    for (const sid of [...sids, ...unopened]) {
+    // Every store this device holds is marked, also one that does not list the device yet (an approval still waiting to
+    // be carried there is then not carried) or did not open here (it loses the device when it opens) ([CLI-15] 1, 4).
+    for (const sid of [...openIds(), ...unopened]) {
       const pending = (await db.get('meta', `revoke:${sid}`)) ?? [];
       await db.put('meta', `revoke:${sid}`, [...new Set([...pending, id])]);
     }
@@ -2002,6 +2071,23 @@ $('store-new').addEventListener('submit', async (ev) => {
   let made;
   try {
     if (openIds().length >= 64) throw new Error('an identity holds at most 64 stores');
+    // [CLI-15] 3: a new store starts from the identity's current devices and kit. It waits for a password change and
+    // for a store that did not open; a sync comes first, then the device changes this device still owes its stores.
+    if (change && !change.done) throw new Error('a master password change is still being finished; sync and try again');
+    if (unopened.size > 0) throw new Error('a store did not open on this device; unlock again once it opens');
+    status('Syncing first…');
+    await runSync();
+    if (locks !== gen || !store) throw new Error('locked');
+    for (const sid of openIds()) await catchUpHere(sid);
+    if (await pendingMarks(openIds())) throw new Error('a device change has not reached every store yet; try again after Sync now');
+    const cfg = await db.get('meta', 'sync');
+    if (cfg?.registered && cfg.mode !== 'direct') {
+      for (const sid of openIds()) {
+        if ((await db.get('meta', `base:${sid}`)) !== entry(sid).store.head()) {
+          throw new Error('the server does not hold every store as this device does yet; try again after Sync now');
+        }
+      }
+    }
     const account = JSON.parse(store.head()).account;
     const body = JSON.parse(store.body());
     const self = body.devices[b64(device.id)];
@@ -2402,7 +2488,10 @@ async function offer(sid, fetch) {
     opened.free();
     return;
   }
-  if (recs.size !== Object.keys(body.items).length || !store || entry(sid)) {
+  // [CLI-15] 5: a password identity's store at another master password is offered only when this device can bring it
+  // to the current one ([`bringable`]); otherwise it waits until the devices agree on the password.
+  const atCurrent = !pw || (store && equal(seedOf(opened), seedOf(store)));
+  if (recs.size !== Object.keys(body.items).length || !store || entry(sid) || !(atCurrent || bringable(opened))) {
     opened.free();
     return;
   }
@@ -2435,17 +2524,35 @@ async function acceptOffer(sid) {
   renderOffers();
   const gen = locks;
   try {
-    // As when joining at enrollment: the head is the base of the next sync, with only the epoch records that verify
-    // as a chain back from it ([ROT-5]).
-    await keep(sid, o.records, o.head, {
-      base: o.head, dirty: {}, epochs: JSON.parse(core.chainEpochs(o.head, JSON.stringify(o.epochs))),
+    // [CLI-15] 5: in line with the open stores before it is kept. A store at the old password of a change this device
+    // holds is brought to the new one first ([PW-10]); then the devices and the kit follow the open stores. What
+    // changes here is uploaded at the next sync.
+    let recs = o.records;
+    let kit = false;
+    if (pw && !equal(seedOf(o.store), seedOf(store))) {
+      if (!bringable(o.store)) throw new Error('it is at another master password; it is offered again once the devices agree');
+      recs = bringChange(o.store, recs);
+      o.store.commit(random);
+      kit = true;
+    }
+    const aligned = align(o.store, recs, store, sharedDevices());
+    if (aligned) {
+      kit ||= aligned.kit;
+      recs = aligned.records;
+    }
+    const head = o.store.commit(random) ?? o.store.head();
+    // As when joining at enrollment: the server's head is the base of the next sync, with only the epoch records that
+    // verify as a chain back from it ([ROT-5]).
+    await keep(sid, recs, head, {
+      base: o.head, dirty: {}, epochs: JSON.parse(core.chainEpochs(o.head, JSON.stringify(o.epochs))), kit,
     });
     if (locks !== gen) {
       o.store.free();
       status(`${o.name} was added and opens at the next unlock.`);
       return;
     }
-    took({ store: o.store, records: o.records }, sid);
+    took({ store: o.store, records: recs }, sid);
+    if (head !== o.head) scheduleSync();
     status(`${o.name} was added. Choose it in the store list at the top.`);
   } catch (e) {
     o.store.free();
@@ -2491,6 +2598,12 @@ async function runSync() {
     });
     sid = storeId;
     s ??= await session(cfg, false);
+    // A store refused over its quota did not upload its rotation, but a device removed from it is removed at the
+    // server now; its mark stays until the rotation is uploaded ([CLI-15] 1, [SRV-4]).
+    for (const one of refused) {
+      await finishRevocations(s, one, { account: meta.account, device: serverKey ?? device, origin: s.origin }, { keepMarks: true })
+        .catch(() => {});
+    }
     // [CLI-15] 5: the identity's other stores at the server.
     const { stores } = await s.call('GET', '/stores').catch(() => ({ stores: [] }));
     for (const { store: other } of stores) {

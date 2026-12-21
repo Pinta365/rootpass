@@ -58,6 +58,8 @@ class ChangeTest {
         // A completed record only keeps the old half; a later change elsewhere is asked for.
         assertEquals("none", Change.nextStep(n, n, Change.Pins(o, n, kit = true, done = true)))
         assertEquals("ask", Change.nextStep(x, n, Change.Pins(o, n, kit = true, done = true)))
+        // [CLI-15] 4: a store brought to the new password after the change completed lists the old keys: rekey, not ask.
+        assertEquals("rekey", Change.nextStep(n, o, Change.Pins(o, n, kit = true, done = true)))
         assertTrue(Change.equal(b(7), b(7)))
         assertFalse(Change.equal(b(7), b(8)))
         assertFalse(Change.equal(b(7), ByteArray(31)))

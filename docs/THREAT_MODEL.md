@@ -118,7 +118,7 @@ it still lacks `D` (G-P1).
 | T-P8 | Substitute the server's own key during enrollment | Y5 | The request is encrypted under a 128-bit code that travels over a channel the server does not see | ENR-2, ENR-3 | – |
 | T-P8b | Someone who sees the enrollment code (over the shoulder, a photo) enrolls a device of their own | Y4, Y12 | The applicant posts its request before the code is shown and the mailbox keeps the first message (409 `taken`); the approver sees the applicant's label before approving; the clients say to keep the code from others | SRV-8, ENR-3 | A server that is itself the attacker can still swap the request, but needs the code, which it does not see (T-P8) |
 | T-P9 | Phishing page or hidden form harvests credentials through autofill | Y9 | Exact origin match by default, user action required, visible fields only, no cross-origin frames, no http unless saved | ITM-4, CLI-5 | A site compromised at its own origin receives what the user fills there |
-| T-P10 | Revoked device keeps reading new data | Y8 | Revocation rotates `VK`, re-encrypts items and removes the device at the server; the new epoch is signed by the old head key | ROT-1, ROT-2 | It keeps what it already read; it can race the rotation (AR-P2) |
+| T-P10 | Revoked device keeps reading new data | Y8 | Revocation rotates `VK`, re-encrypts items and removes the device at the server; the new epoch is signed by the old head key. With several stores every store is rotated, a new store is made only after a sync, and a store made on a device that had not learned of the removal loses the device when another device accepts it | ROT-1, ROT-2, CLI-15 | It keeps what it already read; it can race the rotation (AR-P2); a store made offline or in direct sync before the removal arrived lists it on the device that made it until that device syncs with one that accepted it (AR-P7) |
 | T-P11 | Inject a store of the attacker's choosing that a device opens (phishing entries, a store the user then fills with secrets) | Y2+Y5, Y8 | Box keys never appear in the clear, so an outsider cannot wrap to a device; a store a device has not held is kept only after the user confirms it, shown with its name and the device that created it | HED-12, CLI-15 | A revoked device that learned box keys, together with a server session, can offer a store; the user confirmation is the last line, and an accepted store does not pass its devices to the others (AR-P7) |
 | T-P12 | Server sign-in by a rootcard password thief | Y4 | First sign-in needs a rootcard proof, later ones the device auth key (`R ‖ D`); a new instance drops all registrations | SRV-3–SRV-5 | A password thief can register a new device at the server and then delete or withhold data, but cannot write a head (T-P4) |
 | T-P13 | rootcard password typed into a phishing page that imitates rootpass | Y2, Y9 | The password is typed only into the extension's own pages or the app | RC-2, CLI-2 | A user who types it elsewhere gives away `R` and their rootcard identity, not their stores (T-P1) |
@@ -166,10 +166,13 @@ it still lacks `D` (G-P1).
 - **AR-P6: First contact trusts the copy.** A device that installs fresh has no earlier head, so it accepts the newest
   head the server or file offers, which may be old. Devices that remain enrolled detect the rollback when they sync.
 - **AR-P7: Store injection by a revoked device.** See T-P11. A revoked device that learned box keys can still wrap a
-  store to them; the user must confirm every new store. A store accepted by mistake is contained: a new store gets
-  only the devices that every open store lists, and a device approval is carried only from the store it was made in
-  ([CLI-15] 3, 4), so its devices do not spread into the user's other stores. They still show in the device list,
-  and they can sync that store, and only that one, with this device as a peer ([PER-2]).
+  store to them; the user must confirm every new store. A store accepted by mistake is contained: before it is kept
+  it loses every device that not every open store lists, with a rotation, and gets the current kit and password
+  ([CLI-15] 5); a new store gets only the devices that every open store lists, and a device approval is carried only
+  from the store it was made in ([CLI-15] 3, 4), so its devices do not spread into the user's other stores. What
+  remains is the store's content itself (phishing entries) and its name. The same alignment repairs an honest store
+  made on a device that had not yet learned of a removal, a new kit or a new master password; the device that made it
+  keeps the stale entries in its own copy until it syncs that store with a device that accepted it.
 - **AR-P8: Distribution channels.** A compromised developer or store account can ship a malicious update. Reproducible
   builds let others detect it, not prevent it.
 - **AR-P9: Online availability of strict mode.** Strict mode needs the home (or a local copy of the rootcard vault) at

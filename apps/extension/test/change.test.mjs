@@ -25,6 +25,8 @@ test('[PW-10]–[PW-13]: the next step of a password change', () => {
   const done = { ...made, done: true };
   assert.equal(nextStep({ seed: p(2), mine: p(2), rec: done }), 'none');
   assert.equal(nextStep({ seed: p(4), mine: p(2), rec: done }), 'ask');
+  // [CLI-15] 4: a store brought to the new password after the change completed lists the old keys: rekey, not ask.
+  assert.equal(nextStep({ seed: p(2), mine: p(1), rec: done }), 'rekey');
 });
 
 test('[CLI-7]: equal compares bytes', () => {

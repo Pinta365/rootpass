@@ -54,6 +54,14 @@ class EndToEndTest {
 
     private fun field(label: String): SemanticsNodeInteraction = rule.onNode(hasSetTextAction() and hasText(label))
 
+    /** Settings and Lock sit in the gear menu beside the store selector ([CLI-15] 2). */
+    private fun fromMenu(item: String) {
+        rule.waitUntil(30_000) { rule.onAllNodes(androidx.compose.ui.test.hasContentDescription("Menu"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNode(androidx.compose.ui.test.hasContentDescription("Menu"), useUnmergedTree = true).performClick()
+        waitFor(item)
+        rule.onAllNodesWithText(item).onLast().performClick()
+    }
+
     private fun button(text: String) = rule.onNode(hasText(text) and SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsActions.OnClick))
 
     /** The app's texts on screen, and the foreground package, for a failure message. */
@@ -195,7 +203,7 @@ class EndToEndTest {
 
         // Sync with rootpassd ([SRV-3]). [CLI-13]: the rootcard password is asked for only when the server has to
         // register this phone.
-        button("Settings").performClick()
+        fromMenu("Settings")
         rule.onNodeWithText("Sync with a server").performScrollTo().performClick()
         field("Sync server").performScrollTo().performTextReplacement(server!!)
         button("Turn on sync").performScrollTo().performClick()
@@ -247,8 +255,7 @@ class EndToEndTest {
 
         // Lock, and unlock with sync on: the app stays unlocked (it used to lock again right after the unlock).
         button("Done").performScrollTo().performClick() // the header scrolls with the settings
-        waitFor("Lock")
-        button("Lock").performClick()
+        fromMenu("Lock")
         waitFor("Rootpass is locked")
         button("Unlock").performClick()
         pin()
@@ -267,8 +274,7 @@ class EndToEndTest {
         val said = (if (code == 200) made.inputStream else made.errorStream)?.bufferedReader()?.readText()
         made.disconnect()
         check(code == 200) { "rootcard fresh failed ($code): $said" }
-        waitFor("Lock")
-        button("Lock").performClick()
+        fromMenu("Lock")
         waitFor("Rootpass is locked")
         button("Unlock").performClick()
         waitFor("has a new instance", substring = true) // [RC-6]: the password first
@@ -280,8 +286,7 @@ class EndToEndTest {
 
         // The identity holds the seed again: the password path, which reads R from the rootcard vault, opens the
         // vault without asking. The interval is made due by moving the last confirmation back ([UNL-3]).
-        waitFor("Lock")
-        button("Lock").performClick()
+        fromMenu("Lock")
         waitFor("Rootpass is locked")
         val confirmed = org.json.JSONObject(Vault.db.get("meta", "rootcard")!!)
         Vault.db.put("meta", "rootcard", confirmed.put("at", confirmed.getLong("at") - 31 * 86400L).toString())

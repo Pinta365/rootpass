@@ -326,7 +326,7 @@ class Sync(private val db: Kv) {
      * Tell the server to forget revoked devices once the rotation is uploaded ([SRV-4]). Each removal is signed by
      * this device over a fresh challenge for the server at [origin] ([SRV-23]).
      */
-    fun finishRevocations(api: StoreApi, storeId: String, device: Device, account: String, origin: String) {
+    fun finishRevocations(api: StoreApi, storeId: String, device: Device, account: String, origin: String, keepMarks: Boolean = false) {
         val key = "revoke:$storeId"
         val list = db.get("meta", key)?.let(::JSONArray) ?: JSONArray()
         for (i in 0 until list.length()) {
@@ -339,7 +339,9 @@ class Sync(private val db: Kv) {
                 if (e.code != "not_found") throw e
             }
         }
-        db.put("meta", key, "[]")
+        // `keepMarks`: the store's rotation did not reach the server (refused over its quota), so the device is removed
+        // at the server now, and the mark stays until the rotation is uploaded ([CLI-15] 1).
+        if (!keepMarks) db.put("meta", key, "[]")
     }
 
     /** Forget a pending new kit once a sync agreed on a head that holds it ([KIT-4]). */
@@ -355,8 +357,7 @@ class Sync(private val db: Kv) {
         db.put("meta", "revoke:$storeId", JSONArray(list).toString())
     }
 
-    /** Devices approved for every store that are not in this one yet ([CLI-15] 4). */
-    /** Device id → the store it was approved in. */
+    /** Devices approved for every store that are not in this one yet ([CLI-15] 4): device id → the store it was approved in. */
     fun pendingCarries(storeId: String): Map<String, String> {
         val o = db.get("meta", "carry:$storeId")?.let(::JSONObject) ?: return emptyMap()
         return o.keyList().associateWith { o.getString(it) }
@@ -372,6 +373,45 @@ class Sync(private val db: Kv) {
 
     /** The marks that bring a new kit from store `from` into each store of `storeIds` ([CLI-15] 4), as batch operations. */
     fun kitFromOps(storeIds: Collection<String>, from: String): List<Kv.Op> = storeIds.map { Kv.Op("meta", "kitfrom:$it", from) }
+
+    /**
+     * [CLI-15] 3: whether a device change for every store still waits in `carry:` or `kitfrom:` for one of `storeIds`
+     * (after [catchUp]): a new store made now would miss that device or that kit. As the extension's sync.js.
+     */
+    fun pendingMarks(storeIds: Collection<String>): Boolean =
+        storeIds.any { pendingCarries(it).isNotEmpty() || db.get("meta", "kitfrom:$it") != null }
+
+    /** What [align] changed: the store's records after it, and whether its kit was replaced. */
+    class Aligned(val records: MutableMap<String, String>, val kit: Boolean)
+
+    /**
+     * [CLI-15] 5: bring a store found at the server or a peer in line with the open stores before it is kept. The
+     * devices that every open store lists (`shared`) are carried in from `ref`, the selected store; any other device is
+     * removed with a rotation (a store made on a device that had not yet learned of a removal, or a store accepted by
+     * mistake, AR-P7); and an older kit is replaced by the kit of `ref`, also with a rotation ([KIT-4]). A newer kit
+     * there is left as it is: an accepted store never passes anything on to the others. Returns null when nothing
+     * changed. As the extension's sync.js.
+     */
+    fun align(store: Store, records: Map<String, String>, ref: Store, shared: List<String>): Aligned? {
+        val body = JSONObject(store.body())
+        val devices = body.getJSONObject("devices")
+        var carried = false
+        for (id in shared) {
+            if (devices.has(id)) continue
+            store.carryDevice(ref, id)
+            carried = true
+        }
+        val extra = JSONObject(store.body()).getJSONObject("devices").keyList().filter { it !in shared }
+        val kit = body.optJSONObject("kit")
+        val refKit = JSONObject(ref.body()).optJSONObject("kit")
+        val olderKit = refKit != null && refKit.optString("box") != kit?.optString("box") &&
+            (kit == null || kit.optLong("added") <= refKit.optLong("added"))
+        if (extra.isEmpty() && !olderKit) return if (carried) Aligned(records.toMutableMap(), false) else null
+        if (carried) store.commit() // a rotation starts from a committed body
+        val rotated = rotate(store, extra, records)
+        if (olderKit) store.carryKit(ref)
+        return Aligned(rotated, olderKit)
+    }
 
     /**
      * [CLI-15] 4: a device change made for every store (a device approved or removed, a new kit) that did not reach

@@ -555,6 +555,8 @@ try {
           f.label.value = 'Recovered'; f.server.value = ${JSON.stringify(pwServer)}; f.requestSubmit(); })()`);
         return c.waitFor(tabC, "/Recovered|failed/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 60000);
       };
+      // The mode switches above signed in several times: a fresh sign-in window first ([SRV-10]).
+      await sleep((61 - (Math.floor(Date.now() / 1000) % 60)) * 1000);
       const denied = await recoverWith('not the master password');
       check('the kit without the master password registers nothing', /does not know this account id with this kit/.test(denied ?? ''), denied);
       const back = await recoverWith(master);
