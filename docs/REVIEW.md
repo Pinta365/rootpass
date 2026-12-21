@@ -46,9 +46,9 @@ unnoticed. The goals, attackers and accepted risks are in [THREAT_MODEL.md](THRE
 | Extension | `apps/extension/src/` | CLI-2…CLI-8, CLI-10…CLI-13, UNL-1…UNL-4 | `device.js` (unlock), `prf.js` (PRF), `sync.js` (merge, rollback checks), `vault.js` (UI, autofill messaging, instance check; `icons.js` draws its icons), `autofill.js` (login, code, card and identity fill), `instance.js` (RC-6, UNL-3), `rootcard-client.js` |
 | Android app | `apps/android/` | CLI-9, DEV-4, RC-6, UNL-3, KIT-4, ROT-3 | Keystore unlock, new kit and store key (`Vault.kt`), instance check (`Instance.kt`, `Vault.kt`), Autofill Service and save screen; see [ANDROID.md](ANDROID.md) |
 
-Out of scope: the v2 work, which is not built (passkeys #24, sharing #31, attachments #33 and the rest of the
-[v2 milestone](https://github.com/rootcard/rootpass/milestone/3)), and rootcard itself beyond how rootpass uses it. The
-Android app is newer and less tested than the extension.
+Out of scope: the v2 work, which is not built (passkeys #24, attachments #33 and the rest of the
+[v2 milestone](https://github.com/rootcard/rootpass/milestone/3)), and rootcard itself beyond how rootpass uses it.
+Sharing (#31) is in v1 but not built yet. The Android app is newer and less tested than the extension.
 
 ## Build and test
 

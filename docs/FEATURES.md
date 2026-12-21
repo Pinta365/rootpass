@@ -134,7 +134,7 @@ Legend: ✓ done · `#n` missing, tracked in that issue · n/a not relevant, wit
 | Screenshots blocked, allowed for a moment under Advanced settings | [CLI-4] | n/a (a browser page cannot block them) | ✓ |
 | Light and dark look following the system | | ✓ | ✓ |
 
-## Later (v2 and after)
+## Later
 
-Sharing (#31), secure links (#32), attachments (#33), CLI and SSH agent (#35), passkeys (#24),
-site matching with a Public Suffix List (#38). Each will get its rows here when its spec lands.
+In v1: sharing (#31). In v1.1: a native desktop client (#52). In v2: secure links (#32), attachments (#33), CLI and
+SSH agent (#35), passkeys (#24). Each will get its rows here when its spec lands.

@@ -22,7 +22,8 @@ Settled design decisions. The roadmap and open work are the [GitHub issues](http
 | Emergency kit | Requires the first half: rootcard, or in a password identity the master password (`K ‖ R`, [KIT-3]). The kit alone opens nothing |
 | Feature level | Comparable to Proton Pass (brief, "Funktioner") |
 | License | `MIT OR Apache-2.0` |
-| Roadmap | GitHub issues with labels and milestones (`v1`, `External review`, `v2`), triaged as TRIAGE.md says (owner, 2026-12-19) |
+| Roadmap | GitHub issues with labels and milestones (`v1`, `External review`, `v1.1`, `v2`), triaged as TRIAGE.md says (owner, 2026-12-19) |
+| Sharing and the desktop client | Sharing between identities (#31) belongs to v1 and the native desktop client (#52) to v1.1 (owner, 2026-12-22) |
 | Unlock default | Everyday mode; strict mode is the user's choice (SPEC §17 question 1, 2026-12-19) |
 | Re-entry interval | 30 days by default and at most; the user may only shorten it ([UNL-3], 2026-12-19) |
 | Concurrent edits | The later edit wins; the other is kept as a visibly marked conflict copy ([CLI-8], [FLD-6], 2026-12-18) |
