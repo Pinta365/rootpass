@@ -90,9 +90,11 @@ object Vault {
 
     /** Decrypted items by id, for the UI. Replaced whole on every change. */
     var items by mutableStateOf<Map<String, JSONObject>>(emptyMap())
+        private set
 
     /** The last breach check ([BRE-3]): item id → count and the password it was for. Kept in memory until the lock. */
     var breaches by mutableStateOf<Map<String, Pair<Long, String>>>(emptyMap())
+        private set
 
     /** The breach counts that still hold: a password changed since the check is no longer marked. */
     fun breachCounts(): Map<String, Long> = breaches.filter { (id, b) ->
@@ -106,7 +108,7 @@ object Vault {
         breaches = found.mapValues { (id, n) -> n to (now[id]?.optJSONObject("fields")?.optString("password") ?: "") }
         return found.size to found.values.count { it > 0 }
     }
-        private set
+
     var storeName by mutableStateOf("")
         private set
     var devices by mutableStateOf<List<DeviceEntry>>(emptyList())
