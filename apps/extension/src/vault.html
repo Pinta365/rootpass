@@ -172,7 +172,8 @@
       <form id="connect" hidden>
         <p class="sub">A sync server keeps your devices up to date with each other. It only ever sees encrypted data,
           never your passwords or keys.</p>
-        <label>Server <input name="url" type="url" required value="https://pass.56k.guru"></label>
+        <label>Address of the server you choose: your own, or one you trust to stay up
+          <input name="url" type="url" required placeholder="https://"></label>
         <label id="connect-password" hidden>rootcard password (this server does not know this browser yet)
           <input name="password" type="password" autocomplete="current-password"></label>
         <button>Turn on sync</button>
@@ -298,6 +299,7 @@
         Every enrolled device and your kit keep working.</p>
       <button type="button" id="rotate" class="danger">New store key</button>
     </details>
+    <p class="sub"><a href="https://rootpass.56k.guru/privacy/" target="_blank" rel="noopener noreferrer">Privacy policy</a></p>
     </div>
   </section>
   <p id="status" role="status"></p>

@@ -41,7 +41,8 @@ toolbar and set it up with your rootcard identity or a master password. The buil
 installs from your browser or file manager when Android asks. Builds signed with the same key update in place.
 Then turn on autofill under Settings in the app. See [docs/ANDROID.md](docs/ANDROID.md).
 
-**Sync server.** `rootpassd` runs at https://pass.56k.guru. To run your own, see [docs/DEPLOYING.md](docs/DEPLOYING.md).
+**Sync server.** Sync is optional. No server is preset: run `rootpassd` yourself ([docs/DEPLOYING.md](docs/DEPLOYING.md))
+or choose one somebody else runs.
 
 ## Documents
 

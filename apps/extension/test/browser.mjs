@@ -396,6 +396,20 @@ try {
       await a.evaluate(bg, "chrome.runtime.sendMessage({ to: 'all', kind: 'lock' }).catch(() => {}); 0");
       const locked = await a.waitFor(tabA, "document.getElementById('open').hidden && document.getElementById('status').textContent", 10000);
       check('an open vault page locks with the screen', locked === 'Locked with the screen.', String(locked));
+      // A screen lock while an unlock is running stops it (#121).
+      await a.evaluate(tabA, "document.getElementById('unlock').requestSubmit(); 0");
+      await a.evaluate(bg, "chrome.runtime.sendMessage({ to: 'all', kind: 'lock' }).catch(() => {}); 0");
+      const stopped = await a.waitFor(tabA, "/screen locked during|Locked with/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 15000);
+      await sleep(1000);
+      check('a screen lock during an unlock is not lost', !!stopped && await a.evaluate(tabA, "document.getElementById('open').hidden"), String(stopped));
+      // [IMP-1], [CLI-3]: a lock takes a new kit's code from the page.
+      await a.evaluate(tabA, "document.getElementById('unlock').requestSubmit()");
+      await a.waitFor(tabA, "!document.getElementById('open').hidden && 'open'", 30000);
+      await a.evaluate(tabA, `(() => { const f = document.getElementById('kit-new'); f.password.value = ${JSON.stringify(master)}; f.requestSubmit(); })()`);
+      const kitUp = await a.waitFor(tabA, "!document.getElementById('kit-show').hidden && /RP1-/.test(document.getElementById('kit-code').textContent)", 30000);
+      await a.evaluate(bg, "chrome.runtime.sendMessage({ to: 'all', kind: 'lock' }).catch(() => {}); 0");
+      const kitLeft = await a.waitFor(tabA, "document.getElementById('open').hidden && [document.getElementById('kit-code').textContent, document.getElementById('kit-show').hidden].join('/')", 10000);
+      check('a lock clears a new kit that is on screen', kitUp === true && kitLeft === '/true', kitLeft === '/true' ? '' : 'the code is still there');
       await a.evaluate(tabA, "document.getElementById('unlock').requestSubmit()");
       await a.waitFor(tabA, "!document.getElementById('open').hidden && 'open'", 30000);
     }
@@ -658,7 +672,7 @@ try {
         const bItems = await b.waitFor(tabB, "!document.getElementById('open').hidden && [...document.querySelectorAll('#items li button.link')].map((x) => x.textContent).join(',')", 30000);
         await b.evaluate(tabB, "document.getElementById('sync-now').click()");
         const bSync = await b.waitFor(tabB, "/current|pulled|pushed|merged|failed/.test(document.getElementById('sync-state').textContent) && document.getElementById('sync-state').textContent", 60000);
-        check('the other browser opens and syncs with its new keys', bItems === 'Example' && /current|pulled|pushed|merged/.test(bSync ?? '') && await b.evaluate(tabB, "document.getElementById('rekey').hidden"), `${bItems} ${bSync}`);
+        check('the other browser opens and syncs with its new keys', bItems === 'Example' && /current|pulled|pushed|merged/.test(bSync ?? '') && await b.evaluate(tabB, "document.getElementById('rekey').hidden"), `${bItems} ${bSync} ${await text(b, tabB)}`);
 
         // [KIT-4], [PW-14]: recovery needs the new kit with the new password; the old ones open nothing at the server.
         await sleep((61 - (Math.floor(Date.now() / 1000) % 60)) * 1000);
@@ -823,6 +837,31 @@ try {
           f.elements.title.value = 'Synced'; f.requestSubmit(); })()`);
         const pushed = await waitFor(tab, "/pushed|failed/.test(document.getElementById('sync-state').textContent) && document.getElementById('sync-state').textContent", 30000);
         check('sync pushes a change', /pushed/.test(pushed ?? ''), pushed);
+
+        // [CLI-8], #124: an item saved while a sync waits for the server is still there after a lock right after it. The
+        // server's answer with the store is held back for a moment.
+        await evaluate(tab, `(() => { document.getElementById('status').textContent = '';
+          window.__fetch = window.fetch; window.__held = 0;
+          window.fetch = async (u, o) => { const r = await window.__fetch(u, o);
+            if (o?.method === 'GET' && /\\/stores\\/./.test(String(u))) { window.__held++; await new Promise((ok) => setTimeout(ok, 2000)); }
+            return r; };
+          document.getElementById('sync-now').click(); })()`);
+        await waitFor(tab, 'window.__held > 0', 10000);
+        await evaluate(tab, `(() => { document.getElementById('new').click(); const f = document.getElementById('editor');
+          f.elements.title.value = 'Saved in a sync'; f.requestSubmit(); f.requestSubmit(); })()`);
+        const savedIn = await waitFor(tab, "/^Saved|failed/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 20000);
+        await sleep(300); // the held sync, if the save did not wait for it, is still running: let its answer come
+        await waitFor(tab, "!/syncing/.test(document.getElementById('sync-state').textContent)", 10000);
+        await evaluate(tab, "window.fetch = window.__fetch; document.getElementById('lock').click(); document.getElementById('unlock').requestSubmit()");
+        await waitFor(tab, "!document.getElementById('open').hidden && 'open'", 30000);
+        const inSync = "[...document.querySelectorAll('#items li button.link')].filter((x) => x.textContent === 'Saved in a sync')";
+        const still = await evaluate(tab, `${inSync}.length`);
+        check('an item saved during a sync survives a lock, and is saved once', savedIn === 'Saved.' && still === 1, `${savedIn} ${still}`);
+        await evaluate(tab, `(() => { ${inSync}[0]?.click(); document.getElementById('detail-edit').click();
+          const d = document.getElementById('delete'); d.click(); d.click(); })()`);
+        const goneAgain = await waitFor(tab, `${inSync}.length === 0 && 'y'`, 15000);
+        check('and it can be deleted', goneAgain === 'y', await evaluate(tab, "document.getElementById('status').textContent"));
+        await waitFor(tab, "/pushed/.test(document.getElementById('sync-state').textContent)", 15000);
 
         // A second browser joins through the mailbox ([ENR-1]–[ENR-4]) and sees the store.
         const b = launch();

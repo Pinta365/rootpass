@@ -5,6 +5,7 @@
 // `dirty:<store>`, the ids of items changed since. A sync is one of: first upload, nothing to do, fast-forward to the
 // server's head, upload of local heads the server lacks, or a rebase of the local changes onto the server's head when
 // both sides changed ([CLI-8]).
+import { readCapped } from './rootcard-client.js';
 import { canonicalString } from './vendor/rootcard/src/index.js';
 import { b64, unb64 } from './device.js';
 import { random } from './core.js';
@@ -29,8 +30,11 @@ export function serverUrlAllowed(url) {
   }
 }
 
+/** The largest response read ([LIM-1]), and how long a call waits without an answer or more of it, in ms. */
+export const LIMITS = { response: 64 * 1024 * 1024, quiet: 30_000, upload: 120_000 };
+
 /** A client for one server origin ([SRV-11]). */
-export function server(url) {
+export function server(url, limits = LIMITS) {
   if (!serverUrlAllowed(url)) throw new SyncError('bad_url');
   const origin = new URL(url).origin;
   if (origin !== url.replace(/\/+$/, '')) throw new SyncError('bad_url');
@@ -39,12 +43,31 @@ export function server(url) {
     const headers = {};
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (token) headers.Authorization = `Bearer ${token}`;
-    const res = await fetch(`${origin}/v0${path}`, {
-      // A redirect would send the session token and the request to another address: refused, not followed.
-      method, headers, credentials: 'omit', cache: 'no-store', redirect: 'error',
-      body: body === undefined ? undefined : canonicalString(body),
-    });
-    const text = await res.text();
+    // A server that stops answering ends the call, so that it holds up neither the sync nor an edit that waits for it.
+    const ctl = new AbortController();
+    let timer;
+    const wait = (ms) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => ctl.abort(), ms);
+    };
+    let res;
+    let text;
+    try {
+      wait(body === undefined ? limits.quiet : limits.upload);
+      res = await fetch(`${origin}/v0${path}`, {
+        // A redirect would send the session token and the request to another address: refused, not followed.
+        method, headers, credentials: 'omit', cache: 'no-store', redirect: 'error', signal: ctl.signal,
+        body: body === undefined ? undefined : canonicalString(body),
+      });
+      wait(limits.quiet);
+      text = await readCapped(res, limits.response, () => wait(limits.quiet)); // [LIM-1]
+    } catch (e) {
+      if (ctl.signal.aborted) throw new SyncError('timeout');
+      if (e.message === 'too_large') throw new SyncError('too_large');
+      throw e;
+    } finally {
+      clearTimeout(timer);
+    }
     const value = text ? JSON.parse(text) : {};
     if (!res.ok) {
       const e = new SyncError(value.code ?? 'fetch_failed', res.status);
@@ -142,9 +165,10 @@ export function rotateStore(store, revoke, records) {
  * Tell the server to forget revoked devices once the rotation is uploaded ([SRV-4]); clears the pending list. Each
  * removal is signed by this device over a fresh challenge ([SRV-23]): `signer` is `{ account, device, origin }`.
  */
-export async function finishRevocations(api, storeId, { account, device, origin }, { keepMarks = false } = {}) {
+export async function finishRevocations(api, storeId, { account, device, origin }, { keepMarks = false, listed = [] } = {}) {
   const key = `revoke:${storeId}`;
-  for (const d of (await db.get('meta', key)) ?? []) {
+  const marks = (await db.get('meta', key)) ?? [];
+  for (const d of marks) {
     const { challenge } = await api.call('POST', '/challenge', { account });
     const sig = b64(device.signRemove(account, unb64(d), unb64(challenge), origin));
     await api.call('POST', `/devices/${d}/remove`, { nonce: challenge, sig }).catch((e) => {
@@ -153,7 +177,9 @@ export async function finishRevocations(api, storeId, { account, device, origin 
   }
   // `keepMarks`: the store's rotation did not reach the server (refused over its quota), so the device is removed at
   // the server now, and the mark stays until the rotation is uploaded ([CLI-15] 1).
-  if (!keepMarks) await db.put('meta', key, []);
+  // A device in `listed` (those the store still lists) was not rotated out yet: its mark stays too, so that the next
+  // unlock or sync does it ([CLI-15] 4, #121).
+  if (!keepMarks) await db.put('meta', key, marks.filter((d) => listed.includes(d)));
 }
 
 /** Forget a pending new kit once a sync agreed on a head that holds it ([KIT-4]). */

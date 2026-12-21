@@ -1,9 +1,9 @@
 # rootpass: running rootpassd
 
-The project's official server is **`https://pass.56k.guru`**, run by the owner on the remote crossbox. It is the
-default server in both clients and anyone may sync through it, so running your own server is optional. It allows
-master-password identities ([SRV-20]). It holds ciphertext only ([SRV-1]), but rootpass is not externally reviewed:
-test data only. A user moves from one server to another under Sync, *Move to another server* ([CLI-14]).
+Neither client presets a server: a user gives the address of one they run or choose ([CLI-13]). A server holds ciphertext
+only ([SRV-1]), but rootpass is not externally reviewed: test data only. Master-password identities need
+`ROOTPASSD_PASSWORD_ACCOUNTS=1` ([SRV-20]). A user moves from one server to another under Sync, *Move to another server*
+([CLI-14]).
 
 `rootpassd` speaks plain HTTP/1.1 on a loopback port and needs a TLS proxy in front of it (THREAT_MODEL.md AR-P11). The
 origin it is configured with is part of every sign-in ([SRV-5]) and proof ([SRV-3]); changing it signs every device out
@@ -24,7 +24,7 @@ Description=rootpass sync server
 After=network.target
 
 [Service]
-Environment=ROOTPASSD_URL=https://pass.56k.guru
+Environment=ROOTPASSD_URL=https://pass.example.org
 Environment=ROOTPASSD_PORT=8788
 Environment=ROOTPASSD_DATA=/var/lib/rootpassd/
 Environment=ROOTPASSD_TRUST_PROXY=1
@@ -63,7 +63,7 @@ in again with their device key on the next sync.
 ## TLS proxy (Caddy)
 
 ```caddyfile
-pass.56k.guru {
+pass.example.org {
 	reverse_proxy 127.0.0.1:8788 {
 		header_up X-Forwarded-For {remote_host}
 	}
@@ -91,6 +91,6 @@ signed-in devices; a TURN server relays DTLS-encrypted traffic it cannot read.
 ## Checks after a deploy
 
 ```bash
-curl -s -X POST https://pass.56k.guru/v0/challenge -d '{"account":"<a rootcard account id>"}'   # {"challenge":…,"expires":…}
-curl -s -o /dev/null -w '%{http_code}\n' https://pass.56k.guru/v0/stores                       # 401
+curl -s -X POST https://pass.example.org/v0/challenge -d '{"account":"<a rootcard account id>"}'   # {"challenge":…,"expires":…}
+curl -s -o /dev/null -w '%{http_code}\n' https://pass.example.org/v0/stores                       # 401
 ```
