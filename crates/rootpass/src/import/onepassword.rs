@@ -201,6 +201,16 @@ fn field(d: &mut Draft, kind: &str, f: &Map, v: &Map, name_parts: &mut Vec<Strin
         }
         return;
     }
+    // "Sign in with" another account: kept as the provider's name, since the linked item is 1Password's own.
+    if let Some(sso) = obj(v, "ssoLogin") {
+        d.custom("Sign in with", s(sso, "provider"), false);
+        return;
+    }
+    // An attached file: rootpass has no attachments (#33), so the item says which file was left behind.
+    if let Some(file) = obj(v, "file") {
+        d.custom("Attachment not imported", s(file, "fileName"), false);
+        return;
+    }
     if let Some(t) = v.get("totp").and_then(Value::as_str) {
         if !d.fields.get("totp").is_some() && kind == "login" {
             d.totp(t);

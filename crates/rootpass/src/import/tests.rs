@@ -505,7 +505,10 @@ const ONEPASSWORD: &str = r#"{"accounts":[{"attrs":{"accountName":"A","name":"A"
    {"title":"one-time password","id":"TOTP_x","value":{"totp":"otpauth://totp/A?secret=JBSWY3DPEHPK3PXP"},"guarded":false,
     "multiline":false,"dontGenerate":false,"inputTraits":{"keyboard":"default","correction":"default","capitalization":"default"}},
    {"title":"recovery","id":"r","value":{"concealed":"r3c0v3ry"},"guarded":true},
-   {"title":"member since","id":"m","value":{"date":347198460},"guarded":false}]}],
+   {"title":"member since","id":"m","value":{"date":347198460},"guarded":false},
+   {"title":"","id":"sso","value":{"ssoLogin":{"provider":"github","item":{"itemUuid":"x","vaultUuid":"y"}}}},
+   {"title":"scan","id":"f","value":{"file":{"fileName":"scan.pdf","documentId":"d1","decryptedSize":10}}},
+   {"title":"empty date","id":"e","value":{"date":null}}]}],
   "passwordHistory":[{"value":"old","time":1640000000}]},
  "overview":{"subtitle":"alice","title":"Example","url":"https://example.com",
   "urls":[{"label":"website","url":"https://example.com/login"},{"label":"","url":"login.example.org"}],
@@ -576,6 +579,9 @@ fn onepassword_pux_json() {
     assert!(c.contains(&("recovery".into(), "r3c0v3ry".into(), true)));
     assert!(c.contains(&("member since".into(), "1981-01-01".into(), false)));
     assert!(!c.iter().any(|(n, _, _)| n == "terms"));
+    assert!(c.contains(&("Sign in with".into(), "github".into(), false)));
+    assert!(c.contains(&("Attachment not imported".into(), "scan.pdf".into(), false)));
+    assert!(!c.iter().any(|(n, _, _)| n == "empty date"));
 
     let card = by_title(&i, "Visa");
     assert_eq!(top(card, "type"), Some(&Value::from("card")));

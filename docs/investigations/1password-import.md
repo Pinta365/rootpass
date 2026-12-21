@@ -107,11 +107,31 @@ size, ZIP64, not 1PUX), and a mutation run over the JSON and the ZIP. The fuzz t
    so a large account's 1PUX can be refused (`too_large`) though `export.data` is small. The limit could apply to
    `export.data` instead, with a larger one for the archive (the clients check 64 MiB as well).
 
+## Checked against a real export
+
+A 1PUX and a CSV exported from a real 1Password 8 account (2026-12-21) were read on the owner's machine and deleted
+after; only their structure and counts were looked at, never a value.
+
+- **The archive:** entries deflated, no data descriptors, no encryption; `export.attributes` (`version` 3, with
+  `timestamp`, not `createdAt` as 1Password's page says), `export.data`, and four files under `files/`.
+- **`export.data`:** one account, two vaults, 219 items, all `active`: 203 logins, 13 secure notes, one identity, one
+  credit card, one wireless router. Login fields use `fieldType` (`T`, `P`, `E`, `C`), not `type`. `overview.urls`
+  entries carry a `mode` (`default`) besides `label` and `url`; `overview` also has `icons` and `watchtowerExclusions`
+  (null or an object of booleans); `pbe` is a float. `date` and `monthYear` can be `null`.
+- **Value types the documentation does not list:** `ssoLogin` (`{ provider, item?: { itemUuid, vaultUuid } }`, "sign
+  in with" another account, 5 items) and `file` (`{ fileName, documentId, decryptedSize }`, an attachment, 3 fields).
+  The prototype dropped both silently; it now keeps the provider as a `Sign in with` custom field and the file name as
+  `Attachment not imported`.
+- **Result:** the 1PUX gives all 219 items, none skipped (203 logins, 14 notes, one identity, one card), with 199
+  addresses, 2 TOTP URIs, 193 usernames and 194 passwords; 19 items had a password history, which is dropped. The CSV
+  gives the 203 logins with the same usernames, passwords and TOTPs, tags, and nothing else.
+- **Noise:** fields that 1Password saved from sign-up forms become custom fields named after the form's field
+  (`loginfmt`, `account[org_name]` and the like). They are the user's data, so they are kept.
+
 ## Not done
 
-- **A real 1PUX file.** Everything is from 1Password's page and Bitwarden's test data. Before this goes anywhere, an
-  export from a real 1Password 8 account (with a test vault) should be imported, which also settles whether 1Password
-  writes deflated entries, data descriptors, or `fieldType` versus `type` in login fields (its page uses both).
+- **Another real export** with documents, archived items, passkeys and more categories, since this one had none of
+  them.
 - **1Password 7:** 1PIF and its CSV variants (Windows `UUID, TITLE, …`, Mac `title(title)`), which Bitwarden reads.
   1Password 7 has been unsupported for a while; probably not worth it.
 - **Credential Exchange** (FIDO CXF) on the phones: 1Password's only mobile export. Android has a Credential Exchange
