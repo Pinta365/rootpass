@@ -148,8 +148,8 @@ class Sync(private val db: Kv) {
 
     /**
      * Keep a store's new state in one batch (SY5): `records` (all the head lists, or null to leave them as they are),
-     * the head, and the meta that goes with it where given. A process that ends half-way never leaves a head without
-     * its records.
+     * the head, and the meta that goes with it where given (`kit` marks a kit replaced in this head as pending,
+     * [KIT-4]). A process that ends half-way never leaves a head without its records.
      */
     fun keep(
         storeId: String,
@@ -158,6 +158,7 @@ class Sync(private val db: Kv) {
         base: String? = null,
         dirty: String? = null,
         epochs: String? = null,
+        kit: Boolean = false,
     ) {
         val ops = mutableListOf<Kv.Op>()
         if (records != null) {
@@ -169,12 +170,15 @@ class Sync(private val db: Kv) {
         if (epochs != null) ops.add(Kv.Op("epochs", storeId, epochs))
         if (base != null) ops.add(Kv.Op("meta", "base:$storeId", base))
         if (dirty != null) ops.add(Kv.Op("meta", "dirty:$storeId", dirty))
+        // Only a mark: the new kit box is in the head's encrypted body and is never kept in the clear ([HED-12]).
+        if (kit) ops.add(Kv.Op("meta", "kit:$storeId", "1"))
         ops.add(Kv.Op("heads", storeId, head))
         db.batch(ops)
     }
 
     /** All the records the head lists, written at once with the head (SY5). */
-    fun saveRecords(storeId: String, records: Map<String, String>, head: String) = keep(storeId, records, head)
+    fun saveRecords(storeId: String, records: Map<String, String>, head: String, kit: Boolean = false) =
+        keep(storeId, records, head, kit = kit)
 
     /**
      * Keep a change made on this device in one batch (SY5): the item records written (`id → record`) or removed
@@ -501,13 +505,16 @@ class Sync(private val db: Kv) {
             // does not open.
             val devices = JSONObject(fresh.body()).getJSONObject("devices")
             val revoke = pendingRevoke.filter { devices.has(it) }
-            val kitBox = db.get("meta", "kit:$storeId")?.let(::unb64)?.takeUnless { fresh.hasKit(it) }
+            // A pending kit is only a mark: its box comes from this device's own encrypted head, never from local
+            // storage ([HED-12]).
+            val kitHere = db.get("meta", "kit:$storeId") != null &&
+                localBody.optJSONObject("kit")?.optString("box") != freshBody.optJSONObject("kit")?.optString("box")
             val baseEpoch = JSONObject(base).getLong("epoch")
             val rotatedHere = JSONObject(local).getLong("epoch") > baseEpoch &&
                 JSONObject(remoteHead).getLong("epoch") == baseEpoch
-            if (revoke.isNotEmpty() || kitBox != null || rotatedHere) {
+            if (revoke.isNotEmpty() || kitHere || rotatedHere) {
                 val rotated = rotate(fresh, revoke, recs)
-                if (kitBox != null) fresh.setKit(kitBox, now())
+                if (kitHere) fresh.carryKit(store)
                 recs.clear()
                 recs.putAll(rotated)
                 head = fresh.commit() ?: head

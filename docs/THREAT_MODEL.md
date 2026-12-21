@@ -176,8 +176,10 @@ it still lacks `D` (G-P1).
   temporary strings inside the JSON parser and the importer, the strings a binding receives or hands over (JavaScript
   strings in the vault page, Kotlin strings and the UniFFI buffers on Android), which no one can overwrite. Bounded by
   autolock ([CLI-3]).
-- **AR-P11: rootpassd's own HTTP server.** The binary speaks plain HTTP/1.1 one connection at a time and relies on
-  a TLS proxy in front of it; a slow client delays others. Its state files ([SRV-19]) hold ciphertext, public keys and rootcard
+- **AR-P11: rootpassd's own HTTP server.** The binary speaks plain HTTP/1.1 and relies on a TLS proxy in front of it.
+  It reads and answers each connection on its own thread, at most 64 at once (each for up to 30 s), and closes any
+  more; it handles the requests one at a time. A connection that sends nothing slowly no longer holds up the others
+  (issue #89), but 64 of them from anywhere fill the server until they time out, and one slow request delays the rest. Its state files ([SRV-19]) hold ciphertext, public keys and rootcard
   logs (no secrets), and a restart signs every device out.
 - **AR-P12: Plaintext import files.** An import reads another manager's unencrypted export, which the user created
   and must delete; rootpass cannot erase it from the disk, downloads history or backups. The parsed items are

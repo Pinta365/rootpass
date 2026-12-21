@@ -1,6 +1,6 @@
 # rootpass-server
 
-**Pre-release. Not reviewed.** The rootpass sync server, binary `rootpassd` (SPEC §11). It stores heads, epoch records
+**Pre-release. Not externally reviewed.** The rootpass sync server, binary `rootpassd` (SPEC §11). It stores heads, epoch records
 and item records as ciphertext, signs devices in with rootcard proofs and device keys, and relays enrollment requests.
 It holds no key that decrypts or signs anything a device accepts ([SRV-1]).
 

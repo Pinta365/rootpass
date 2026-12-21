@@ -1,6 +1,7 @@
 # rootpass: guide for the external review
 
-Issue [#4](https://github.com/rootcard/rootpass/issues/4): an external review of the spec and the core before anyone stores a real password. This
+Issue [#4](https://github.com/rootcard/rootpass/issues/4): an external review of the spec and the core. None has
+been done yet. Internal reviews, for example by Claude Fable, are made continuously ([Internal reviews](#internal-reviews)). This
 page tells a reviewer what to read, what is in scope and what we most want checked. Findings that are not fixed at
 once become `security` issues and go into THREAT_MODEL.md (AGENTS.md rule 7).
 
@@ -95,7 +96,8 @@ owner as described in the repository's security policy.
 
 ## Internal reviews
 
-Reviews written before the external review are in [reviews/](reviews/). Both are AI reviews, by Claude Fable 5.2:
+Internal reviews are in [reviews/](reviews/), made continuously as rootpass changes. So far they are AI reviews, by
+Claude Fable 5.2:
 
 - [2026-12-20: passkey + master password as an alternative to rootcard for S1](reviews/2026-12-20-master-password.md) (#50), a concept review
 - [2026-12-20: security review of the whole repository at `1fe640b`](reviews/2026-12-20-security-review.md), a code and

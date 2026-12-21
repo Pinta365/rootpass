@@ -343,23 +343,37 @@ try {
         await a.waitFor(tabA, "document.getElementById('status').textContent.startsWith('Copied') && 'y'", 10000);
       };
       const other = await a.page(`chrome-extension://${idA}/src/prf-check.html`);
+      // Reading needs focus, which Page.bringToFront gives a moment later: read until the page may, for a few seconds.
       const clipboard = async () => {
         await a.send('Page.bringToFront', {}, other);
-        return a.evaluate(other, "navigator.clipboard.readText().catch((e) => 'error ' + e.message)");
+        const read = await a.waitFor(other, "navigator.clipboard.readText().then((t) => ({ t }), () => false)", 5000);
+        return read ? read.t : `unreadable: ${await a.evaluate(other, "navigator.clipboard.readText().then(() => '', (e) => e.message)")}`;
       };
+      // The keeper clears it 30 seconds after the copy: not well before, and within a few seconds after.
+      const cleared = async (since) => {
+        await sleep(since + 25_000 - Date.now());
+        const early = await clipboard();
+        let now = early;
+        while (now !== '' && Date.now() < since + 40_000) {
+          await sleep(500);
+          now = await clipboard();
+        }
+        return early === '' ? 'cleared too early' : JSON.stringify(now);
+      };
+      const secret = (v) => (v === 'clipboard secret 1' ? 'copied' : `not copied (${JSON.stringify(v)})`);
       await a.send('Page.bringToFront', {}, tabA);
       await copyPassword();
+      const copiedAt = Date.now();
       const copied = await clipboard();
-      await sleep(31_000);
-      const after = await clipboard();
-      check('the clipboard is cleared while the vault page is in the background', copied === 'clipboard secret 1' && after === '', `${copied === 'clipboard secret 1'} ${JSON.stringify(after)}`);
+      const after = await cleared(copiedAt);
+      check('the clipboard is cleared while the vault page is in the background', copied === 'clipboard secret 1' && after === '""', `${secret(copied)} ${after}`);
       await a.send('Page.bringToFront', {}, tabA);
       await copyPassword();
+      const againAt = Date.now();
       const again = await clipboard();
       await a.send('Page.navigate', { url: 'about:blank' }, tabA);
-      await sleep(31_000);
-      const closed = await clipboard();
-      check('the clipboard is cleared after the vault page closes', again === 'clipboard secret 1' && closed === '', `${again === 'clipboard secret 1'} ${JSON.stringify(closed)}`);
+      const closed = await cleared(againAt);
+      check('the clipboard is cleared after the vault page closes', again === 'clipboard secret 1' && closed === '""', `${secret(again)} ${closed}`);
       await a.send('Target.closeTarget', { targetId: (await a.send('Target.getTargets')).targetInfos.find((t) => t.url.endsWith('prf-check.html')).targetId });
       await a.send('Page.navigate', { url: `chrome-extension://${idA}/src/vault.html` }, tabA);
       await sleep(1500);
@@ -496,7 +510,7 @@ try {
       const refused = await second.b.waitFor(second.tabB, "/no longer knows/.test(document.getElementById('status').textContent) && document.querySelector('#sync-choice input[value=local]').checked && document.getElementById('sync-why').textContent", 30000);
       check('another browser says that sync is off and keeps its items', /no longer knows this browser/.test(refused ?? '') && await second.b.evaluate(second.tabB, "document.querySelectorAll('#items li').length") === 1, String(refused));
       const fresh = await turnOn(a, tabA);
-      check('sync is turned on again from nothing', /uploaded/.test(fresh ?? ''), fresh);
+      check('sync is turned on again from nothing', /uploaded/.test(fresh ?? ''), `${fresh} | ${await a.evaluate(tabA, `${state} + ' | ' + document.getElementById('status').textContent`)}`);
       const other = await turnOn(second.b, second.tabB);
       check('the other browser only has to turn sync on', /current|pulled|pushed|merged/.test(other ?? ''), other);
       // The server counts sign-ins per address and minute ([SRV-10]) and every browser here has one address: let the

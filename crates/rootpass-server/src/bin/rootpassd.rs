@@ -1,5 +1,6 @@
-//! `rootpassd`: the rootpass sync server on the standard library. HTTP/1.1, one connection at a time, no TLS: run it
-//! behind a TLS proxy. Settings come from the environment:
+//! `rootpassd`: the rootpass sync server on the standard library. HTTP/1.1, no TLS: run it behind a TLS proxy. Each
+//! connection is read and answered on its own thread (at most [`MAX_CONNECTIONS`] at once); the requests are handled one
+//! at a time. Settings come from the environment:
 //!
 //! - `ROOTPASSD_URL`: the server's origin as clients connect to it (default `http://127.0.0.1:<port>`) ([SRV-11])
 //! - `ROOTPASSD_PORT`: the port on 127.0.0.1 (default 8788); `ROOTPASSD_LISTEN` overrides the whole address
@@ -24,7 +25,16 @@ use rootpass_server::{Config, MAX_BODY, Server, State};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// Connections read and answered at once; one more is closed at once (AR-P11). A connection that sends nothing, such
+/// as one a browser opens ahead of time, holds only its own thread until [`IO_TIMEOUT`], not the server.
+const MAX_CONNECTIONS: usize = 64;
+/// How long a connection may take to send its request or to take the answer.
+const IO_TIMEOUT: Duration = Duration::from_secs(30);
 
 fn fail(msg: &str) -> ! {
     eprintln!("rootpassd: {msg}");
@@ -305,19 +315,24 @@ fn main() {
     let mut server = Server::new(config, state);
     let listener = TcpListener::bind(&listen).unwrap_or_else(|e| fail(&format!("cannot listen on {listen}: {e}")));
     eprintln!("rootpassd at {origin} (listening on {listen})");
-    for stream in listener.incoming() {
-        let Ok(stream) = stream else { continue };
-        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(30)));
-        let req = match read_request(&stream, trust_proxy) {
-            Some(Ok(r)) => r,
-            Some(Err(status)) => {
-                let _ = (&stream).write_all(
-                    format!("HTTP/1.1 {status} Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes(),
-                );
-                continue;
+    let (jobs, queue) = mpsc::channel::<Job>();
+    let active = Arc::new(AtomicUsize::new(0));
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else { continue };
+            let slot = Slot::take(&active);
+            if slot.is_none() {
+                continue; // dropping the stream closes it
             }
-            None => continue,
-        };
+            let jobs = jobs.clone();
+            // A thread that cannot start drops its closure, the slot with it.
+            let _ = std::thread::Builder::new().spawn(move || {
+                let _slot = slot;
+                serve(&stream, trust_proxy, &jobs);
+            });
+        }
+    });
+    for (req, reply) in queue {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
@@ -333,7 +348,48 @@ fn main() {
         if !res.changed {
             server.take_touched();
         }
-        write_response(&stream, &res);
+        let _ = reply.send(res);
+    }
+}
+
+/// A request for the thread that owns the state, and where its answer goes.
+type Job = (Request, mpsc::Sender<Response>);
+
+/// One of the [`MAX_CONNECTIONS`]; given back when dropped.
+struct Slot(Arc<AtomicUsize>);
+
+impl Slot {
+    fn take(active: &Arc<AtomicUsize>) -> Option<Slot> {
+        let slot = Slot(Arc::clone(active));
+        (active.fetch_add(1, Ordering::SeqCst) < MAX_CONNECTIONS).then_some(slot)
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Read one request from `stream`, have the state's thread handle it, and write the answer.
+fn serve(stream: &TcpStream, trust_proxy: bool, jobs: &mpsc::Sender<Job>) {
+    let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
+    let req = match read_request(stream, trust_proxy) {
+        Some(Ok(r)) => r,
+        Some(Err(status)) => {
+            let _ = (&*stream).write_all(
+                format!("HTTP/1.1 {status} Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes(),
+            );
+            return;
+        }
+        None => return,
+    };
+    let (reply, answer) = mpsc::channel();
+    if jobs.send((req, reply)).is_ok()
+        && let Ok(res) = answer.recv()
+    {
+        write_response(stream, &res);
     }
 }
 
