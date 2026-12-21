@@ -23,6 +23,7 @@ mod random;
 mod schema;
 pub mod seed;
 pub mod server;
+pub mod site;
 pub mod store;
 pub mod totp;
 

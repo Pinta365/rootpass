@@ -25,9 +25,25 @@ test('[CLI-5] an http page matches only an http address', () => {
   assert.ok(itemMatches(login('http://192.168.1.1'), 'http://192.168.1.1/'));
 });
 
-test('[ITM-4] site match falls back to origin until the Public Suffix List ships', () => {
+test('[ITM-4] without the core\'s list a site address is treated as an origin (stricter)', () => {
   assert.ok(!itemMatches(login('https://example.com', 'site'), 'https://login.example.com/'));
   assert.ok(itemMatches(login('https://example.com', 'site'), 'https://example.com/'));
+});
+
+test('[ITM-4] a site address fills on the https pages of its registrable domain, by the core\'s list', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { default: init, siteOf } = await import('../src/wasm/rootpass_wasm.js');
+  await init({ module_or_path: readFileSync(new URL('../src/wasm/rootpass_wasm_bg.wasm', import.meta.url)) });
+  const site = (u) => login(u, 'site');
+  assert.ok(itemMatches(site('https://example.com/login'), 'https://accounts.example.com/x', siteOf));
+  assert.ok(itemMatches(site('https://www.example.co.uk'), 'https://example.co.uk/', siteOf));
+  // Reject: another tenant of a hosting platform, a lookalike, http, an origin address, a suffix as the address.
+  assert.ok(!itemMatches(site('https://alice.github.io'), 'https://mallory.github.io/', siteOf));
+  assert.ok(!itemMatches(site('https://example.com'), 'https://example.com.evil.test/', siteOf));
+  assert.ok(!itemMatches(site('https://example.com'), 'http://login.example.com/', siteOf));
+  assert.ok(!itemMatches(login('https://example.com'), 'https://login.example.com/', siteOf));
+  assert.ok(!itemMatches(site('https://github.io'), 'https://alice.github.io/', siteOf));
+  assert.ok(!itemMatches(site('http://example.com'), 'http://login.example.com/', siteOf));
 });
 
 test('only logins with addresses, only http(s) pages', () => {

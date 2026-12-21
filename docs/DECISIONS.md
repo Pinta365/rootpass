@@ -26,7 +26,7 @@ Settled design decisions. The roadmap and open work are the [GitHub issues](http
 | Unlock default | Everyday mode; strict mode is the user's choice (SPEC §17 question 1, 2026-12-19) |
 | Re-entry interval | 30 days by default and at most; the user may only shorten it ([UNL-3], 2026-12-19) |
 | Concurrent edits | The later edit wins; the other is kept as a visibly marked conflict copy ([CLI-8], [FLD-6], 2026-12-18) |
-| Site matching | No implicit www rule: `www.example.com` and `example.com` are different origins; `site` is `origin`: v1 ships no Public Suffix List; at most 32 addresses per login ([ITM-4], 2026-12-19) |
+| Site matching | No implicit www rule: `www.example.com` and `example.com` are different origins; at most 32 addresses per login ([ITM-4], 2026-12-19). Whole-site addresses (`*.example.com`, https only) are opt-in per address and match by the registrable domain from a Public Suffix List pinned in the core, refreshed before each release ([ITM-4], #38, 2026-12-21) |
 | Favorites | None: removed to keep the list simple; old `favorite` flags are ignored ([FLD-8], owner, 2026-12-19) |
 | Passkeys | Not in v1 (#24, v2): ES256 is outside rootcard's primitives ([CRY-1]) and an extension provider needs `webAuthenticationProxy`; both widen what the external review covers (2026-12-19) |
 | Enrollment without a server | Not in v1: local-only devices are added from an export file with the kit ([UNL-4]); the enrollment code is typed, or on Android shown and scanned as a QR code (SPEC §17 question 3, 2026-12-19; QR #39) |

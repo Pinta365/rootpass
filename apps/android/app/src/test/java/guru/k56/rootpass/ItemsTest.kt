@@ -60,12 +60,13 @@ class ItemsTest {
         assertThrows(Items.Invalid::class.java) { Items.build("pki_key", mapOf("title" to "x", "certificate" to "MII"), 1, null) }
     }
 
-    /** [ITM-4]: several addresses, one per line, deduplicated, each keeping its match rule. */
+    /** [ITM-4]: several addresses, one per line, deduplicated; a `*.` line is a whole-site address. */
     @Test
     fun severalAddresses() {
         val prev = Items.build("login", mapOf("title" to "npm", "url" to "www.npmjs.com"), 1, null)
         prev.getJSONObject("fields").getJSONArray("urls").getJSONObject(0).put("match", "site")
-        val next = Items.build("login", mapOf("title" to "npm", "url" to "www.npmjs.com\n\n npmjs.com \nhttps://npmjs.com/"), 2, prev)
+        assertEquals(listOf("*.www.npmjs.com/"), Items.addressLines(prev.getJSONObject("fields")))
+        val next = Items.build("login", mapOf("title" to "npm", "url" to "*.www.npmjs.com\n\n npmjs.com \nhttps://npmjs.com/"), 2, prev)
         val urls = next.getJSONObject("fields").getJSONArray("urls")
         assertEquals(2, urls.length())
         assertEquals("https://www.npmjs.com/", urls.getJSONObject(0).getString("url"))
@@ -99,7 +100,7 @@ class ItemsTest {
 
     @Test
     fun originMatching() {
-        // [ITM-4], [CLI-5]: scheme, host and port exactly; site is treated as origin.
+        // [ITM-4], [CLI-5]: scheme, host and port exactly.
         assertTrue(Items.fillsOrigin(login("https://example.com/login"), "https://example.com"))
         assertTrue(Items.fillsOrigin(login("https://example.com:443/"), "https://example.com"))
         assertFalse(Items.fillsOrigin(login("https://example.com"), "http://example.com"))
@@ -109,6 +110,30 @@ class ItemsTest {
         assertFalse(Items.fillsOrigin(login("https://example.com:8443"), "https://example.com"))
         assertFalse(Items.fillsOrigin(login("https://example.com"), null))
         assertNull(Items.originOf("javascript:alert(1)"))
+    }
+
+    /** [ITM-4]: a whole-site address fills on the https pages of its registrable domain, by the core's list. */
+    @Test
+    fun siteMatching() {
+        fun site(url: String) = login(url).also { it.getJSONObject("fields").getJSONArray("urls").getJSONObject(0).put("match", "site") }
+        assertTrue(Items.fillsOrigin(site("https://example.com/login"), "https://accounts.example.com"))
+        assertTrue(Items.fillsOrigin(site("https://www.example.co.uk"), "https://example.co.uk"))
+        // Saving looks for the exact address only.
+        assertFalse(Items.fillsOrigin(site("https://example.com"), "https://accounts.example.com", exact = true))
+        // Reject: another tenant of a hosting platform, a lookalike, http, an origin address, a suffix as the address.
+        assertFalse(Items.fillsOrigin(site("https://alice.github.io"), "https://mallory.github.io"))
+        assertFalse(Items.fillsOrigin(site("https://example.com"), "https://example.com.evil.test"))
+        assertFalse(Items.fillsOrigin(site("https://example.com"), "http://login.example.com"))
+        assertFalse(Items.fillsOrigin(login("https://example.com"), "https://login.example.com"))
+        assertFalse(Items.fillsOrigin(site("https://github.io"), "https://alice.github.io"))
+        assertFalse(Items.fillsOrigin(site("http://example.com"), "http://login.example.com"))
+        // The editor's form: *. lines, https only, a site of its own.
+        assertEquals("https://example.com/" to "site", Items.parseAddress("*.example.com"))
+        assertEquals("https://a.example.co.uk/x" to "site", Items.parseAddress("https://*.a.example.co.uk/x"))
+        assertEquals("https://example.com/" to "origin", Items.parseAddress("example.com"))
+        for (bad in listOf("*.http://example.com", "*.github.io", "*.10.0.0.1", "*.ftp://example.com")) {
+            assertThrows(bad, Items.Invalid::class.java) { Items.parseAddress(bad) }
+        }
     }
 
     @Test

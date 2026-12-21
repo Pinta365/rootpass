@@ -59,7 +59,14 @@ export const noteIsSecret = (type) => type === 'note';
 
 /** The addresses of a login as written in the form, one per line, from its `urls` list ([ITM-4]). */
 export const urlLines = (fields) =>
-  (Array.isArray(fields.urls) ? fields.urls : []).filter((u) => typeof u?.url === 'string').map((u) => u.url).join('\n');
+  (Array.isArray(fields.urls) ? fields.urls : []).filter((u) => typeof u?.url === 'string').map(urlLine).join('\n');
+
+/**
+ * How an address is written in the editor and shown ([ITM-4]): its URL, or for a whole-site address (`match: "site"`,
+ * https only) `*.` and the URL without `https://`, as in `*.example.com/`.
+ */
+export const urlLine = (u) =>
+  (u.match === 'site' && u.url.startsWith('https://') ? `*.${u.url.slice('https://'.length)}` : u.url);
 
 /** Most addresses one login may hold, so that a pasted list stays readable. */
 export const URLS_MAX = 32;
@@ -82,12 +89,33 @@ export function checkUrl(s) {
 }
 
 /**
+ * One line of the editor's address field ([ITM-4]): `{ url, match }`. A line starting with `*.` (or `https://*.`) is a
+ * whole-site address: it fills on every host of the address's registrable domain, by the Public Suffix List the core
+ * ships, and only over https. `siteOf` is the core's `siteOf`; when given, a whole-site address whose host has no
+ * registrable domain of its own (an IP address, a public suffix such as `github.io`) is refused. Throws an Error with a
+ * user-facing message.
+ */
+export function parseAddress(line, siteOf) {
+  const t = String(line).trim();
+  const rest = t.startsWith('*.') ? t.slice(2) : /^https:\/\/\*\./i.test(t) ? `https://${t.slice('https://*.'.length)}` : undefined;
+  if (rest === undefined) return { url: checkUrl(t), match: 'origin' };
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(rest) && !/^https:\/\//i.test(rest)) throw new Error('A whole-site address (*.) must be https.');
+  const url = checkUrl(rest);
+  if (!url.startsWith('https://')) throw new Error('A whole-site address (*.) must be https.');
+  if (siteOf && siteOf(new URL(url).origin) === undefined) {
+    throw new Error(`${new URL(url).host} is not a site of its own (a public suffix or an IP address); write it without *.`);
+  }
+  return { url, match: 'site' };
+}
+
+/**
  * Build the item to save from form values. `previous` is the decrypted item when editing: its unknown fields and
  * `created` are kept ([FLD-1], [FLD-5]). `custom`, if given, replaces the custom fields ([FLD-3]); otherwise they are
  * kept. `place`, if given, sets `{ folder }` ([FLD-8]): a folder id from the body or empty. A `favorite` flag from an
- * earlier version is dropped. Throws an Error with a user-facing message on invalid input.
+ * earlier version is dropped. `siteOf`, the core's, checks whole-site addresses ([ITM-4], `parseAddress`). Throws an
+ * Error with a user-facing message on invalid input.
  */
-export function buildItem(type, values, now, previous, custom, place) {
+export function buildItem(type, values, now, previous, custom, place, siteOf) {
   const def = TYPES[type];
   if (!def) throw new Error('Unknown item type.');
   const title = (values.title ?? '').trim();
@@ -106,14 +134,13 @@ export function buildItem(type, values, now, previous, custom, place) {
     if (v === '') continue;
     if (f.pattern && !f.pattern.test(v)) throw new Error(`${f.label}: ${f.hint}.`);
     if (f.kind === 'url') {
-      // [ITM-4]: one address per line; each keeps its match rule from the previous version, a new one is `origin`.
-      const old = Array.isArray(previous?.fields?.urls) ? previous.fields.urls : [];
+      // [ITM-4]: one address per line; a line starting with `*.` is a whole-site address, any other an origin.
       const urls = [];
       for (const line of v.split('\n')) {
         if (!line.trim()) continue;
-        const url = checkUrl(line);
-        if (urls.some((u) => u.url === url)) continue;
-        urls.push({ url, match: old.find((u) => u?.url === url)?.match === 'site' ? 'site' : 'origin' });
+        const a = parseAddress(line, siteOf);
+        if (urls.some((u) => u.url === a.url)) continue;
+        urls.push(a);
       }
       if (urls.length > URLS_MAX) throw new Error(`At most ${URLS_MAX} addresses.`);
       if (urls.length) fields.urls = urls;
