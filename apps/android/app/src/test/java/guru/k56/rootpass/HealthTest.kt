@@ -47,5 +47,8 @@ class HealthTest {
         assertEquals(listOf("Reused in 1 other login"), Health.labels(h["b"]))
         assertEquals(listOf("Not changed for over a year"), Health.labels(h["d"]))
         assertEquals(5L, Health.passwordChanged(login("one", 5)))
+        // [BRE-3]: a breach count from the last check marks a login that has no other problem.
+        assertEquals(Health.Status(false, 0, false, 3), Health.of(items, now, mapOf("e" to 3L))["e"])
+        assertEquals(listOf("Found 3 times in data breaches"), Health.labels(Health.of(items, now, mapOf("e" to 3L))["e"]))
     }
 }

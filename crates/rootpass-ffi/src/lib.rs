@@ -897,6 +897,20 @@ pub fn canonical_json(text: String) -> R<String> {
     Ok(to_string(&json(&text)?))
 }
 
+/// The range prefix and the suffix, upper-case hex, of a password's SHA-1 ([BRE-2]): `[prefix, suffix]`. → `bad_field`
+#[uniffi::export]
+pub fn breach_split(sha1: Vec<u8>) -> R<Vec<String>> {
+    let (prefix, suffix) = rootpass::breach::split(&sha1).map_err(err)?;
+    Ok(vec![prefix, suffix.to_string()])
+}
+
+/// How often a suffix occurs in a Pwned Passwords range response, 0 when not listed ([BRE-3]).
+/// → `bad_breach_range`, `too_large`
+#[uniffi::export]
+pub fn breach_count(body: String, suffix: String) -> R<u64> {
+    rootpass::breach::count(&body, &suffix).map_err(err)
+}
+
 /// Parse a TOTP URI or bare base32 secret ([TOT-1]). Returns `{uri, issuer, label, algorithm, digits, period}` as
 /// canonical JSON, `uri` normalized for the login's `totp` field. → `bad_totp`
 #[uniffi::export]

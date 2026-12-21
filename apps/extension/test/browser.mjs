@@ -2,6 +2,7 @@
 // (1) the popup loads the core under the extension's CSP and (2) WebAuthn PRF works from an extension page with a
 // virtual authenticator ([DEV-2]). Usage: node test/browser.mjs [path to chrome]. Needs scripts/build-wasm.sh first.
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -989,6 +990,31 @@ try {
       check('password health finds weak and reused passwords',
         healthy === 'Health A,Health B | Health A,Health B |  | Weak password · Reused in 1 other login', healthy);
       await evaluate(tab, "document.getElementById('status').textContent = ''");
+
+      // [BRE-1]–[BRE-3]: the breach check runs only from its button and sends only prefixes. The range API is a
+      // stand-in here (no network): it lists the shared password's suffix.
+      {
+        const hash = createHash('sha1').update('Summer2024!', 'utf8').digest('hex').toUpperCase();
+        const before = await evaluate(tab, `(() => { window.rangeCalls = []; const real = window.fetch;
+          window.fetch = async (url, init) => {
+            if (!String(url).startsWith('https://api.pwnedpasswords.com/range/')) return real(url, init);
+            window.rangeCalls.push([String(url).slice(37), init?.headers?.['Add-Padding'], init?.credentials, init?.redirect].join(' '));
+            const nl = String.fromCharCode(13, 10);
+            return new Response(String(url).endsWith('${hash.slice(0, 5)}')
+              ? '${hash.slice(5)}:42' + nl + '0018A45C4D1DEF81644B54AB7F969B88D65:0' + nl : '0018A45C4D1DEF81644B54AB7F969B88D65:0' + nl);
+          };
+          const s = document.getElementById('filter'); s.value = 'health:breached'; s.dispatchEvent(new Event('change'));
+          return [document.getElementById('breach-bar').hidden, window.rangeCalls.length].join('/'); })()`);
+        await evaluate(tab, "document.getElementById('breach-check').click()");
+        const state = await waitFor(tab, "/Checked|failed/.test(document.getElementById('breach-state').textContent) && document.getElementById('breach-state').textContent", 15000);
+        const after = await evaluate(tab, `(() => { const names = [...document.querySelectorAll('#items li button.link')].map((b) => b.textContent).join(',');
+          const calls = window.rangeCalls; const own = calls.filter((c) => c.startsWith('${hash.slice(0, 5)} ')).length;
+          const s = document.getElementById('filter'); s.value = ''; s.dispatchEvent(new Event('change'));
+          const shape = calls.every((c) => /^[0-9A-F]{5} true omit error$/.test(c));
+          return [names, own, shape, new Set(calls).size === calls.length].join(' | '); })()`);
+        check('the breach check runs only when asked and sends only prefixes', before === 'false/0' &&
+          /2 found in breaches/.test(state ?? '') && after === 'Health A,Health B | 1 | true | true', `${before} ${state} ${after}`);
+      }
 
       // Settings are a view of their own: they replace the list and the item until Done.
       const views = await evaluate(tab, `(() => { const seen = () => [document.getElementById('workspace').hidden,

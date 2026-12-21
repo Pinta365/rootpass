@@ -33,9 +33,9 @@ test('[FLD-9] health: weak, reused and old logins; others and non-logins are lef
   ]);
   const h = health(items, now);
   assert.deepEqual([...h.keys()].sort(), ['a', 'b', 'c', 'd']);
-  assert.deepEqual(h.get('a'), { weak: true, reused: 0, old: false });
-  assert.deepEqual(h.get('b'), { weak: false, reused: 1, old: false });
-  assert.deepEqual(h.get('d'), { weak: false, reused: 0, old: true });
+  assert.deepEqual(h.get('a'), { weak: true, reused: 0, old: false, breached: 0 });
+  assert.deepEqual(h.get('b'), { weak: false, reused: 1, old: false, breached: 0 });
+  assert.deepEqual(h.get('d'), { weak: false, reused: 0, old: true, breached: 0 });
   assert.deepEqual(healthLabels(h.get('b')), ['Reused in 1 other login']);
   assert.deepEqual(healthLabels(h.get('d')), ['Not changed for over a year']);
   assert.ok(inHealthFilter(h.get('a'), 'health:weak'));

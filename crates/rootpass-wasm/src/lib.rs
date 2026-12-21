@@ -783,6 +783,20 @@ pub fn export_plain(items: &str, folders: &str, format: &str) -> Result<js_sys::
     Ok(o)
 }
 
+/// The range prefix and the suffix, upper-case hex, of a password's SHA-1 ([BRE-2]): `[prefix, suffix]`. → `bad_field`
+#[wasm_bindgen(js_name = breachSplit)]
+pub fn breach_split(sha1: &[u8]) -> Result<Vec<String>, JsError> {
+    let (prefix, suffix) = rootpass::breach::split(sha1).map_err(err)?;
+    Ok(vec![prefix, suffix.to_string()])
+}
+
+/// How often a suffix occurs in a Pwned Passwords range response, 0 when not listed ([BRE-3]).
+/// → `bad_breach_range`, `too_large`
+#[wasm_bindgen(js_name = breachCount)]
+pub fn breach_count(body: &str, suffix: &str) -> Result<f64, JsError> {
+    Ok(rootpass::breach::count(body, suffix).map_err(err)? as f64)
+}
+
 /// Parse a TOTP URI or bare base32 secret ([TOT-1]). Returns `{uri, issuer, label, algorithm, digits, period}` as
 /// canonical JSON, `uri` normalized for the login's `totp` field. → `bad_totp`
 #[wasm_bindgen(js_name = totpParse)]

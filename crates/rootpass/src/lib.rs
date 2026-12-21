@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 pub mod account;
+pub mod breach;
 pub mod device;
 pub mod enroll;
 pub mod error;

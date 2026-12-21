@@ -6,7 +6,8 @@ import kotlin.math.ln
 
 /**
  * Password health ([FLD-9]): weak, reused and old passwords of logins, computed on this phone only from the decrypted
- * items it already holds. Nothing is sent anywhere. A port of the extension's health.js, with the same results.
+ * items it already holds; nothing is sent anywhere. Breached passwords come from [Breach], and only when the user starts
+ * that check ([BRE-1]). A port of the extension's health.js, with the same results.
  */
 object Health {
     /** A password with fewer estimated bits than this is weak. A generated 16-character password has about 100. */
@@ -15,7 +16,7 @@ object Health {
     /** A password not changed for this many days is old. */
     const val OLD_DAYS = 365
 
-    data class Status(val weak: Boolean, val reused: Int, val old: Boolean)
+    data class Status(val weak: Boolean, val reused: Int, val old: Boolean, val breached: Long = 0)
 
     private val COMMON = """password passw0rd p@ssw0rd p@ssword qwerty qwertyuiop asdf asdfgh asdfghjkl zxcvbn zxcvbnm
   letmein welcome admin administrator login root master secret iloveyou monkey dragon football baseball sunshine
@@ -56,8 +57,11 @@ object Health {
         return if (v is Number && v.toDouble() == v.toLong().toDouble()) v.toLong() else item.optLong("created")
     }
 
-    /** The health of every login with a password; logins without problems are left out. `now` is in seconds. */
-    fun of(items: Map<String, JSONObject>, now: Long): Map<String, Status> {
+    /**
+     * The health of every login with a password; logins without problems are left out. `now` is in seconds;
+     * `breaches` holds the counts of the last breach check ([BRE-3]).
+     */
+    fun of(items: Map<String, JSONObject>, now: Long, breaches: Map<String, Long> = emptyMap()): Map<String, Status> {
         val byPassword = LinkedHashMap<String, MutableList<String>>()
         for ((id, item) in items) {
             if (item.optString("type") != "login") continue
@@ -71,7 +75,8 @@ object Health {
             for (id in ids) {
                 val old = now - passwordChanged(items.getValue(id)) > OLD_DAYS * 86400L
                 val reused = ids.size - 1
-                if (weak || reused > 0 || old) out[id] = Status(weak, reused, old)
+                val breached = breaches[id] ?: 0
+                if (weak || reused > 0 || old || breached > 0) out[id] = Status(weak, reused, old, breached)
             }
         }
         return out
@@ -81,6 +86,11 @@ object Health {
     fun labels(h: Status?): List<String> {
         if (h == null) return emptyList()
         return listOfNotNull(
+            when {
+                h.breached == 1L -> "Found in a data breach"
+                h.breached > 1 -> "Found ${java.text.NumberFormat.getIntegerInstance(java.util.Locale.ENGLISH).format(h.breached)} times in data breaches"
+                else -> null
+            },
             if (h.weak) "Weak password" else null,
             if (h.reused > 0) "Reused in ${h.reused} other login${if (h.reused == 1) "" else "s"}" else null,
             if (h.old) "Not changed for over a year" else null,
