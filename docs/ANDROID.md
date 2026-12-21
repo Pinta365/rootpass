@@ -35,6 +35,13 @@ back after the user confirms ([RC-5]). They check the core through JNA on the de
 CI's job `android-device` runs them on an API 36 x86_64 emulator, cold-booted each time. It is skipped only when a
 change touches nothing but `apps/extension/`, `docs/`, `packages/`, `fuzz/` or top-level Markdown. With another PIN only the prompt test fails.
 
+The release and `e2e` builds are minified with R8 (review A9): unused library code is removed, names are kept, and
+`app/proguard-rules.pro` keeps the app's classes and JNA, which UniFFI's binding reaches by reflection. Because the
+emulator tests run against the minified `e2e` build, they also check those rules; `app/proguard-e2e.pro` adds, for
+that build only, the libraries the test APK calls into (AndroidX, Kotlin). A failing emulator run saves the
+device's log as `logcat.txt` in the reports artifact. The release build is not
+debuggable; the debug build is.
+
 The APK is `app/build/outputs/apk/debug/app-debug.apk`. CI builds the same and uploads it as the artifact
 `rootpass-android-debug` on every push to main.
 

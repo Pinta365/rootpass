@@ -43,15 +43,21 @@ android {
             applicationIdSuffix = ".debug"
             if (signing != null) signingConfig = signing
         }
+        // Minified (review A9): R8 drops unused library code; names stay readable (app/proguard-rules.pro).
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (signing != null) signingConfig = signing
         }
         // Instrumented end-to-end tests only (CI job android-device): http to dev hosts on 127.0.0.1 through adb
         // reverse. Never uploaded or shipped; its own package, so it never touches a real install.
+        // Minified like the release build, so that the emulator tests also check the R8 rules.
         create("e2e") {
             initWith(getByName("debug"))
             applicationIdSuffix = ".e2e"
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro", "proguard-e2e.pro")
             buildConfigField("boolean", "E2E", "true")
             matchingFallbacks += listOf("debug")
         }
