@@ -39,6 +39,7 @@ import guru.k56.rootpass.core.verifyHead
 import guru.k56.rootpass.core.kitAuth
 import guru.k56.rootpass.core.kitBox
 import guru.k56.rootpass.core.kitGenerate
+import guru.k56.rootpass.core.passwordCheck
 import guru.k56.rootpass.core.seedCacheOpen
 import guru.k56.rootpass.core.seedCheckPin
 import guru.k56.rootpass.core.seedFromPassword
@@ -81,6 +82,23 @@ object Vault {
 
     private var device: Device? = null
     private var store: Store? = null
+
+    // A master password change (SPEC §3.2), while unlocked: this phone's keys from the change record's other half, the
+    // record itself (halves erased on lock), this phone's R, and the keys it signed in with at the sync server (during
+    // a change perhaps the old ones, [PW-12]).
+    private var others: List<Device> = emptyList()
+    private var change: Change.Record? = null
+    private var heldR: ByteArray? = null
+
+    @Volatile
+    private var serverKey: Device? = null
+
+    @Volatile
+    private var settling = false
+
+    /** The master password was changed on another device: the screen asks for the new one ([PW-11]). */
+    var rekeyAsked by mutableStateOf(false)
+        private set
     var storeId: String? = null
         private set
     private var records: MutableMap<String, String> = mutableMapOf()
@@ -161,6 +179,13 @@ object Vault {
         store?.destroy()
         device?.erase()
         device?.destroy()
+        for (o in others) runCatching { o.erase(); o.destroy() }
+        others = emptyList()
+        change?.wipe()
+        change = null
+        heldR?.wipe()
+        heldR = null
+        serverKey = null
         store = null
         device = null
         storeId = null
@@ -178,6 +203,7 @@ object Vault {
             folders = emptyList()
             storeName = ""
             unlocked = false
+            rekeyAsked = false
             if (wasUnlocked) status = message
         }
     }
@@ -259,29 +285,35 @@ object Vault {
         withContext(Dispatchers.IO) {
             mutex.withLock {
                 var r: ByteArray? = null
+                var typedNew: ByteArray? = null
                 var session: RootcardSession? = null
                 try {
                     val id = unb64(meta.getString("id"))
                     val account = meta.getString("account")
+                    // [PW-9]: the change record, while a master password change is under way or recent.
+                    val rec = if (pw) db.get("meta", "change")?.let { Change.Record.open(d, account, it) } else null
                     r = if (!strict && reason == null && meta.has("cache")) {
                         seedCacheOpen(d, account, id, unb64(meta.getString("cache")))
                     } else if (pw) {
-                        // [PW-2]: R from the typed master password. With a cache it must equal the cached R ([PW-4]);
-                        // in strict mode a wrong password shows when the store does not open.
+                        // [PW-2]: R from the typed master password. With a cache it must equal the cached R ([PW-4]) or,
+                        // during a change, its new R ([PW-9]); otherwise it may be the new password of a change made on
+                        // another device, checked against the store's seed once it is open ([PW-11]). In strict mode a
+                        // wrong password shows when the store does not open.
                         val typed = seedFromPassword(password ?: throw PasswordNeeded("interval", true), account)
                         if (!strict && meta.has("cache")) {
-                            var c: ByteArray? = null
-                            try {
-                                c = seedCacheOpen(d, account, id, unb64(meta.getString("cache")))
-                                seedCheckPin(typed, seedPin(c))
-                            } catch (_: CoreException) {
-                                typed.wipe()
-                                throw IllegalStateException("wrong_password")
-                            } finally {
-                                c?.wipe()
+                            val c = seedCacheOpen(d, account, id, unb64(meta.getString("cache")))
+                            val known = listOfNotNull(c, rec?.takeIf { it.done == 0L }?.new)
+                            if (known.any { same(it, typed) }) {
+                                c.wipe()
+                                typed
+                            } else {
+                                // The cached R opens; the typed one is kept for the check below.
+                                typedNew = typed
+                                c
                             }
+                        } else {
+                            typed
                         }
-                        typed
                     } else {
                         val s = signIn(password ?: throw PasswordNeeded("unconfirmed"))
                         session = s
@@ -293,14 +325,43 @@ object Vault {
                         }
                     }
                     if (!pw) seedCheckPin(r, unb64(meta.getString("pin"))) // [RC-4]
+                    // Each half's keys use the device id the change record gives it (a new one only after an unusable
+                    // auth seed, [DEV-5]); D does not depend on the id.
+                    fun idFor(x: ByteArray): ByteArray = when {
+                        rec != null && same(x, rec.old) -> unb64(rec.oldId)
+                        rec != null && same(x, rec.new) -> unb64(rec.newId)
+                        else -> id
+                    }
                     val dev = try {
-                        Device.derive(r, d, account, id).also { openStore(it) }
+                        val own = Device.derive(r, d, account, idFor(r))
+                        val more = rec?.let { listOf(it.old, it.new) }.orEmpty().filter { !same(it, r) }.map { Device.derive(it, d, account, idFor(it)) }
+                        openStore(own, more)
+                        device!!
                     } catch (e: CoreException) {
                         // A password identity keeps no pin ([PW-4]): a wrong master password shows here.
                         if (pw && !password.isNullOrEmpty() && e.code() in setOf("unlock_failed", "bad_key")) {
-                            throw IllegalStateException("wrong_password")
+                            rec?.wipe()
+                            throw IllegalStateException(if (strict) "strict_new" else "wrong_password")
                         }
+                        rec?.wipe()
                         throw e
+                    }
+                    change = rec
+                    if (pw) {
+                        heldR = r.copyOf()
+                        val typed = typedNew
+                        if (typed != null) {
+                            // [PW-11]: a typed password that is not this phone's is accepted only as the store's new one;
+                            // then this phone moves to it now, while D is at hand.
+                            try {
+                                val seed = unb64(JSONObject(store!!.body()).getString("seed"))
+                                if (!Change.equal(seedPin(typed), seed)) throw IllegalStateException("wrong_password")
+                                startRekey(typed, d)
+                            } catch (e: Exception) {
+                                lock()
+                                throw e
+                            }
+                        }
                     }
                     // The typed master password was checked against the cached R, or opened the store ([UNL-3]).
                     if (pw && (strict || reason != null)) db.put("meta", "rootcard", JSONObject().put("at", now()).toString())
@@ -309,6 +370,7 @@ object Vault {
                     session?.close()
                     d.wipe()
                     r?.wipe()
+                    typedNew?.wipe()
                 }
             }
         }
@@ -419,17 +481,21 @@ object Vault {
         return RootcardSession.signIn(identity.getString("home"), identity.getString("handle"), password)
     }
 
-    private fun openStore(dev: Device) {
+    /** Open the store with `dev` or, during a master password change, with this phone's keys of the other half ([PW-9]). */
+    private fun openStore(dev: Device, more: List<Device> = emptyList()) {
         val heads = db.all("heads")
         val (sid, head) = heads.entries.firstOrNull() ?: throw IllegalStateException("no store")
-        val s = try {
-            Store.open(head, dev) // [UNL-1] step 4
+        val (s, opener) = try {
+            Keys(dev, more).open(head) // [UNL-1] step 4
         } catch (e: Exception) {
-            dev.erase()
-            dev.destroy()
+            for (k in listOf(dev) + more) {
+                k.erase()
+                k.destroy()
+            }
             throw e
         }
-        device = dev
+        device = opener
+        others = (listOf(dev) + more).filter { it !== opener }
         store = s
         storeId = sid
         records = sync.recordsOf(sid)
@@ -449,7 +515,7 @@ object Vault {
             return null
         }
         val fresh = try {
-            Store.open(head, dev)
+            Keys(dev, others).open(head)
         } catch (e: Exception) {
             main.post { lock("Sync failed ($code), so Rootpass locked to be safe. Unlock to try again.") }
             return null
@@ -457,10 +523,11 @@ object Vault {
         store?.let { runCatching { it.erase(); it.destroy() } } // may already be closed by the failed sync
         if (device !== dev) {
             // Locked while this ran (review A8): keep nothing open.
-            runCatching { fresh.erase(); fresh.destroy() }
+            runCatching { fresh.first.erase(); fresh.first.destroy() }
             return null
         }
-        store = fresh
+        store = fresh.first
+        useKeys(fresh.second)
         records = sync.recordsOf(sid)
         return "Sync failed ($code). Your items on this phone are unchanged; will try again later."
     }
@@ -558,8 +625,8 @@ object Vault {
                 return@withLock ExportPlan("The export from $whenMade is newer than this phone.", "Update to it") {
                     withContext(Dispatchers.IO) {
                         mutex.withLock {
-                            val (st, dv, id) = requireOpen()
-                            records = sync.acceptPut(dv, account, id, st, records, body).first
+                            val (st, _, id) = requireOpen()
+                            records = sync.acceptPut(keys(), account, id, st, records, body).first
                         }
                     }
                     publish()
@@ -568,7 +635,7 @@ object Vault {
             }
             if (order != "stale" && order != "fork") throw IllegalStateException(order)
             verifyHead(head, "", epochs, account, unb64(sid)) // first contact ([HED-2])
-            val old = Store.open(head, d)
+            val old = Keys(d, others).open(head).first // an export from before a password change opens too ([PW-9])
             val same = { it: JSONObject -> canon(JSONObject().put("type", it.optString("type")).put("fields", it.optJSONObject("fields") ?: JSONObject())) }
             val here = items.values.map(same).toHashSet()
             val missing = mutableListOf<JSONObject>()
@@ -844,6 +911,387 @@ object Vault {
         records = rotated
     }
 
+    // -- Changing the master password (SPEC §3.2) ----------------------------------------------------------------------
+    // The phone where it is changed writes one head that rotates the store key, moves its own keys and the kit to the
+    // new password and sets the new `seed` ([PW-10]); every other device rekeys itself after the user types the new
+    // password there ([PW-11]). The change record ([PW-9]) makes each step repeatable after an interruption; [settle]
+    // runs after every unlock and sync and takes the next step ([PW-12], [PW-13]). As the extension's vault.js.
+
+    /** This phone's keys for a sync: the current ones and, during a change, those of the other half ([PW-9]). */
+    private fun keys(): Keys {
+        val d = requireOpen().second
+        val me = b64(d.id())
+        return Keys(d, others, others.map { b64(it.id()) }.filter { it != me }.toSet()) { useKeys(it) }
+    }
+
+    /** Make `k` (one of this phone's keys) the current keys, keeping the others. */
+    private fun useKeys(k: Device) {
+        val d = device ?: return
+        if (k === d) return
+        others = listOf(d) + others.filter { it !== k }
+        device = k
+    }
+
+    /** Whether two halves are the same `R`, compared by their pins in constant time ([CLI-7]). */
+    private fun same(a: ByteArray, b: ByteArray) = Change.equal(seedPin(a), seedPin(b))
+
+    /** This phone's keys from the half `r` among those held now, or null. */
+    private fun keysOf(r: ByteArray): Device? {
+        val pin = seedPin(r)
+        return (listOfNotNull(device) + others).firstOrNull { Change.equal(it.seedPin(), pin) }
+    }
+
+    /** The half this phone's current keys come from. */
+    private fun currentR(): ByteArray? {
+        val pin = device?.seedPin() ?: return null
+        return listOfNotNull(heldR, change?.old, change?.new).firstOrNull { Change.equal(seedPin(it), pin) }
+    }
+
+    private fun keepChange(rec: Change.Record?) {
+        if (rec == null) db.del("meta", "change") else db.put("meta", "change", rec.toJson())
+    }
+
+    private fun dropChange(freeOthers: Boolean) {
+        change?.wipe()
+        change = null
+        keepChange(null)
+        if (freeOthers) {
+            for (o in others) runCatching { o.erase(); o.destroy() }
+            others = emptyList()
+        }
+    }
+
+    /**
+     * The keys of `r` on this phone ([DEV-5]): with this phone's id, or, when that gives an unusable auth seed, with a
+     * new id. D does not depend on the id. → the keys and their id
+     */
+    private fun keysFor(r: ByteArray, d: ByteArray, account: String, id: ByteArray): Pair<Device, ByteArray> {
+        try {
+            return Device.derive(r, d, account, id) to id
+        } catch (e: CoreException) {
+            if (e.code() != "bad_key") throw e
+        }
+        val random = java.security.SecureRandom()
+        repeat(8) {
+            val other = ByteArray(16).also(random::nextBytes)
+            try {
+                return Device.derive(r, d, account, other) to other
+            } catch (e: CoreException) {
+                if (e.code() != "bad_key") throw e
+            }
+        }
+        throw IllegalStateException("bad_key")
+    }
+
+    /** Take the next step of a change, if there is one ([PW-9]). Never throws: a failure is shown and tried again later. */
+    private suspend fun settle(depth: Int = 0) {
+        if (!isPassword() || store == null || settling || depth > 3) return
+        settling = true
+        var next = "none"
+        try {
+            next = withContext(Dispatchers.IO) { mutex.withLock { settleStep() } }
+            if (next == "sync") {
+                publish()
+                runSync()
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            withContext(Dispatchers.Main) {
+                status = "The master password change could not continue (${friendly(e)}). It continues at the next unlock."
+            }
+            next = "none"
+        } finally {
+            settling = false
+        }
+        when (next) {
+            "ask" -> withContext(Dispatchers.Main) { rekeyAsked = true }
+            "sync", "again" -> settle(depth + 1)
+            "done" -> {
+                publish()
+                withContext(Dispatchers.Main) { rekeyAsked = false }
+                scheduleSync(0)
+            }
+        }
+    }
+
+    /** Holds [mutex]. Returns what [settle] does next: `none`, `ask`, `sync` (a head was written), `again` or `done`. */
+    private fun settleStep(): String {
+        val (s, d, _) = try {
+            requireOpen()
+        } catch (_: IllegalStateException) {
+            return "none"
+        }
+        val seed = JSONObject(s.body()).optString("seed").ifEmpty { return "none" }.let(::unb64)
+        val c = change
+        return when (Change.nextStep(seed, d.seedPin(), c?.pins())) {
+            "change" -> {
+                passwordHead()
+                "sync"
+            }
+            "rekey" -> {
+                rekeyHead()
+                "sync"
+            }
+            "finish" -> if (finishChange()) "done" else "none"
+            "lost", "drop" -> {
+                if (c?.kitBox != null && !Change.equal(seed, c.pins().old)) {
+                    main.post {
+                        status = "The master password was changed on another device at the same time, and that change was " +
+                            "kept. The kit this phone showed for your change does not work: destroy it."
+                    }
+                }
+                dropChange(false)
+                "again"
+            }
+            "ask" -> {
+                if (c != null && c.done > 0 && c.kitBox != null) {
+                    main.post {
+                        status = "The master password was changed again on another device. Make a new emergency kit once " +
+                            "this phone uses the new password."
+                    }
+                }
+                "ask"
+            }
+            else -> {
+                // [PW-12]: the old half is kept for the re-entry interval only.
+                if (c != null && c.done > 0 && now() - c.done > Change.KEEP_OLD_DAYS * 86400L) dropChange(true)
+                "none"
+            }
+        }
+    }
+
+    /** [PW-10]: rotate the store key with this phone's new keys, the new kit and the new `seed`. Holds [mutex]. */
+    private fun passwordHead() {
+        val c = change ?: return
+        val newKeys = keysOf(c.new) ?: throw IllegalStateException("not_enrolled")
+        val (s, d, sid) = requireOpen()
+        if (Change.equal(d.seedPin(), newKeys.seedPin())) return // made meanwhile
+        val all = JSONArray()
+        for (id in JSONObject(s.body()).getJSONObject("items").keyList()) all.put(JSONObject(records[id] ?: throw SyncError("incomplete")))
+        val out = JSONArray(s.changePassword(d, newKeys, c.kitBox ?: throw IllegalStateException("bad_field"), now(), canon(all)))
+        val recs = mutableMapOf<String, String>()
+        for (i in 0 until out.length()) recs[out.getJSONObject(i).getString("id")] = canon(out.getJSONObject(i))
+        val head = s.commit() ?: s.head()
+        sync.saveRecords(sid, recs, head) // the new head with every re-encrypted record, at once (SY5)
+        records = recs
+        useKeys(newKeys)
+    }
+
+    /** [PW-11]: move this phone's entry to its keys from the new password. Holds [mutex]. */
+    private fun rekeyHead() {
+        val c = change ?: return
+        val newKeys = keysOf(c.new) ?: throw IllegalStateException("not_enrolled")
+        val (s, d, sid) = requireOpen()
+        if (Change.equal(d.seedPin(), newKeys.seedPin())) return // made meanwhile
+        s.rekey(d, newKeys)
+        sync.saveChange(sid, s.commit(), emptyMap())
+        useKeys(newKeys)
+    }
+
+    /**
+     * [PW-12]: the store lists this phone's new keys. Once the head is agreed (with the server's copy; at once in direct
+     * mode or without sync), cache the new half, give the server the new kit key at the next sign-in, and keep the old
+     * half for the re-entry interval (in strict mode only until the server has the new auth key). Holds [mutex].
+     */
+    private fun finishChange(): Boolean {
+        val c = change ?: return false
+        val (s, _, sid) = requireOpen()
+        val cfg = syncConfig()
+        val registered = cfg?.optBoolean("registered") == true
+        if (registered && cfg?.optString("mode", "copy") != "direct" && db.get("meta", "base:$sid") != s.head()) return false
+        val meta = meta() ?: return false
+        val strict = meta.optBoolean("strict")
+        meta.put("id", c.newId)
+        if (!strict) meta.put("cache", c.cache ?: return false)
+        c.done = now()
+        val drop = strict && !registered
+        val ops = mutableListOf(
+            Kv.Op("meta", "device", meta.toString()),
+            Kv.Op("meta", "rootcard", JSONObject().put("at", now()).toString()), // the new password was just typed ([UNL-3])
+            Kv.Op("meta", "change", if (drop) null else c.toJson()),
+        )
+        // Sent to the server at the next sign-in ([SRV-22], [KIT-5]).
+        if (c.kitAuth != null) ops.add(Kv.Op("meta", "kitauth", JSONObject().put("key", c.kitAuth).toString()))
+        db.batch(ops)
+        val made = c.kitBox != null
+        if (drop) {
+            change?.wipe()
+            change = null
+        }
+        main.post {
+            status = if (made) {
+                "The master password was changed. Unlock your other devices once: each asks for the new password."
+            } else {
+                "This phone now uses the new master password."
+            }
+        }
+        api?.drop() // the next sign-in replaces the auth key at the server
+        return true
+    }
+
+    /**
+     * [PW-12], [SRV-22]: the server still knows this phone by `old`, its keys from the old half: register the current
+     * keys in their place, signed by `old`, and sign in again with them. A new id is registered and the old one removed.
+     */
+    private fun replaceAuth(a: SyncServer, account: String, old: Device) {
+        val d = requireOpen().second
+        a.registerPassword("approver", account, old, d.id(), d.authPublic())
+        if (!old.id().contentEquals(d.id())) {
+            runCatching {
+                val challenge = a.call("POST", "/challenge", JSONObject().put("account", account).toString()).getString("challenge")
+                val sig = old.signRemove(account, old.id(), unb64(challenge), a.origin)
+                a.call("POST", "/devices/${b64(old.id())}/remove", JSONObject().put("nonce", challenge).put("sig", b64(sig)).toString())
+            }
+        }
+        a.drop()
+        a.login(account, d)
+        serverKey = d
+        val c = change ?: return
+        c.auth = true
+        // Strict mode keeps no R once the server has the new key ([PW-9], [PW-12]).
+        if (meta()?.optBoolean("strict") == true) dropChange(true) else keepChange(c)
+    }
+
+    /** [PW-11]: the new password `r` of a change made elsewhere: keep the record, then rekey. Holds [mutex]. */
+    private fun startRekey(r: ByteArray, d: ByteArray) {
+        val meta = meta() ?: throw IllegalStateException("not_set_up")
+        val account = meta.getString("account")
+        val current = device ?: throw IllegalStateException("Locked.")
+        val old = currentR() ?: throw IllegalStateException("Locked.")
+        val (newKeys, newId) = keysFor(r, d, account, unb64(meta.getString("id")))
+        val rec = Change.Record.seal(d, account, unb64(meta.getString("id")), old, r, b64(current.id()), b64(newId), meta.optBoolean("strict"))
+        change?.wipe()
+        change = rec
+        keepChange(rec)
+        others = others + newKeys
+        rekeyHead()
+    }
+
+    /**
+     * [PW-11]: the user typed the new master password of a change made on another device. It is checked against the
+     * store's `seed`; the screen lock opens D for the new keys. Then the phone rekeys itself and syncs.
+     */
+    suspend fun rekey(activity: Activity, password: String) {
+        val meta = meta() ?: throw IllegalStateException("not_set_up")
+        val typed = withContext(Dispatchers.IO) { mutex.withLock { S1.typedR(password, meta.getString("account"), requireOpen().first) } }
+        try {
+            val d = DeviceHalf.open(activity, meta.getString("d"), activity.getString(R.string.prompt_unlock))
+            try {
+                withContext(Dispatchers.IO) { mutex.withLock { startRekey(typed, d) } }
+            } finally {
+                d.wipe()
+            }
+        } finally {
+            typed.wipe()
+        }
+        withContext(Dispatchers.Main) { rekeyAsked = false }
+        publish()
+        runSync() // [PW-12]: the change completes once the server holds the head
+    }
+
+    /** Keep the old keys for now; the phone asks again at the next unlock. */
+    fun rekeyLater() {
+        rekeyAsked = false
+        status = "This phone keeps working with its old keys and asks again at the next unlock."
+    }
+
+    /** A master password change while its new kit is shown ([PW-8]). [wipe] it on cancel. */
+    class PasswordChange internal constructor(
+        kit: String,
+        account: String,
+        internal val r: ByteArray,
+        internal val r2: ByteArray,
+        internal val box: ByteArray,
+        internal val auth: String,
+    ) : KitCode(kit, account) {
+        fun wipe() {
+            r.wipe()
+            r2.wipe()
+            box.wipe()
+        }
+    }
+
+    /**
+     * [PW-8]: check the current master password and the new one, and make the new kit. Only on a phone that uses the
+     * current password, with the newest head (synced first). Nothing changes until [changePassword].
+     */
+    suspend fun preparePasswordChange(current: String, next: String, again: String): PasswordChange {
+        if (next != again) throw IllegalStateException("The new passwords are not the same.")
+        runSync()
+        return withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val (s, d, _) = requireOpen()
+                val account = account() ?: throw IllegalStateException("not_set_up")
+                if (change?.let { it.done == 0L } == true) {
+                    throw IllegalStateException("An earlier change is still being finished. Sync and try again.")
+                }
+                if (!Change.equal(d.seedPin(), unb64(JSONObject(s.body()).getString("seed")))) {
+                    throw IllegalStateException("This phone does not use the current master password yet. Enter the new one first.")
+                }
+                val r = S1.typedR(current, account, s) // [PW-4]: checked against `seed`
+                try {
+                    passwordCheck(next) // [PW-3]
+                    val r2 = seedFromPassword(next, account)
+                    if (same(r, r2)) {
+                        r2.wipe()
+                        throw IllegalStateException("The new password is the same as the current one.")
+                    }
+                    var kit = kitGenerate()
+                    var auth: String? = null
+                    var tries = 0
+                    while (auth == null) {
+                        try {
+                            auth = b64(kitAuth(kit, r2, account)) // [KIT-5]: an unusable auth seed means another kit
+                        } catch (e: CoreException) {
+                            if (e.code() != "bad_key" || tries++ > 8) throw e
+                            kit = kitGenerate()
+                        }
+                    }
+                    PasswordChange(kit, account, r, r2, kitBox(kit, r2, account), auth)
+                } catch (e: Exception) {
+                    r.wipe()
+                    throw e
+                }
+            }
+        }
+    }
+
+    /**
+     * [PW-9], [PW-10]: after the new kit is confirmed, keep the change record (the screen lock opens D to seal it), write
+     * the password head and sync. Every later step repeats itself after an interruption ([settle]).
+     */
+    suspend fun changePassword(activity: Activity, p: PasswordChange) {
+        try {
+            val meta = meta() ?: throw IllegalStateException("not_set_up")
+            val d = DeviceHalf.open(activity, meta.getString("d"), activity.getString(R.string.prompt_unlock))
+            try {
+                withContext(Dispatchers.IO) {
+                    mutex.withLock {
+                        val current = requireOpen().second
+                        val account = meta.getString("account")
+                        val id = unb64(meta.getString("id"))
+                        val (newKeys, newId) = keysFor(p.r2, d, account, id)
+                        val rec = Change.Record.seal(
+                            d, account, id, p.r, p.r2, b64(current.id()), b64(newId), meta.optBoolean("strict"), p.box, p.auth,
+                        )
+                        change?.wipe()
+                        change = rec
+                        keepChange(rec) // from here on every step can be repeated
+                        others = others + newKeys
+                        passwordHead()
+                    }
+                }
+            } finally {
+                d.wipe()
+            }
+        } finally {
+            p.wipe()
+        }
+        publish()
+        runSync() // the change completes once the head is agreed ([PW-12])
+    }
+
     // -- Sync ([CLI-8]) ----------------------------------------------------------------------------------------------
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -860,7 +1308,24 @@ object Vault {
         var a = api
         if (a == null || a.origin != Http.origin(url)) a = SyncServer(url)
         if (fresh) a.drop()
-        if (!a.signedIn) a.login(account() ?: throw IllegalStateException("not_set_up"), requireOpen().second)
+        if (!a.signedIn) {
+            val account = account() ?: throw IllegalStateException("not_set_up")
+            // [PW-12]: during a master password change the server knows one of this phone's two auth keys. The current
+            // keys first, then the others; a sign-in is refused only when every one is.
+            val all = listOf(requireOpen().second) + others
+            var signer: Device? = null
+            for ((i, k) in all.withIndex()) {
+                try {
+                    a.login(account, k)
+                    signer = k
+                    break
+                } catch (e: HttpError) {
+                    if (e.code != "unauthorized" || i == all.lastIndex) throw e
+                }
+            }
+            serverKey = signer
+            if (signer != null && signer !== device && (change?.done ?: 0L) > 0L) replaceAuth(a, account, signer)
+        }
         api = a
         // Both are tried again with the next session if they fail.
         runCatching { pushKitAuth(a) }
@@ -873,7 +1338,7 @@ object Vault {
         val queue = db.get("meta", "register")?.let(::JSONArray) ?: return
         val account = account() ?: return
         if (!S1.isPassword(account)) return
-        val d = requireOpen().second
+        val d = serverKey ?: requireOpen().second
         while (queue.length() > 0) {
             val e = queue.getJSONObject(0)
             a.registerPassword("approver", account, d, unb64(e.getString("id")), unb64(e.getString("auth")))
@@ -887,7 +1352,7 @@ object Vault {
         val ka = db.get("meta", "kitauth")?.let(::JSONObject) ?: return
         val account = account() ?: return
         if (!S1.isPassword(account) || ka.optString("sent") == a.origin) return
-        val d = requireOpen().second
+        val d = serverKey ?: requireOpen().second
         a.registerPassword("kit-key", account, d, d.id(), unb64(ka.getString("key")))
         db.put("meta", "kitauth", JSONObject().put("key", ka.getString("key")).put("sent", a.origin).toString())
     }
@@ -912,6 +1377,7 @@ object Vault {
         } catch (e: Exception) {
             setSyncState(syncFailed(e.code()))
         }
+        settle() // a master password change takes its next step ([PW-9])
     }
 
     private suspend fun syncOnce() {
@@ -935,7 +1401,7 @@ object Vault {
                     val account = account() ?: throw IllegalStateException("not_set_up")
                     fun once(fresh: Boolean): Pair<SyncServer, Sync.Result> {
                         val a = session(cfg, fresh)
-                        return a to sync.syncStore(a, d, account, sid, s, records) { adopt(gen, it) }
+                        return a to sync.syncStore(a, keys(), account, sid, s, records) { adopt(gen, it) }
                     }
                     val (a, res) = try {
                         once(false)
@@ -945,7 +1411,7 @@ object Vault {
                         once(true)
                     }
                     records = res.records
-                    sync.finishRevocations(a, sid, d, account, a.origin)
+                    sync.finishRevocations(a, sid, serverKey ?: d, account, a.origin)
                     refreshSeen(a, gen)
                     sync.finishKit(sid)
                     val what = when (res.outcome) {
@@ -1093,14 +1559,14 @@ object Vault {
                     when (t) {
                         "get" -> sync.storeReply(s, sid, records)
                         "put" -> {
-                            val (recs, r) = sync.acceptPut(d, account, sid, s, records, req)
+                            val (recs, r) = sync.acceptPut(keys(), account, sid, s, records, req)
                             changed = recs !== records
                             records = recs
                             r
                         }
                         "pull" -> {
                             val l = links[peer]?.takeUnless { it.closed } ?: throw SyncError("closed")
-                            val res = sync.syncStore(l, d, account, sid, s, records) { adopt(gen, it) }
+                            val res = sync.syncStore(l, keys(), account, sid, s, records) { adopt(gen, it) }
                             records = res.records
                             changed = true
                             JSONObject().put("outcome", res.outcome)
@@ -1121,6 +1587,7 @@ object Vault {
             scope.launch {
                 publish()
                 setSyncState("Got changes directly from another device at ${timeNow()}.")
+                settle() // perhaps a master password change made there ([PW-11])
             }
         }
         return reply
@@ -1138,7 +1605,8 @@ object Vault {
         }
         val account = account() ?: return null
         val r = rtc ?: Rtc.start(appContext).also { rtc = it }
-        val n = Peers(r, d, account, serverApi(cfg), ::trusted, ::serve) { peer, l ->
+        // [PER-1]: during a change the signals go out under the keys of both halves ([PW-13]).
+        val n = Peers(r, { listOfNotNull(device ?: d) + if (change != null) others else emptyList() }, account, serverApi(cfg), ::trusted, ::serve) { peer, l ->
             links.put(peer, l)?.close()
         }
         net = n
@@ -1219,7 +1687,7 @@ object Vault {
                 val d = device ?: throw IllegalStateException("locked")
                 val account = account() ?: throw IllegalStateException("not_set_up")
                 val origin = Http.origin(cfg.getString("url")) ?: throw SyncError("bad_url")
-                sync.finishRevocations(serverApi(cfg), sid, d, account, origin)
+                sync.finishRevocations(serverApi(cfg), sid, serverKey ?: d, account, origin)
             } catch (_: Exception) {
             }
             refreshSeen(serverApi(cfg), epoch.get())
@@ -1248,7 +1716,7 @@ object Vault {
             val (s, d, _) = requireOpen()
             val account = account() ?: throw SyncError("locked")
             try {
-                val res = sync.syncStore(l, d, account, sid, s, records) { adopt(gen, it) }
+                val res = sync.syncStore(l, keys(), account, sid, s, records) { adopt(gen, it) }
                 records = res.records
                 res.outcome
             } catch (e: Exception) {
@@ -1282,12 +1750,17 @@ object Vault {
                 val identity = JSONObject(db.get("meta", "identity") ?: throw IllegalStateException("not_set_up"))
                 val account = identity.getString("account")
                 val reg = SyncServer(url)
-                val known = try {
-                    reg.login(account, d)
-                    true
-                } catch (e: HttpError) {
-                    if (e.code != "unauthorized" && e.code != "not_found") throw e
-                    false
+                var known = false
+                // [PW-12]: during a master password change the server may know this phone by its other key.
+                for (k in listOf(d) + others) {
+                    try {
+                        reg.login(account, k)
+                        known = true
+                        serverKey = k
+                        break
+                    } catch (e: HttpError) {
+                        if (e.code != "unauthorized" && e.code != "not_found") throw e
+                    }
                 }
                 if (!known && S1.isPassword(account)) {
                     try {
@@ -1318,8 +1791,11 @@ object Vault {
                         rc.close()
                     }
                 }
-                runCatching { pushKitAuth(reg) }
+                if (!known) serverKey = d
                 api = reg
+                val signer = serverKey
+                if (known && signer != null && signer !== d && (change?.done ?: 0L) > 0L) replaceAuth(reg, account, signer)
+                runCatching { pushKitAuth(reg) }
                 db.put("meta", "sync", JSONObject().put("url", reg.origin).put("registered", true).toString())
             }
         }
@@ -1346,7 +1822,7 @@ object Vault {
                     val account = account() ?: throw IllegalStateException("not_set_up")
                     val a = session(cfg, true)
                     if (S1.isPassword(account)) {
-                        a.forgetPassword(account, d)
+                        a.forgetPassword(account, serverKey ?: d)
                     } else {
                         val rc = signIn(password)
                         try {

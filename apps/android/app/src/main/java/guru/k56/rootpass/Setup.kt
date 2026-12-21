@@ -369,7 +369,7 @@ class Setup(private val db: Kv) {
                     if (api.call("GET", "/settings").optString("mode") == "direct") {
                         if (net == null) {
                             rtc = Rtc.start(context)
-                            net = Peers(rtc!!, device, account, api, { known.toMap() }, { _, _ -> throw SyncError("not_enrolled") })
+                            net = Peers(rtc!!, { listOf(device) }, account, api, { known.toMap() }, { _, _ -> throw SyncError("not_enrolled") })
                                 .also { it.start() }
                         }
                         pullDirect(net!!, api, device, account, known)
