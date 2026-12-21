@@ -406,7 +406,7 @@ jobs:
             adb reverse tcp:8799 tcp:8799
             adb reverse tcp:8798 tcp:8798
             adb reverse tcp:8797 tcp:8797
-            ./gradlew -Pe2e connectedE2eAndroidTest -Pandroid.testInstrumentationRunnerArguments.rootpassServer2=http://127.0.0.1:8798 -Pandroid.testInstrumentationRunnerArguments.rootcardFresh=http://127.0.0.1:8797/fresh -Pandroid.testInstrumentationRunnerArguments.rootcardHost=http://127.0.0.1:8787 -Pandroid.testInstrumentationRunnerArguments.rootpassServer=http://127.0.0.1:8799 "-Pandroid.testInstrumentationRunnerArguments.rootcardHandle=$E2E_HANDLE" "-Pandroid.testInstrumentationRunnerArguments.rootcardPassword=$E2E_PASSWORD"
+            ./gradlew -Pe2e connectedE2eAndroidTest -Pandroid.testInstrumentationRunnerArguments.rootpassServer2=http://127.0.0.1:8798 -Pandroid.testInstrumentationRunnerArguments.rootcardFresh=http://127.0.0.1:8797/fresh -Pandroid.testInstrumentationRunnerArguments.rootcardHost=http://127.0.0.1:8787 -Pandroid.testInstrumentationRunnerArguments.rootpassServer=http://127.0.0.1:8799 "-Pandroid.testInstrumentationRunnerArguments.rootcardHandle=$E2E_HANDLE" "-Pandroid.testInstrumentationRunnerArguments.rootcardPassword=$E2E_PASSWORD" || { mkdir -p app/build/reports/androidTests && adb logcat -d -b crash -b main > app/build/reports/androidTests/logcat.txt; exit 1; }
       - name: The test made a fresh rootcard instance ([RC-5]), so the write-back was not skipped
         run: cat "$RUNNER_TEMP/fresh.log" && grep -q '"POST /fresh HTTP/1.1" 200' "$RUNNER_TEMP/fresh.log"
       - name: Host logs
