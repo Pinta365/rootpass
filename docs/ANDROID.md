@@ -4,7 +4,7 @@
 Android 11 / API 30 and newer). It runs the Rust core through UniFFI (`crates/rootpass-ffi`), keeps the device half
 `D` under an Android Keystore key behind biometrics or the screen lock ([DEV-4]), syncs with rootpassd
 (`https://pass.56k.guru` by default) and fills logins, cards, identities and one-time codes through the Android
-Autofill Service ([CLI-9]). Test builds only: no real passwords before the external review (issue #4).
+Autofill Service ([CLI-9]). Test builds only, not externally reviewed: no real passwords.
 
 ## Build
 

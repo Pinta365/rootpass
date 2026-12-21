@@ -96,7 +96,7 @@ Severity is judged against the threat model, not against a generic scale:
 | E4 | low | extension | "Visible" looks at the field's own style only | fixed ([#66](https://github.com/rootcard/rootpass/issues/66)) |
 | E5 | low | extension | The server can move an identity from direct mode back to copy mode unnoticed | fixed ([#66](https://github.com/rootcard/rootpass/issues/66), Android [#79](https://github.com/rootcard/rootpass/issues/79)) |
 | E6 | low | extension | A captured login waits in session storage with no deadline of its own | fixed ([#66](https://github.com/rootcard/rootpass/issues/66)) |
-| A4 | low | Android | Cards and identities are offered to any app and on http pages | partly fixed ([#67](https://github.com/rootcard/rootpass/issues/67)) |
+| A4 | low | Android | Cards and identities are offered to any app and on http pages | fixed ([#67](https://github.com/rootcard/rootpass/issues/67)) |
 | A5 | low | Android | The confirmation screens have no protection against overlays | fixed ([#67](https://github.com/rootcard/rootpass/issues/67)) |
 | A6 | low | Android | Responses from the server and the home have no size limit | fixed ([#67](https://github.com/rootcard/rootpass/issues/67)) |
 | A7 | low | Android | An asset-links cache key can exceed the file-name limit and end the process | fixed ([#67](https://github.com/rootcard/rootpass/issues/67)) |
@@ -108,7 +108,7 @@ Severity is judged against the threat model, not against a generic scale:
 | C5 | info | core, spec | The item hash is not framed | fixed ([#65](https://github.com/rootcard/rootpass/issues/65)) |
 | C6 | info | core | The CSV export does not guard against spreadsheet formulas | fixed ([#65](https://github.com/rootcard/rootpass/issues/65)) |
 | B2 | info | bindings | Small wiping gaps in the FFI | fixed ([#65](https://github.com/rootcard/rootpass/issues/65)) |
-| E7 | info | extension | Smaller observations | partly fixed; rest in #82–#84 |
+| E7 | info | extension | Smaller observations | partly fixed; rest in #84 |
 | A9 | info | Android | Smaller observations | open |
 
 The details follow by part, not by severity.
@@ -586,10 +586,14 @@ capture dated almost five minutes ago is gone seconds later, and a newer one sta
 that is not https (http only on this machine) and does not follow redirects; a rootcard home's answer is capped at
 8 MiB; the 409 `direct` loop stops when the server still reports copy mode; the peer link refuses a message in more
 than 16 384 chunks; both build scripts pass `--locked`. Tests: `test/transport.test.mjs`, `test/peer.test.mjs`. The
-sync server's answers have no fixed cap (a whole store may be large, [LIM-1]). Open: the kit's box key
-([#82](https://github.com/rootcard/rootpass/issues/82)), the store after `incomplete`
-([#83](https://github.com/rootcard/rootpass/issues/83)) and the first store only
-([#84](https://github.com/rootcard/rootpass/issues/84)).
+sync server's answers have no fixed cap (a whole store may be large, [LIM-1]). The kit's box key is fixed
+([#82](https://github.com/rootcard/rootpass/issues/82), [KIT-4]): a pending kit is only a mark, and its box is taken
+from the device's own encrypted head when it is made again (`OpenStore::carry_kit`), in both clients; an older client's
+stored box is replaced by the mark at unlock. The store after `incomplete` is fixed
+([#83](https://github.com/rootcard/rootpass/issues/83)): records are checked before the head is adopted, and adopting
+no longer consumes the open store, so a refused head leaves it usable (`OpenStore::adopted`, in the WASM and FFI
+bindings). Tests: `carry_kit_onto_another_head`, `adopted_keeps_the_store_on_refusal`, `test/sync.test.mjs`,
+`SyncHostileServerTest`. Open: the first store only ([#84](https://github.com/rootcard/rootpass/issues/84)).
 
 ### Android
 
@@ -680,8 +684,13 @@ the group of the focused field.
 
 *Status: partly fixed* ([#67](https://github.com/rootcard/rootpass/issues/67)). In a trusted browser cards and
 identities are offered and filled only on a known `https` page, and only in its own document (A3); `browserKinds`,
-`FramesTest.cardsAndIdentitiesOnlyOnHttps`. Other apps are still offered them for any marked field, and one tap
-still fills every field of the type: that part stays open.
+`FramesTest.cardsAndIdentitiesOnlyOnHttps`.
+
+*Status: fixed* ([#67](https://github.com/rootcard/rootpass/issues/67), [CLI-9]). In any other app cards and
+identities are no longer suggested by name: the user picks them in rootpass's own screen, which names the receiving
+app's package and warns when the app is not verified for a website (`suggestedTypes`,
+`FramesTest.cardsAndIdentitiesInAnAppOnlyThroughThePicker`). The pick still fills every marked field of that item's
+type, which is what the user chose for that app.
 
 #### A5. The confirmation screens have no protection against overlays (low)
 

@@ -30,7 +30,18 @@ data class Target(
     val types: List<String> get() = listOf("login", "card", "identity").filter { t -> fields.keys.any { it.type == t } }
 
     fun idsFor(type: String) = fields.filterKeys { it.type == type }.values.distinct()
+
+    /** The types offered by name in the suggestion list ([CLI-9]); see [suggestedTypes]. */
+    val suggested: List<String> get() = suggestedTypes(types, webOrigin)
 }
+
+/**
+ * The item types suggested by name for a screen ([CLI-9], review A4). On a trusted browser's page with a known origin,
+ * every type it shows; in any other app only logins, which are matched by Digital Asset Links. Cards and identities in
+ * an app are picked in rootpass's own screen, which names the app that receives them, never by one tap on a suggestion.
+ */
+internal fun suggestedTypes(types: List<String>, webOrigin: String?): List<String> =
+    if (webOrigin != null) types else types.filter { it == "login" }
 
 /**
  * Browsers whose reported web domain rootpass trusts ([CLI-9]), each with the SHA-256 digests of the signing

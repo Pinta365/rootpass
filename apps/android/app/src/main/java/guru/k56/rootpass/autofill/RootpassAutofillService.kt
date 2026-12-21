@@ -22,8 +22,9 @@ import guru.k56.rootpass.Vault
  * The Android Autofill Service ([CLI-5], [CLI-9]). It never puts a secret in a fill response: every suggestion is an
  * authenticated dataset, so values leave rootpass only after the user taps a suggestion, through [AutofillActivity],
  * which checks the match again and unlocks first if needed. While unlocked it offers, by title: logins that match a
- * trusted browser's page origin, and cards and identities for card and address fields. "Choose in rootpass" opens the
- * picker.
+ * trusted browser's page origin or an app's verified websites, and cards and identities for card and address fields on
+ * a trusted browser's https page. "Choose in rootpass" opens the picker, which names the receiving app; in an app it
+ * is the only way to a card or identity (review A4).
  */
 class RootpassAutofillService : AutofillService() {
     override fun onFillRequest(request: FillRequest, cancellationSignal: CancellationSignal, callback: FillCallback) {
@@ -50,7 +51,7 @@ class RootpassAutofillService : AutofillService() {
         // ([TOT-2]); the code itself is made only after the tap, like every other value.
         val codeOnly = target.fields.keys.filter { it.type == "login" } == listOf(Kind.OTP)
         if (Vault.unlocked) {
-            for (type in target.types) {
+            for (type in target.suggested) {
                 val offered = Vault.items.filterValues { it.optString("type") == type }
                     .filterValues {
                         type != "login" || Items.fillsOrigin(it, target.webOrigin) || appOrigins.any { o -> Items.fillsOrigin(it, o) }

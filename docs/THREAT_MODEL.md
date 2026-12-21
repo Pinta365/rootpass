@@ -127,7 +127,7 @@ it still lacks `D` (G-P1).
 | T-P16 | Cross-protocol reuse of rootcard and rootpass signatures | all | Separate `rootpass/` labels, never a `rootcard/` label; server login binds origin and device | DS-1, DS-2, SRV-5 | – |
 | T-P17 | Padding or parser differentials in imports and heads | Y5, Y9 | rootcard's strict canonical JSON, fixed padding with zero check, fuzzed parsers, size limits | PAD-1, EXP-4, LIM-1 | – |
 | T-P19 | A hostile import file (from another manager, or planted) | Y9 | The parser is pure, in the core, size and item limited and fuzzed; every item it returns passes the item schema; only http(s) addresses without user info become autofill addresses, others stay inert text; values are shown as text only; nothing is added before the user sees the counts | EXP-4, EXP-5, ITM-4, ITM-5 | A planted file can still add misleading items (for example a login for a look-alike site) that the user then trusts |
-| T-P20 | A page harvests card or identity data, or a one-time code | Y9 | Filled only after the user picks the item for the shown origin; cards and identities only in an https top frame and only into visible fields marked for that purpose; number and CVC only into fields identified as such; a code only into a page the login matches | CLI-10, TOT-2, CLI-5 | A page can label a visible field as a card field; the user's pick is the guard |
+| T-P20 | A page harvests card or identity data, or a one-time code | Y9 | Filled only after the user picks the item for the shown origin; cards and identities only in an https top frame and only into visible fields marked for that purpose; number and CVC only into fields identified as such; a code only into a page the login matches. In an Android app (not a page), cards and identities are never suggested by name: the user picks them in rootpass's own screen, which names the receiving app | CLI-10, CLI-9, TOT-2, CLI-5 | A page can label a visible field as a card field; the user's pick is the guard |
 | T-P21 | A malicious Android app asks for another site's login through autofill | Y9 | Web origins are trusted only from listed browsers signed by their pinned certificates, taken per field, and only the page's own document is filled (none matched when the page cannot be told); an app is matched only to sites bound to it by Digital Asset Links both ways (its manifest names the site, the site grants its package and current certificates); otherwise the user picks the item in rootpass's screen, which names the app and marks unverified logins; values leave only after that tap; FLAG_SECURE, no backup of app data | CLI-9, CLI-4, DEV-1 | A user who picks an unverified login for a look-alike app gives it away (AR-P15); a browser that changes its signing key is not trusted until the app updates its list (AR-P16) |
 | T-P23 | An app or page gets the user to save a false login, or to overwrite a saved password, through the Android save prompt | Y9 | Nothing is written until the user confirms in rootpass's own screen, which shows the address or the app, the title and whether it is an update; an address only from a trusted browser's origin, so an app cannot save a login for a website; values held in process memory only | CLI-9, ITM-4 | A user who confirms an update typed on a look-alike screen of the same origin replaces the old password |
 | T-P22 | A home or recovery-key thief moves the identity to a new instance and waits for devices to follow it | Y2, Y4 | At unlock the extension fetches the identity's log from its home and, on a new instance or a fork, asks for the rootcard password before it opens anything; the server drops registrations at a new instance; everyday mode asks for the password every 30 days anyway | RC-6, UNL-3, SRV-4 | A home that withholds the log looks like being offline, so the check then waits for the interval (AR-P18) |
@@ -176,8 +176,10 @@ it still lacks `D` (G-P1).
   temporary strings inside the JSON parser and the importer, the strings a binding receives or hands over (JavaScript
   strings in the vault page, Kotlin strings and the UniFFI buffers on Android), which no one can overwrite. Bounded by
   autolock ([CLI-3]).
-- **AR-P11: rootpassd's own HTTP server.** The binary speaks plain HTTP/1.1 one connection at a time and relies on
-  a TLS proxy in front of it; a slow client delays others. Its state files ([SRV-19]) hold ciphertext, public keys and rootcard
+- **AR-P11: rootpassd's own HTTP server.** The binary speaks plain HTTP/1.1 and relies on a TLS proxy in front of it.
+  It reads and answers each connection on its own thread, at most 64 at once (each for up to 30 s), and closes any
+  more; it handles the requests one at a time. A connection that sends nothing slowly no longer holds up the others
+  (issue #89), but 64 of them from anywhere fill the server until they time out, and one slow request delays the rest. Its state files ([SRV-19]) hold ciphertext, public keys and rootcard
   logs (no secrets), and a restart signs every device out.
 - **AR-P12: Plaintext import files.** An import reads another manager's unencrypted export, which the user created
   and must delete; rootpass cannot erase it from the disk, downloads history or backups. The parsed items are
@@ -284,13 +286,8 @@ it still lacks `D` (G-P1).
 
 The [security review of 2026-12-20](reviews/2026-12-20-security-review.md) found places where the code does less than
 this document says. Two of them were fixed with the review (its SY1 and A1), and SY2 to SY5 (#69, #70, #66) and S1
-and S2 (#64), CI1 and CI2 (#63), C2 and the bindings' findings (#65) since; C1 is accepted (AR-P2).
-Until each of the others is fixed (and removed here) or accepted (and moved to section 7), read the rows above with
-these exceptions:
-
-| Stated here | What the review found | Finding |
-|---|---|---|
-| T-P20: cards and identities only on https | The Android app offers cards and identities to any app | A4 |
+and S2 (#64), CI1 and CI2 (#63), C2 and the bindings' findings (#65) and A4 (#67) since; C1 is accepted (AR-P2).
+No open finding contradicts a row above.
 
 The findings that touch no statement here (limits, hardening of `rootpassd`, the bindings' random source, spec
 wording) are in the review only. The issues that track the hardening work are #63 to #67.
