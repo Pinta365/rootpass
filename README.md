@@ -5,9 +5,9 @@
 End-to-end encrypted password manager unlocked with your [rootcard](https://github.com/rootcard/rootcard) identity, or with a master
 password instead. Chrome/Edge extension, Android app, Rust core and an optional sync server that only sees ciphertext.
 
-> **Not yet reviewed.** rootpass works end to end, but nobody outside the project has reviewed the design or the code
-> yet. Do not store passwords you cannot afford to lose or leak until the external review
-> ([docs/REVIEW.md](docs/REVIEW.md)) is done.
+> **Not externally reviewed.** rootpass works end to end, but nobody outside the project has reviewed the design or the
+> code. Internal reviews, for example by Claude Fable, are made continuously ([docs/reviews](docs/reviews/)). Do not store passwords
+> you cannot afford to lose or leak, and keep an export file.
 
 ## How it works
 

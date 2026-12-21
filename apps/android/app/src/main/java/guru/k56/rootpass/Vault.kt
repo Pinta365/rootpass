@@ -499,6 +499,8 @@ object Vault {
         store = s
         storeId = sid
         records = sync.recordsOf(sid)
+        // Earlier versions kept a pending kit's box here in the clear; the mark is enough ([HED-12], #82).
+        if (db.get("meta", "kit:$sid")?.let { it != "1" } == true) db.put("meta", "kit:$sid", "1")
     }
 
     /**
@@ -873,15 +875,14 @@ object Vault {
 
     /**
      * Put a confirmed new kit in place: the store key rotates and the kit is wrapped for the new epoch only, so the old
-     * kit opens nothing written from now on. Until a sync agrees on it, the kit waits in `kit:<store>` and is applied
-     * again on top of a newer head ([CLI-8]).
+     * kit opens nothing written from now on. Until a sync agrees on it, `kit:<store>` marks it as pending and it is
+     * carried from this phone's head onto a newer head ([CLI-8]); its box is never kept in the clear ([HED-12]).
      */
     suspend fun replaceKit(k: NewKit) {
         try {
             withContext(Dispatchers.IO) {
                 mutex.withLock {
                     val (_, _, sid) = requireOpen()
-                    db.put("meta", "kit:$sid", b64(k.box))
                     rotateHere(k.box)
                     // Sent to the server at the next sign-in ([SRV-22]).
                     if (k.auth != null) db.put("meta", "kitauth", JSONObject().put("key", k.auth).toString())
@@ -907,7 +908,8 @@ object Vault {
         val rotated = sync.rotate(s, emptyList(), records)
         if (kitBox != null) s.setKit(kitBox, now())
         val head = s.commit() ?: s.head()
-        sync.saveRecords(sid, rotated, head) // the new head with every re-encrypted record, at once (SY5)
+        // The new head with every re-encrypted record, and the pending kit mark, at once (SY5).
+        sync.saveRecords(sid, rotated, head, kit = kitBox != null)
         records = rotated
     }
 

@@ -1,7 +1,7 @@
 # rootpass extension (Chrome and Edge)
 
-Manifest V3, plain ES modules with no npm dependencies, the core as WebAssembly. A test build: not for real passwords
-before the external review (issue #4).
+Manifest V3, plain ES modules with no npm dependencies, the core as WebAssembly. A test build, not externally reviewed
+(internal reviews are in `docs/reviews/`): not for real passwords.
 
 ```bash
 npm run build:wasm      # needs the wasm32-unknown-unknown target and wasm-bindgen-cli 0.2.130

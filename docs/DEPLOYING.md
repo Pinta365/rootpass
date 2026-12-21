@@ -2,8 +2,8 @@
 
 The project's official server is **`https://pass.56k.guru`**, run by the owner on the remote crossbox. It is the
 default server in both clients and anyone may sync through it, so running your own server is optional. It allows
-master-password identities ([SRV-20]). It holds ciphertext only ([SRV-1]), but rootpass is unreviewed: test data only
-until the external review (issue #4). Moving an identity from one server to another is issue #100.
+master-password identities ([SRV-20]). It holds ciphertext only ([SRV-1]), but rootpass is not externally reviewed: test data
+only. Moving an identity from one server to another is issue #100.
 
 `rootpassd` speaks plain HTTP/1.1 on a loopback port and needs a TLS proxy in front of it (THREAT_MODEL.md AR-P11). The
 origin it is configured with is part of every sign-in ([SRV-5]) and proof ([SRV-3]); changing it signs every device out

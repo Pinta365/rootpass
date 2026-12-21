@@ -4,12 +4,16 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import guru.k56.rootpass.core.Device
 import guru.k56.rootpass.core.CoreException
 import guru.k56.rootpass.core.Store
 import guru.k56.rootpass.core.enrollmentCode
 import guru.k56.rootpass.core.exportBuild
+import guru.k56.rootpass.core.kitBox
+import guru.k56.rootpass.core.kitGenerate
 import guru.k56.rootpass.core.seedGenerate
 import guru.k56.rootpass.core.verifyHead
 
@@ -400,5 +404,54 @@ class SyncHostileServerTest {
         assertEquals("current", p.sync(server))
         assertEquals(4, p.records.size)
         assertEquals(expected, p.savedPasswords())
+    }
+
+    @Test
+    fun aKitReplacedHereWaitsAsAMarkOnlyAndIsCarriedOntoANewerHead() {
+        // #82, [KIT-4], [HED-12]: a new kit here, as Vault.replaceKit puts it in place, while another device writes.
+        val (p, server, _) = phoneWithLocalChangeOnHonest()
+        val r = seedGenerate()
+        val kit = kitGenerate()
+        val box = kitBox(kit, r, p.account)
+        val rotated = p.sync.rotate(p.store, emptyList(), p.records)
+        p.store.setKit(box, now())
+        val head = p.store.commit()!!
+        p.sync.saveRecords(p.sid, rotated, head, kit = true)
+        p.records = rotated
+        // Nothing held here shows the new kit box in the clear, only a mark that a kit is pending.
+        fun held() = listOf("meta", "heads", "records", "epochs").flatMap { p.kv.all(it).values }.joinToString()
+        assertFalse(held().contains(b64(box)))
+        assertEquals("1", p.kv.get("meta", "kit:${p.sid}"))
+        assertTrue(p.sync.hasPending(p.sid, head))
+        server.otherDeviceWrites(p.device, 2)
+        assertEquals("merged", p.sync(server))
+        val merged = server.head!!
+        assertEquals(2L, JSONObject(merged).getLong("epoch"))
+        val byKit = Store.openWithKit(merged, kit, r, p.account)
+        assertEquals(6, JSONObject(byKit.body()).getJSONObject("items").length())
+        byKit.erase()
+        byKit.destroy()
+        assertFalse(held().contains(b64(box)))
+    }
+
+    @Test
+    fun aRefusedAdoptLeavesTheOpenStoreUsable() {
+        // #83, [HED-3]: a head that does not verify leaves the store at its own head, usable.
+        val (p, server, _) = phoneWithLocalChangeOnHonest()
+        assertEquals("pushed", p.sync(server))
+        val mine = p.store.head()
+        val ahead = Store.open(mine, p.device)
+        val item = JSONObject().put("v", 1).put("type", "login").put("created", 1).put("modified", 300)
+            .put("fields", JSONObject().put("title", "new").put("password", "pw-new"))
+        ahead.putItem(ByteArray(0), item.toString())
+        val newer = JSONObject(ahead.commit()!!)
+        ahead.erase()
+        ahead.destroy()
+        val sig = newer.getString("sig")
+        newer.put("sig", sig.dropLast(4) + if (sig.endsWith("AAAA")) "BBBB" else "AAAA")
+        assertThrows(CoreException::class.java) { p.store.adopt(canon(newer), p.device, "[]") }
+        assertEquals(mine, p.store.head())
+        p.put(null, "later", "pw-later", 400)
+        assertEquals("pushed", p.sync(server))
     }
 }

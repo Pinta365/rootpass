@@ -142,7 +142,7 @@ format, and an export file is a third (§12). The head chain (`rev`, `prev`) and
   | `rootpass/server/register/v1` | A signed registration of a password identity's device | §11.2 |
   | `rootpass/server/forget/v1` | A signed request to delete a password identity's data at the server | §11.3 |
   | `rootpass/server/remove/v1` | A signed request to remove a device at the server | §11.2 |
-  | `rootpass/export/v1` | Authenticated data of an encrypted export file | §12 |
+  | `rootpass/export/v1` | Reserved and unused: there is no password-protected export (§17 question 6) | §12 |
   | `rootpass/peer/signal/v1` | A device's signal for direct sync | §11.5 |
 
 ---
@@ -364,7 +364,9 @@ enrolled.
   from the rootcard vault (the rootcard password), checked against the device's pin ([RC-4]), or in a password
   identity the `R` whose pin is the body's `seed` ([PW-14]), and the kit is confirmed
   as at setup ([KIT-2]). A replacement made offline or overtaken by another device's head is made again on top of the
-  newer head ([CLI-8]).
+  newer head ([CLI-8]). While it waits, the device keeps only a mark that a kit is pending, written with the head that
+  holds the new kit; the new kit box is taken from that head's body when it is made again, so it is never stored
+  outside an encrypted body ([HED-12]).
 
 ---
 
@@ -882,8 +884,8 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   would give more items than a store holds, → `too_large`; an encrypted or password-protected export, another format or
   a malformed file → `bad_import`. The parser is pure, in the core, and fuzzed. KeePass's own KDBX files are not read:
   opening them needs AES-KDF or Argon2 and ChaCha20 or AES-CBC, which are not rootcard primitives (rootcard [CRY-1]); the
-  user exports CSV from KeePass instead. `rootpass/export/v1` is reserved for a password-protected export format (open
-  question §17).
+  user exports CSV from KeePass instead. There is no password-protected export format (§17 question 6); `rootpass/export/v1`
+  stays reserved and unused.
 - **[EXP-5]** **Mapping.** Each entry becomes one item (docs/ITEMS.md) with the type that matches it (login, note, card,
   identity; a Bitwarden or Proton Pass SSH key becomes `ssh_key`). The title is trimmed and cut at 256 UTF-16 code units; an empty title
   becomes the host of the first address, or `Untitled`. Addresses that are `http` or `https` URLs without user info
@@ -1139,8 +1141,11 @@ the file alone. A second implementation passes both files.
    identity ([SRV-9]), with no expiry. Recovery from a mistaken delete is the export ([EXP-1]) and the copies on the
    other devices, not the server: old heads kept there would keep items the user removed, such as a leaked password,
    readable to every key that could read them before.
-6. **Password-protected export** (`rootpass/export/v1`): useful as a backup that needs neither `R` nor a device, but it
-   reintroduces an offline-guessable secret. Undecided.
+6. **Password-protected export** (`rootpass/export/v1`). *Decided (2026-12-20, #9):* no. A backup that needs neither
+   `R` nor a device already exists: the encrypted export file ([EXP-1]) with the kit and the rootcard password or the
+   master password ([UNL-4]). A file that opens with a password alone would drop the kit's 32 random bytes and let
+   whoever copies the file guess offline, with nothing that limits the guesses, against the whole store. The label
+   stays reserved and unused, so that no other format takes it.
 7. **A rootcard rule for private keys only the owning application can read** would make `R` unreadable by other
    applications and lower the weight on `D`. To propose to rootcard if wanted.
 8. **WebAuthn PRF from an extension page** works in Chrome with a virtual authenticator ([DEV-2]). *Decided

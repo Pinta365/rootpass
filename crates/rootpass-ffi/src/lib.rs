@@ -372,13 +372,14 @@ impl Store {
     }
 
     /// Adopt a newer head ([HED-3]) in place. `epochs` is a JSON array of epoch records, `[]` if none. On failure the
-    /// store is closed: open it again from the newest head held.
+    /// store stays at the head it had.
     pub fn adopt(&self, head: String, device: &Device, epochs: String) -> R<()> {
         let h = head_from(&head)?;
         let e = parse_epochs(&epochs)?;
         let mut guard = lock(&self.0);
-        let s = guard.take().ok_or_else(|| fail("closed"))?;
-        *guard = Some(with_device(device, |d| s.adopt(h, d, &e).map_err(err))?);
+        let s = guard.as_ref().ok_or_else(|| fail("closed"))?;
+        let next = with_device(device, |d| s.adopted(h, d, &e).map_err(err))?;
+        *guard = Some(next);
         Ok(())
     }
 
@@ -431,6 +432,13 @@ impl Store {
     pub fn carry_device(&self, from: &Store, id: String) -> R<()> {
         let body = from.with(|s| Ok(s.body().clone()))?;
         self.with(|s| s.carry_device(&id, &body, &mut random()?).map_err(err))
+    }
+
+    /// Carry the kit over from `from`, another view of this store, as it was set there ([KIT-4], [CLI-8]). Returns
+    /// whether the kit changed.
+    pub fn carry_kit(&self, from: &Store) -> R<bool> {
+        let body = from.with(|s| Ok(s.body().clone()))?;
+        self.with(|s| s.carry_kit(&body, &mut random()?).map_err(err))
     }
 
     /// Remove a folder ([FLD-8]); its items stay. Returns whether it existed.

@@ -302,11 +302,12 @@ impl Store {
         self.0.delete_request().to_vec()
     }
 
-    /// Adopt a newer head ([HED-3]). `epochs` is a JSON array of epoch records, `[]` if none.
-    pub fn adopt(self, head: &str, device: &Device, epochs: &str) -> Result<Store, JsError> {
+    /// Adopt a newer head ([HED-3]) as a new view. `epochs` is a JSON array of epoch records, `[]` if none. This store
+    /// is left as it was, also on failure: the caller frees it once it has the new one.
+    pub fn adopt(&self, head: &str, device: &Device, epochs: &str) -> Result<Store, JsError> {
         let epochs = parse_epochs(epochs)?;
         self.0
-            .adopt(head_from(head)?, &device.0, &epochs)
+            .adopted(head_from(head)?, &device.0, &epochs)
             .map(Store)
             .map_err(err)
     }
@@ -336,6 +337,14 @@ impl Store {
     pub fn carry_device(&mut self, from: &Store, id: &str, random: &js_sys::Function) -> Result<(), JsError> {
         let body = from.0.body().clone();
         self.0.carry_device(id, &body, &mut checked(random)?).map_err(err)
+    }
+
+    /// Carry the kit over from `from`, another view of this store, as it was set there ([KIT-4], [CLI-8]). Returns
+    /// whether the kit changed.
+    #[wasm_bindgen(js_name = carryKit)]
+    pub fn carry_kit(&mut self, from: &Store, random: &js_sys::Function) -> Result<bool, JsError> {
+        let body = from.0.body().clone();
+        self.0.carry_kit(&body, &mut checked(random)?).map_err(err)
     }
 
     /// Enroll a device from a decrypted request ([ENR-4]). `by` is the approving device's id, or empty after a kit

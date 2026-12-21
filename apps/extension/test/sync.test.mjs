@@ -51,7 +51,7 @@ globalThis.indexedDB = {
 const { default: init, ...rp } = await import('../src/wasm/rootpass_wasm.js');
 await init({ module_or_path: readFileSync(new URL('../src/wasm/rootpass_wasm_bg.wasm', import.meta.url)) });
 const db = await import('../src/db.js');
-const { SyncError, syncStore, markDirty, acceptPut, knownEpochs, rotateStore } = await import('../src/sync.js');
+const { SyncError, syncStore, markDirty, acceptPut, keep, knownEpochs, rotateStore, hasPending } = await import('../src/sync.js');
 const { canonicalString } = await import('../src/vendor/rootcard/src/index.js');
 
 const random = (buf) => webcrypto.getRandomValues(buf);
@@ -409,4 +409,51 @@ test('[HED-11] a record the device lacks is taken from the server where it match
   assert.equal(res.outcome, 'current');
   assert.equal(res.records.size, 4);
   assert.deepEqual(passwords(await unlock(device)), expected);
+});
+
+test('[KIT-4] [HED-12] a kit replaced here waits as a mark only and is carried onto a newer head (#82)', async () => {
+  const { ctx, device, honest } = await deviceWithLocalChange();
+  // A new kit here, as the vault page puts it in place: a rotation, the kit for the new epoch, kept in one write.
+  const r = rp.seedGenerate(random);
+  const kit = rp.kitGenerate(random);
+  const box = rp.kitBox(kit, r, ctx.account);
+  const rotated = rotateStore(ctx.store, [], ctx.records);
+  ctx.store.setKit(box, now, random);
+  const head = ctx.store.commit(random);
+  await keep(ctx.storeId, rotated, head, { kit: true });
+  // Nothing held here shows the new kit box in the clear, only a mark that a kit is pending.
+  const held = JSON.stringify([...tables.values()].map((t) => [...t.values()]));
+  assert.ok(!held.includes(b64(box)));
+  assert.equal(await db.get('meta', `kit:${ctx.storeId}`), true);
+  assert.equal(await hasPending(ctx.storeId, head), true);
+  // There: another device writes. The merge carries the new kit from this device's head onto the server's.
+  await otherDeviceWrites(honest, device, 2);
+  const res = await syncStore(honest, { ...ctx, records: rotated });
+  assert.equal(res.outcome, 'merged');
+  const merged = honest.state().head;
+  assert.equal(JSON.parse(merged).epoch, 2);
+  const byKit = rp.Store.openWithKit(merged, kit, r, ctx.account);
+  assert.equal(Object.keys(JSON.parse(byKit.body()).items).length, 6);
+  byKit.free();
+  assert.ok(!JSON.stringify([...tables.values()].map((t) => [...t.values()])).includes(b64(box)));
+  // Without the mark the server's kit stands: a kit is carried only while one is pending here.
+  await db.del('meta', `kit:${ctx.storeId}`);
+  assert.equal((await syncStore(honest, { ...ctx, store: res.store, records: res.records })).outcome, 'current');
+});
+
+test('[HED-3] a refused adopt leaves the open store usable (#83)', async () => {
+  const { ctx, device, honest } = await deviceWithLocalChange();
+  const res = await syncStore(honest, ctx);
+  const mine = res.store.head();
+  const ahead = rp.Store.open(mine, device);
+  ahead.putItem(new Uint8Array(), item('new', 'pw-new'), random);
+  const newer = JSON.parse(ahead.commit(random));
+  ahead.free();
+  newer.sig = newer.sig.slice(0, -4) + (newer.sig.endsWith('AAAA') ? 'BBBB' : 'AAAA');
+  assert.throws(() => res.store.adopt(canonicalString(newer), device, '[]'));
+  // Not consumed: it still stands at the device's own head, takes an edit and syncs.
+  assert.equal(res.store.head(), mine);
+  const next = { ...ctx, store: res.store, records: res.records };
+  await save(next, undefined, item('later', 'pw-later'));
+  assert.equal((await syncStore(honest, next)).outcome, 'pushed');
 });

@@ -166,7 +166,7 @@ private fun SetupScreen(activity: MainActivity, done: () -> Unit) {
                 textAlign = TextAlign.Center,
             )
         }
-        Banner("Test build. Do not store real passwords until the external review is done.", Tone.WARNING)
+        Banner("Test build, not externally reviewed. Do not store real passwords.", Tone.WARNING)
         val k = kitStep
         when {
             finished != null -> {
