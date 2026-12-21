@@ -1032,6 +1032,27 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   so. *Rationale:* one model in every client, so that the owner always knows whether a server holds a copy; a
   device that silently re-registered would undo a deliberate forget.
 
+- **[CLI-14]** **Move to another server.** While sync is on, every client offers *Move to another server* with the new
+  address, and a checkbox *This is my last device: delete everything on the old server*. The move changes nothing on
+  this device until it has succeeded:
+  1. The device syncs with the current server; a failure stops the move.
+  2. It turns sync on at the new address as [CLI-13] does (sign in, and register only on 401). A new server's address
+     with the same origin as the current one → `same_server`.
+  3. When the new server did not know the identity, the device sets the mode it has at the current server there
+     ([SRV-16]) before anything is uploaded, so a move never puts a copy on a server where the user had none. When
+     the new server knew it (another device moved first), the device takes the new server's mode as at any sign-in.
+  4. It syncs with the new server; in `copy` mode the new server's head must then be the head this device holds,
+     otherwise → `stale` and the device stays at the current server.
+  5. Only then does the device switch to the new address. With the checkbox ticked it then forgets the identity at
+     the old server ([SRV-9]: a fresh rootcard proof, or the device's signature in a password identity), after the
+     same confirmation as *Delete everything on the server*; a failure there is reported and leaves the move done.
+
+  Each device moves by itself: the client says so after a move. A device still at the old server keeps syncing there
+  until it moves, or, once the old server has forgotten the identity, shows Only on this device with the reason
+  ([CLI-13]). The new address is never taken from a server, a store or another device. *Rationale:* moving was
+  already possible by turning sync off and on, but that loses the mode and leaves the old copy behind; the order above
+  keeps every step undoable until the new server holds the same head.
+
 ### 13.1 One-time codes
 
 - **[TOT-1]** A login's `totp` field (docs/ITEMS.md) holds an `otpauth://totp/<label>?secret=…` URI (the Key URI format

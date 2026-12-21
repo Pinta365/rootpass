@@ -221,6 +221,21 @@ class EndToEndTest {
         button("Turn on sync").performScrollTo().performClick()
         waitFor("On.", 60_000, substring = true)
 
+        // [CLI-14]: move to a second server, as the last device, so the old server deletes everything. Needs
+        // `rootpassServer2`.
+        args.getString("rootpassServer2")?.let { server2 ->
+            button("Move to another server").performScrollTo().performClick()
+            field("New server").performScrollTo().performTextReplacement(server)
+            button("Move").performScrollTo().performClick()
+            waitFor("that is the server this phone already syncs with", 30_000, substring = true)
+            field("New server").performScrollTo().performTextReplacement(server2)
+            rule.onAllNodes(hasSetTextAction() and hasText("rootcard password")).onFirst().performScrollTo().performTextReplacement(password)
+            rule.onNodeWithText("This is my last device: delete everything on the old server").performScrollTo().performClick()
+            button("Move").performScrollTo().performClick()
+            waitFor("and the old server deleted everything", 90_000, substring = true)
+            waitFor("through ${server2.removePrefix("https://")}", 30_000, substring = true)
+        }
+
         // [FLD-8]: a folder is added and renamed.
         field("New folder").performScrollTo().performTextReplacement("Work")
         button("Add folder").performScrollTo().performClick()
