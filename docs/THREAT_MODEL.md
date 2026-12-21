@@ -225,8 +225,15 @@ it still lacks `D` (G-P1).
   lock, browser exit), malware that can read the browser's memory reads them, as it could while the vault page is
   open.
 - **AR-P23: Password health is an estimate.** [FLD-9] judges strength from length, character classes, repeats,
-  sequences and a short list of common words, on the device; it does not know breached passwords or the user's
-  personal words, so a password it does not mark may still be guessable.
+  sequences and a short list of common words, on the device; it does not know the user's personal words, and it knows
+  breached passwords only when the user runs the breach check ([BRE-1]), so a password it does not mark may still be
+  guessable.
+- **AR-P32: The breach check tells a third party something.** When the user starts it ([BRE-1]), Have I Been Pwned
+  and its CDN see the device's network address, the time, and five hex characters of the SHA-1 of each password. A
+  prefix is shared by hundreds of known passwords and the responses are padded ([BRE-2]), so the prefix alone does not
+  give a password away, but whoever sees it learns that this address checks some password with that prefix, and an
+  unsalted SHA-1 of a weak password is easy to guess if the full hash ever leaked (it never leaves the device). The
+  service can also answer wrongly: it can hide a breach or invent one. The result is advice only; it changes no item.
 - **AR-P24: The unencrypted export.** [EXP-3] writes every secret of the store in the clear to a file the browser saves
   to disk, where rootpass cannot erase it from the downloads folder, backups or sync tools. It needs the rootcard
   password and an acknowledgement each time, and the client says to delete the file once it is imported.

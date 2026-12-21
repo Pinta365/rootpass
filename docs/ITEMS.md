@@ -42,7 +42,8 @@ the fields below when they write an item and show only fields they know. Rule id
   keeps it otherwise and drops it with the password. Without it the password counts from `created`. Clients show, from
   the items on the device only and without sending anything, which logins have a weak password (an estimate of under 60
   bits, or a common password with digits or symbols around it), share a password with another login, or have a
-  password older than 365 days.
+  password older than 365 days. Only when the user asks does a client also check for breached passwords ([BRE-1]–[BRE-3]),
+  which sends a part of a hash of each password to a third party.
 
 - **[FLD-6]** A **conflict copy** ([CLI-8]) is a new item with the losing version's type and fields plus the field
   `conflict: { "of": "<id of the item it conflicted with>", "at": <the losing version's modified> }`. Clients show it

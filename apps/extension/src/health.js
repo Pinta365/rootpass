@@ -1,5 +1,6 @@
 // Password health ([FLD-9]): weak, reused and old passwords of logins, computed on this device only from the decrypted
-// items it already holds. Nothing is sent anywhere, and no list of breached passwords is consulted.
+// items it already holds; nothing is sent anywhere. Breached passwords come from breach.js, and only when the user
+// starts that check ([BRE-1]).
 
 /** A password with fewer estimated bits than this is weak. A generated 16-character password has about 100. */
 export const WEAK_BITS = 60;
@@ -48,11 +49,12 @@ export const passwordChanged = (item) =>
   Number.isSafeInteger(item?.fields?.password_changed) ? item.fields.password_changed : item?.created ?? 0;
 
 /**
- * The health of every login with a password: a Map from item id to `{ weak, reused, old }`, where `reused` is how many
- * other logins hold the same password. Logins without problems are left out. `items` is a Map of id to item; `now`
- * is in seconds.
+ * The health of every login with a password: a Map from item id to `{ weak, reused, old, breached }`, where `reused`
+ * is how many other logins hold the same password and `breached` how often the password appears in breaches (from the
+ * last breach check, [BRE-3]; 0 when not checked or not listed). Logins without problems are left out. `items` is a
+ * Map of id to item; `now` is in seconds; `breaches` is the Map the breach check returned.
  */
-export function health(items, now) {
+export function health(items, now, breaches = new Map()) {
   const byPassword = new Map();
   for (const [id, item] of items) {
     const pw = item?.type === 'login' ? item.fields?.password : undefined;
@@ -65,7 +67,8 @@ export function health(items, now) {
     for (const id of ids) {
       const old = now - passwordChanged(items.get(id)) > OLD_DAYS * 86400;
       const reused = ids.length - 1;
-      if (weak || reused || old) out.set(id, { weak, reused, old });
+      const breached = breaches.get(id) ?? 0;
+      if (weak || reused || old || breached) out.set(id, { weak, reused, old, breached });
     }
   }
   return out;
@@ -75,13 +78,14 @@ export function health(items, now) {
 export function healthLabels(h) {
   if (!h) return [];
   return [
+    h.breached > 0 && (h.breached === 1 ? 'Found in a data breach' : `Found ${h.breached.toLocaleString('en')} times in data breaches`),
     h.weak && 'Weak password',
     h.reused && `Reused in ${h.reused} other login${h.reused === 1 ? '' : 's'}`,
     h.old && `Not changed for over ${OLD_DAYS / 365 === 1 ? 'a year' : `${OLD_DAYS} days`}`,
   ].filter(Boolean);
 }
 
-/** Whether a login's health matches a list filter: `health:weak`, `health:reused` or `health:old`. */
+/** Whether a login's health matches a list filter: `health:weak`, `health:reused`, `health:old` or `health:breached`. */
 export const inHealthFilter = (h, filter) =>
   !!h && ((filter === 'health:weak' && h.weak) || (filter === 'health:reused' && h.reused > 0) ||
-    (filter === 'health:old' && h.old));
+    (filter === 'health:old' && h.old) || (filter === 'health:breached' && h.breached > 0));

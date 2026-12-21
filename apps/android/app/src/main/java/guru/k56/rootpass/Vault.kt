@@ -109,6 +109,24 @@ object Vault {
     /** Decrypted items by id, for the UI. Replaced whole on every change. */
     var items by mutableStateOf<Map<String, JSONObject>>(emptyMap())
         private set
+
+    /** The last breach check ([BRE-3]): item id → count and the password it was for. Kept in memory until the lock. */
+    var breaches by mutableStateOf<Map<String, Pair<Long, String>>>(emptyMap())
+        private set
+
+    /** The breach counts that still hold: a password changed since the check is no longer marked. */
+    fun breachCounts(): Map<String, Long> = breaches.filter { (id, b) ->
+        items[id]?.optJSONObject("fields")?.opt("password") == b.second
+    }.mapValues { it.value.first }
+
+    /** Run the breach check over the logins on this phone ([BRE-1]–[BRE-3]). → how many logins were checked. */
+    suspend fun checkBreaches(): Pair<Int, Int> {
+        val now = items
+        val found = withContext(Dispatchers.IO) { Breach.check(now) }
+        breaches = found.mapValues { (id, n) -> n to (now[id]?.optJSONObject("fields")?.optString("password") ?: "") }
+        return found.size to found.values.count { it > 0 }
+    }
+
     var storeName by mutableStateOf("")
         private set
     var devices by mutableStateOf<List<DeviceEntry>>(emptyList())
@@ -198,6 +216,7 @@ object Vault {
         if (wasUnlocked) runCatching { db.put("meta", "lastLock", "${timeNow()}: $message") }
         main.post {
             items = emptyMap()
+            breaches = emptyMap()
             devices = emptyList()
             seen = emptyMap()
             folders = emptyList()

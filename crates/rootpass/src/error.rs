@@ -42,6 +42,8 @@ pub enum Error {
     BadTotp,
     /// `bad_signal`
     BadSignal,
+    /// `bad_breach_range`
+    BadBreachRange,
 }
 
 impl Error {
@@ -66,6 +68,7 @@ impl Error {
             Error::BadImport => "bad_import",
             Error::BadTotp => "bad_totp",
             Error::BadSignal => "bad_signal",
+            Error::BadBreachRange => "bad_breach_range",
         }
     }
 
@@ -88,6 +91,7 @@ impl Error {
         Error::BadImport,
         Error::BadTotp,
         Error::BadSignal,
+        Error::BadBreachRange,
     ];
 
     pub(crate) const BAD_FIELD: Error = Error::Rootcard(rootcard::Error::BadField);

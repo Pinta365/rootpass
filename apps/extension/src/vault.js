@@ -19,6 +19,7 @@ import {
 import { TYPE_ICONS, icon } from './icons.js';
 import { totpCode } from './totp.js';
 import { health, healthLabels, inHealthFilter } from './health.js';
+import { BREACH_NOTE, checkBreaches } from './breach.js';
 import {
   SyncError, acceptPut, finishKit, finishRevocations, hasPending, keep, knownEpochs, openWith, rotateStore, saveChange,
   server, storeReply, syncStore,
@@ -40,6 +41,10 @@ let store;
 let storeId;
 let records = new Map(); // item id → record JSON
 let items = new Map(); // item id → decrypted item
+let breaches = new Map(); // item id → { n, pw }: breach count from the last check and the password it was for ([BRE-3])
+/** The breach counts that still hold: a password changed since the check is no longer marked. */
+const breachCounts = () => new Map([...breaches].filter(([id, b]) => items.get(id)?.fields?.password === b.pw)
+  .map(([id, b]) => [id, b.n]));
 let editing; // { id?, type }
 let viewing; // the id of the item the detail view shows
 let viewed; // the item object it was drawn from, to redraw only when it changed
@@ -91,6 +96,8 @@ function lock(why) {
   store = device = storeId = editing = undefined;
   records = new Map();
   items = new Map();
+  breaches = new Map();
+  $('breach-state').textContent = '';
   closeDetail();
   showSettings(false);
   $('items').replaceChildren();
@@ -279,7 +286,8 @@ function renderFolders(folders) {
   // [FLD-9]: password health is a filter of the list, computed here from the decrypted logins.
   $('filter').replaceChildren(option('', 'All items'),
     ...sorted.map(([id, f]) => option(id, f.name)), option('health:weak', 'Weak passwords'),
-    option('health:reused', 'Reused passwords'), option('health:old', 'Old passwords'));
+    option('health:reused', 'Reused passwords'), option('health:old', 'Old passwords'),
+    option('health:breached', 'Breached passwords'));
   $('filter').value = [...$('filter').options].some((o) => o.value === keep) ? keep : '';
   $('editor').elements.folder.replaceChildren(option('', 'No folder'), ...sorted.map(([id, f]) => option(id, f.name)));
   const target = $('move-to').value;
@@ -423,6 +431,27 @@ function hideKit() {
 $('kit-cancel').addEventListener('click', hideKit);
 $('add-custom').addEventListener('click', () => $('custom').append(customRow()));
 $('filter').addEventListener('change', render);
+
+// [BRE-1]–[BRE-3]: the breach check, started here only. A failure says so and keeps no result.
+$('breach-note').textContent = BREACH_NOTE;
+$('breach-check').addEventListener('click', async () => {
+  const button = $('breach-check');
+  button.disabled = true;
+  $('breach-state').textContent = 'Checking…';
+  try {
+    const found = await checkBreaches(core, items);
+    if (!store) return; // locked meanwhile
+    breaches = new Map([...found].map(([id, n]) => [id, { n, pw: items.get(id)?.fields?.password }]));
+    const hit = [...found.values()].filter((n) => n > 0).length;
+    $('breach-state').textContent = `Checked ${found.size} login${found.size === 1 ? '' : 's'} at ` +
+      `${new Date().toLocaleTimeString()}: ${hit === 0 ? 'none found in known breaches' : `${hit} found in breaches, change ${hit === 1 ? 'it' : 'them'}`}.`;
+    render();
+  } catch (e) {
+    $('breach-state').textContent = `The check failed (${e.code ?? e.message}); nothing was marked. Try again later.`;
+  } finally {
+    button.disabled = false;
+  }
+});
 $('folder-add').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const name = ev.target.elements.name.value.trim();
@@ -808,7 +837,8 @@ function render() {
   const list = $('items');
   list.replaceChildren();
   const filter = $('filter').value;
-  const checked = health(items, now());
+  const checked = health(items, now(), breachCounts());
+  $('breach-bar').hidden = !filter.startsWith('health:');
   const fits = (id, it) => filter.startsWith('health:') ? inHealthFilter(checked.get(id), filter) : inFilter(it, filter);
   const type = $('type-filter').value;
   const shown = [...items].filter(([id, it]) => TYPES[it.type] && (!type || it.type === type) && matches(it, q) && fits(id, it))
@@ -1220,7 +1250,7 @@ function show(id, focus = true) {
   if (isConflict(item)) {
     $('detail-conflict').textContent = `Conflict copy: another device changed this item at the same time. This is the version that was replaced (${new Date(item.fields.conflict.at * 1000).toLocaleString()}). Keep what you need and delete the copy.`;
   }
-  const problems = healthLabels(health(items, now()).get(id)); // [FLD-9]
+  const problems = healthLabels(health(items, now(), breachCounts()).get(id)); // [FLD-9]
   $('detail-health').hidden = problems.length === 0;
   $('detail-health').replaceChildren(icon('warn'), ` ${problems.join(' · ')}`);
   const rows = [];
@@ -1382,7 +1412,7 @@ function edit(id, type) {
   form.reset();
   $('editor-title').textContent = item ? `Edit ${def.label.toLowerCase()}` : `New ${def.label.toLowerCase()}`;
   $('dates').textContent = datesText(item); // [FLD-7]
-  $('health').textContent = id ? healthLabels(health(items, now()).get(id)).join(' · ') : ''; // [FLD-9]
+  $('health').textContent = id ? healthLabels(health(items, now(), breachCounts()).get(id)).join(' · ') : ''; // [FLD-9]
   form.elements.title.value = item?.fields.title ?? '';
   form.elements.note.value = item?.fields.note ?? '';
   const folders = JSON.parse(store.body()).folders ?? {};

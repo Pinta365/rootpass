@@ -1082,6 +1082,28 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
 - **[TOT-3]** A client MAY generate a TOTP for a service that lets the user choose one: 20 random bytes, SHA-1, 6
   digits, 30 seconds.
 
+### 13.2 Breach check
+
+- **[BRE-1]** **Only when the user asks.** A client MAY check the passwords of logins against the Pwned Passwords
+  range API of Have I Been Pwned (`https://api.pwnedpasswords.com/range/`), and only when the user starts the check
+  in Password health ([FLD-9]): never at unlock, in the background, while filling, or for a password being typed. Next
+  to the action the client says what leaves the device (five characters of a SHA-1 hash of each password, and the
+  device's network address) and to whom. Nothing else about an item is sent: no name, address, username or id.
+  *Rationale:* the check is useful but tells a third party that this device runs it and when; it stays a choice.
+- **[BRE-2]** **Request.** For each distinct password the client computes SHA-1 of its UTF-8 bytes with the platform
+  (WebCrypto, `java.security.MessageDigest`), in upper-case hex. The first 5 characters are the prefix, the other 35
+  the suffix. It fetches `https://api.pwnedpasswords.com/range/<prefix>` once per distinct prefix, one request at a
+  time, with the header `Add-Padding: true`, without cookies or credentials, without following redirects, and reads at
+  most 2 MiB (more → `too_large`). Like the TOTP HMAC ([TOT-2]), this SHA-1 serves the other service's protocol only
+  and never touches rootpass's own keys, so rootcard [CRY-1] still covers everything that protects a store. The hashes
+  are erased when the check ends.
+- **[BRE-3]** **Response.** The core reads the response (`breach_count(body, suffix)`): lines of a 35-character hex
+  suffix, `:` and a decimal count of at most 15 digits, separated by CRLF or LF, an empty last line allowed; anything
+  else → `bad_breach_range`. Suffixes compare without regard to case. The password's count is that of its suffix's
+  line, or 0 when there is none; padding lines have the count 0. A login with a count above 0 is *breached* and shows
+  as such in Password health. Results live in memory until the device locks and are never stored, synced or exported.
+  A failed request shows the check as failed, never as "not breached".
+
 ---
 
 ## 14. Limits
@@ -1100,6 +1122,7 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   | Server challenge lifetime | 60 s |
   | Import file | 64 MiB |
   | A response a client reads from the server or the home | 64 MiB → `too_large` |
+| A breach-check range response ([BRE-2]) | 2 MiB → `too_large` |
 
 ---
 
@@ -1127,6 +1150,7 @@ does not open, `bad_field`, `bad_key`, `bad_signature`, `account_mismatch`, `too
 | `bad_import` | An import file is not a supported format, is encrypted or is malformed |
 | `bad_totp` | A TOTP URI or secret is malformed or out of range |
 | `bad_signal` | A signal for direct sync is not for this device, too old or from an unknown device |
+| `bad_breach_range` | A breach-check range response is malformed ([BRE-3]) |
 
 Clients add `wrong_password`: a typed master password is not the identity's current one ([PW-4], [PW-8], [PW-11]).
 The core reports such a password as `unlock_failed` or `seed_changed`.

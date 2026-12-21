@@ -58,6 +58,7 @@ Legend: ✓ done · `#n` missing, tracked in that issue · n/a not relevant, wit
 | A letter tile per item in the list, drawn locally; no favicons are fetched | [ITM-5] | ✓ (type icons for other types) | ✓ |
 | The vault in a window of its own, not a tab | | ✓ popup window | n/a (an app) |
 | Password health: weak, reused and old passwords, as a list filter and in the editor | [FLD-9] | ✓ | ✓ |
+| Breach check, only when started in Password health: five characters of each password's SHA-1 to Have I Been Pwned, results until the lock | [BRE-1]–[BRE-3] | ✓ | ✓ |
 | Favorites | | none by decision ([FLD-8]) | none |
 
 ## One-time codes
@@ -118,5 +119,5 @@ Legend: ✓ done · `#n` missing, tracked in that issue · n/a not relevant, wit
 
 ## Later (v2 and after)
 
-Sharing (#31), secure links (#32), attachments (#33), breach check (#34), CLI and SSH agent (#35), passkeys (#24),
+Sharing (#31), secure links (#32), attachments (#33), CLI and SSH agent (#35), passkeys (#24),
 site matching with a Public Suffix List (#38). Each will get its rows here when its spec lands.

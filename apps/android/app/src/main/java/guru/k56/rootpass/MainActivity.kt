@@ -576,7 +576,9 @@ private fun ItemList(activity: MainActivity, onOpen: (String) -> Unit, onNew: (S
     // A folder removed elsewhere reads as no filter.
     val active = place?.takeIf { p -> p == "health" || Vault.folders.any { it.first == p } }
     // [FLD-9]: weak, reused and old passwords, computed here from the items on this phone.
-    val health = remember(Vault.items) { Health.of(Vault.items, now()) }
+    val health = remember(Vault.items, Vault.breaches) { Health.of(Vault.items, now(), Vault.breachCounts()) }
+    // [BRE-1]: the breach check is offered with password health whenever there is a login with a password.
+    val anyPassword = Vault.items.values.any { it.optString("type") == "login" && Items.fields(it).optString("password").isNotEmpty() }
     val shown = Vault.items.entries
         .filter { Items.TYPES.containsKey(it.value.optString("type")) && Items.matches(it.value, q) }
         .filter { type == null || it.value.optString("type") == type }
@@ -646,7 +648,7 @@ private fun ItemList(activity: MainActivity, onOpen: (String) -> Unit, onNew: (S
                 else -> Vault.folders.firstOrNull { it.first == active }?.second
             }
             var filterMenu by remember { mutableStateOf(false) }
-            val filter: (@Composable () -> Unit)? = if (Vault.folders.isEmpty() && health.isEmpty() && active == null) null else ({
+            val filter: (@Composable () -> Unit)? = if (Vault.folders.isEmpty() && health.isEmpty() && !anyPassword && active == null) null else ({
                 Box {
                     androidx.compose.material3.IconButton(onClick = { filterMenu = true }) {
                         androidx.compose.material3.Icon(
@@ -661,7 +663,7 @@ private fun ItemList(activity: MainActivity, onOpen: (String) -> Unit, onNew: (S
                         for ((fid, name) in Vault.folders) {
                             androidx.compose.material3.DropdownMenuItem({ Text(if (active == fid) "✓ $name" else name) }, { pick(fid) })
                         }
-                        if (health.isNotEmpty()) {
+                        if (health.isNotEmpty() || anyPassword) {
                             val label = "Password health (${health.size})"
                             androidx.compose.material3.DropdownMenuItem({ Text(if (active == "health") "✓ $label" else label) }, { pick("health") })
                         }
@@ -682,6 +684,7 @@ private fun ItemList(activity: MainActivity, onOpen: (String) -> Unit, onNew: (S
             }
             Banner(Vault.status, dismiss = { Vault.status = "" })
             if (Vault.rekeyAsked) RekeyCard(activity)
+            if (active == "health") BreachCheck()
             LazyColumn(Modifier.fillMaxWidth()) {
                 if (shown.isEmpty()) {
                     item {
@@ -882,7 +885,7 @@ private fun Editor(id: String?, type: String, close: () -> Unit) {
         }
         Banner(error, Tone.ERROR)
         if (id != null && item?.optString("type") == "login") {
-            val problems = Health.labels(Health.of(Vault.items, now())[id])
+            val problems = Health.labels(Health.of(Vault.items, now(), Vault.breachCounts())[id])
             if (problems.isNotEmpty()) Banner(problems.joinToString(" · ") + ". Change it on the site, then here.", Tone.WARNING)
         }
         if (item != null && Items.isConflict(item)) {
@@ -1109,6 +1112,34 @@ private val IMPORT_FORMATS = mapOf(
     "bitwarden-json" to "Bitwarden", "bitwarden-csv" to "Bitwarden", "proton-json" to "Proton Pass", "proton-csv" to "Proton Pass",
     "keepassxc-csv" to "KeePassXC", "keepass2-csv" to "KeePass", "chrome-csv" to "Chrome or Edge", "firefox-csv" to "Firefox",
 )
+
+/** [BRE-1]–[BRE-3]: the breach check, started here only, with what leaves the phone said next to it. */
+@Composable
+private fun BreachCheck() {
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var state by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Text(Breach.NOTE, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(enabled = !busy, onClick = {
+                busy = true
+                state = "Checking…"
+                scope.launch {
+                    state = try {
+                        val (checked, hit) = Vault.checkBreaches()
+                        "Checked $checked login${if (checked == 1) "" else "s"}: " +
+                            if (hit == 0) "none found in known breaches." else "$hit found in breaches, change ${if (hit == 1) "it" else "them"}."
+                    } catch (e: Exception) {
+                        "The check failed (${friendly(e)}); nothing was marked. Try again later."
+                    }
+                    busy = false
+                }
+            }) { Text("Check for breached passwords") }
+        }
+        if (state.isNotEmpty()) Text(state, style = MaterialTheme.typography.bodySmall)
+    }
+}
 
 // -- Settings -----------------------------------------------------------------------------------------------------
 

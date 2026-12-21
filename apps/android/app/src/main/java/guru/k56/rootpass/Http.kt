@@ -21,7 +21,14 @@ object Http {
     /** The most a response may hold ([LIM-1]); a larger one is `too_large`, never read whole into memory. */
     const val RESPONSE_LIMIT = 64 * 1024 * 1024
 
-    fun call(url: String, method: String, body: String? = null, token: String? = null, limit: Int = RESPONSE_LIMIT): String {
+    fun call(
+        url: String,
+        method: String,
+        body: String? = null,
+        token: String? = null,
+        limit: Int = RESPONSE_LIMIT,
+        headers: Map<String, String> = emptyMap(),
+    ): String {
         val u = URL(url)
         if (u.protocol != "https" && !loopback(u)) throw HttpError("bad_url", 0)
         val c = u.openConnection() as HttpURLConnection
@@ -33,6 +40,7 @@ object Http {
             c.readTimeout = 30_000
             c.setRequestProperty("Accept", "application/json")
             if (token != null) c.setRequestProperty("Authorization", "Bearer $token")
+            for ((k, v) in headers) c.setRequestProperty(k, v)
             if (body != null) {
                 c.doOutput = true
                 c.setRequestProperty("Content-Type", "application/json")

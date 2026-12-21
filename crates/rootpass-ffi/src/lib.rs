@@ -902,6 +902,20 @@ pub fn canonical_json(text: String) -> R<String> {
     Ok(to_string(&json(&text)?))
 }
 
+/// The range prefix and the suffix, upper-case hex, of a password's SHA-1 ([BRE-2]): `[prefix, suffix]`. → `bad_field`
+#[uniffi::export]
+pub fn breach_split(sha1: Vec<u8>) -> R<Vec<String>> {
+    let (prefix, suffix) = rootpass::breach::split(&sha1).map_err(err)?;
+    Ok(vec![prefix, suffix.to_string()])
+}
+
+/// How often a suffix occurs in a Pwned Passwords range response, 0 when not listed ([BRE-3]).
+/// → `bad_breach_range`, `too_large`
+#[uniffi::export]
+pub fn breach_count(body: String, suffix: String) -> R<u64> {
+    rootpass::breach::count(&body, &suffix).map_err(err)
+}
+
 /// The site of an `https` origin for a `site` address ([ITM-4]): `https://` and the registrable domain by the Public
 /// Suffix List the core ships, or null when it has none (another scheme, an IP address, a public suffix).
 #[uniffi::export]
