@@ -33,6 +33,7 @@ export const get = (store, key) => tx(store, 'readonly', (s) => s.get(key));
 export const put = (store, key, value) => tx(store, 'readwrite', (s) => s.put(value, key));
 export const del = (store, key) => tx(store, 'readwrite', (s) => s.delete(key));
 export const all = (store) => tx(store, 'readonly', (s) => s.getAll());
+export const keys = (store) => tx(store, 'readonly', (s) => s.getAllKeys());
 
 /**
  * Several writes in one transaction, all or none: `ops` is a list of `['put', store, key, value]` and

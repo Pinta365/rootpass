@@ -102,6 +102,7 @@ class Setup(private val db: Kv) {
      * message when done. `showCode` shows the enrollment code while a join waits for approval.
      */
     suspend fun run(activity: Activity, f: SetupForm, progress: (String) -> Unit, showCode: (String?) -> Unit): Any {
+        startOver()
         if (f.master) return runPassword(activity, f, progress, showCode)
         var session: RootcardSession? = null
         var r: ByteArray? = null
@@ -151,6 +152,10 @@ class Setup(private val db: Kv) {
                             a.register(rcs, device) // [SRV-3]
                             db.put("meta", "sync", JSONObject().put("url", a.origin).put("registered", true).toString())
                             val stores = a.call("GET", "/stores").getJSONArray("stores")
+                            if (stores.length() == 0 && a.call("GET", "/settings").optString("mode") == "direct") {
+                                // [PER-4]: in direct mode the server keeps no copy.
+                                throw IllegalStateException("The server keeps no copy of your stores (direct sync). Recover from an export file.")
+                            }
                             (0 until stores.length()).map { a.call("GET", "/stores/${stores.getJSONObject(it).getString("store")}") }
                         }
                     }
@@ -285,6 +290,16 @@ class Setup(private val db: Kv) {
         } finally {
             r?.wipe()
         }
+    }
+
+    /**
+     * Forget what an earlier, unfinished setup left (a device, a sync server, a kit auth key, records without a head),
+     * so that a new attempt starts clean, as the extension's setup page does. A phone that holds a store is set up and
+     * is never touched here.
+     */
+    internal fun startOver() {
+        check(db.all("heads").isEmpty()) { "Rootpass is already set up on this phone." }
+        for (table in listOf("meta", "records", "epochs")) for (key in db.all(table).keys) db.del(table, key)
     }
 
     /** Create the first store once the kit is confirmed ([HED-2]). */

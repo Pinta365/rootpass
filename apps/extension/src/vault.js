@@ -1571,7 +1571,8 @@ $('unlock').addEventListener('submit', async (ev) => {
   try {
     status('Unlocking…');
     const { account } = (await db.get('meta', 'device')) ?? {};
-    if (!account) throw new Error('not_set_up');
+    // Set up means a device and a store: a setup left before its kit was confirmed is started again ([KIT-2]).
+    if (!account || (await db.all('heads')).length === 0) throw new Error('not_set_up');
     pw = isPassword(core, account);
     applySource(account);
     const reason = await passwordDue();
@@ -1658,7 +1659,9 @@ $('unlock').addEventListener('submit', async (ev) => {
       strictNew?.fill(0);
       strictNew = undefined;
     }
-    status(e.message === 'seed_missing_here'
+    status(e.message === 'not_set_up'
+      ? 'rootpass is not set up in this browser yet, or its setup was not finished. Choose Set up in the toolbar button.'
+      : e.message === 'seed_missing_here'
       ? 'Your rootcard identity no longer holds the rootpass key (a new rootcard instance). Unlock on a device that is not in strict mode to write it back.'
       : e.message === 'strict_new'
         ? 'That password does not open this device. If you changed the master password on another device, unlock once with the previous one; this device then moves to the new one.'
@@ -1793,6 +1796,7 @@ async function showSync() {
   $('sync-off').hidden = true;
   $('sync-on').hidden = !on;
   $('enroll').hidden = !on;
+  $('devices-add').hidden = on;
   $('sync-why').hidden = on || !cfg?.why;
   $('sync-why').textContent = cfg?.why ?? '';
   if (cfg?.url) $('connect').elements.url.value = cfg.url;

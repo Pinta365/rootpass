@@ -1,8 +1,8 @@
 // The toolbar popup. It holds no store: the unlocked vault page, or the keeper after it closes, answers which logins
 // match the current tab, and a fill runs only when the user picks one here ([CLI-5], [CLI-10], [TOT-2]), through activeTab in the tab's top frame or a frame of its origin.
 import { loadCore } from './core.js';
-import { get } from './db.js';
-import { ERROR } from './ui.js';
+import { all, get } from './db.js';
+import { ERROR, openVault } from './ui.js';
 import { capturePage, fillCode, fillFields, fillPage, originOf } from './autofill.js';
 
 const status = document.getElementById('status');
@@ -12,26 +12,6 @@ const list = document.getElementById('matches');
 const others = document.getElementById('others');
 const openPage = (page) => chrome.tabs.create({ url: chrome.runtime.getURL(`src/${page}`) });
 
-/**
- * The vault in a window of its own, as an app, rather than a tab among the user's pages. An open vault is brought to
- * the front instead of opening a second one.
- */
-async function openVault() {
-  const url = chrome.runtime.getURL('src/vault.html');
-  const [open] = await chrome.runtime.getContexts({ contextTypes: ['TAB'] })
-    .then((c) => c.filter((x) => x.documentUrl?.startsWith(url)));
-  if (open) {
-    await chrome.windows.update(open.windowId, { focused: true });
-    await chrome.tabs.update(open.tabId, { active: true });
-    return;
-  }
-  const width = Math.min(1180, screen.availWidth - 40);
-  const height = Math.min(820, screen.availHeight - 40);
-  await chrome.windows.create({
-    url, type: 'popup', width, height,
-    left: Math.max(0, Math.round((screen.availWidth - width) / 2)), top: Math.max(0, Math.round((screen.availHeight - height) / 2)),
-  });
-}
 const ask = (msg) => chrome.runtime.sendMessage(msg).catch(() => undefined);
 
 function addButton(text, onClick, cls) {
@@ -45,7 +25,8 @@ function addButton(text, onClick, cls) {
 try {
   await loadCore();
   const device = await get('meta', 'device');
-  if (!device) {
+  // Set up means a device and a store: a setup left before its kit was confirmed is started again ([KIT-2]).
+  if (!device || (await all('heads')).length === 0) {
     status.textContent = 'Not set up yet.';
     addButton('Set up', () => openPage('setup.html'), 'primary');
   } else {
