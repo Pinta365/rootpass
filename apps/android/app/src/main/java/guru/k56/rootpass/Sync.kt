@@ -124,6 +124,29 @@ class SyncServer(url: String) : StoreApi {
 }
 
 /**
+ * This device's keys for a sync. During a master password change a device holds keys from both halves, and a head
+ * written before or after the change opens with one of them ([PW-9], [PW-13]): [all] is tried in order, [use] learns
+ * which keys opened the store the sync leaves open, and the ids in [ownIds] (this device under another id) are not
+ * carried over as another device.
+ */
+class Keys(val device: Device, val others: List<Device> = emptyList(), val ownIds: Set<String> = emptySet(), val use: (Device) -> Unit = {}) {
+    val all: List<Device> get() = listOf(device) + others
+
+    /** Open `head` with the first keys that open it. → the first keys' error when none does */
+    fun open(head: String): Pair<Store, Device> {
+        var first: Exception? = null
+        for (d in all) {
+            try {
+                return Store.open(head, d) to d
+            } catch (e: CoreException) {
+                if (first == null) first = e
+            }
+        }
+        throw first ?: IllegalStateException("no keys")
+    }
+}
+
+/**
  * Sync with rootpassd (SPEC §11, [CLI-8]), a port of the extension's sync.js. Per store the device keeps, in `meta`,
  * `base:<store>` (the last head both sides agreed on) and `dirty:<store>` (ids of items changed since). Every head
  * from the server is verified against the newest head held before use ([HED-2], [HED-3]).
@@ -325,6 +348,17 @@ class Sync(private val db: Kv) {
         storeIn: Store,
         recordsIn: MutableMap<String, String>,
         replace: (Store) -> Unit,
+    ): Result = syncStore(api, Keys(device), account, storeId, storeIn, recordsIn, replace)
+
+    /** [syncStore] with this device's keys of both halves during a master password change ([PW-9]). */
+    fun syncStore(
+        api: StoreApi,
+        keys: Keys,
+        account: String,
+        storeId: String,
+        storeIn: Store,
+        recordsIn: MutableMap<String, String>,
+        replace: (Store) -> Unit,
     ): Result {
         var store = storeIn
         var records = recordsIn
@@ -406,8 +440,10 @@ class Sync(private val db: Kv) {
             if (order == "newer" && !pending) {
                 // Fast-forward: nothing here since the agreed head, so the server's head loses nothing ([HED-3]). The
                 // records are checked with a separate view first, so a refused head leaves the open store as it was.
-                val recs = listedRecords(Store.open(remoteHead, device), remoteRecords, records, close = true)
-                store.adopt(remoteHead, device, epochs)
+                val (probe, opener) = keys.open(remoteHead)
+                val recs = listedRecords(probe, remoteRecords, records, close = true)
+                store.adopt(remoteHead, opener, epochs)
+                keys.use(opener)
                 agreed(storeId, remoteHead, remoteEpochs, recs)
                 return Result(recs, "pulled")
             }
@@ -435,13 +471,13 @@ class Sync(private val db: Kv) {
             } catch (e: CoreException) {
                 throw SyncError(e.code())
             }
-            val baseStore = Store.open(base, device)
+            val baseStore = keys.open(base).first
             val baseBody = JSONObject(baseStore.body())
             val baseItems = baseBody.getJSONObject("items")
             baseStore.erase()
             baseStore.destroy()
             val dirty = db.get("meta", "dirty:$storeId")?.let(::JSONObject) ?: JSONObject()
-            val fresh = Store.open(remoteHead, device)
+            val (fresh, opener) = keys.open(remoteHead)
             val remoteItems = listed(fresh)
             val localItems = listed(store)
             // Nothing the server sent is kept unchecked, and nothing held here is dropped for it ([HED-11]).
@@ -486,6 +522,8 @@ class Sync(private val db: Kv) {
             val baseDevices = baseBody.getJSONObject("devices")
             val freshDevices = freshBody.getJSONObject("devices")
             for (id in localBody.getJSONObject("devices").keyList()) {
+                // This device's own new id after a master password change is not carried: the change is made again.
+                if (id in keys.ownIds) continue
                 if (!baseDevices.has(id) && !freshDevices.has(id) && id !in pendingRevoke) fresh.carryDevice(store, id)
             }
             fun folder(body: JSONObject, id: String): String? =
@@ -523,6 +561,7 @@ class Sync(private val db: Kv) {
             store.destroy()
             store = fresh
             replace(fresh)
+            keys.use(opener)
             records = recs
             if (head != remoteHead && push(head, recs, remoteRevs) != "ok") {
                 // Someone wrote in between: keep the rebased state locally and go again.
@@ -558,6 +597,16 @@ class Sync(private val db: Kv) {
         store: Store,
         records: MutableMap<String, String>,
         body: JSONObject,
+    ): Pair<MutableMap<String, String>, JSONObject> = acceptPut(Keys(device), account, storeId, store, records, body)
+
+    /** [acceptPut] with this device's keys of both halves during a master password change ([PW-9]). */
+    fun acceptPut(
+        keys: Keys,
+        account: String,
+        storeId: String,
+        store: Store,
+        records: MutableMap<String, String>,
+        body: JSONObject,
     ): Pair<MutableMap<String, String>, JSONObject> {
         val sentHead = body.getJSONObject("head")
         val reply = JSONObject().put("rev", sentHead.get("rev"))
@@ -588,8 +637,10 @@ class Sync(private val db: Kv) {
             given[r.getString("id")] = canon(r)
         }
         // Check the records with a separate view first ([HED-11]).
-        val recs = listedRecords(Store.open(head, device), given, records, close = true)
-        store.adopt(head, device, epochs)
+        val (probe, opener) = keys.open(head)
+        val recs = listedRecords(probe, given, records, close = true)
+        store.adopt(head, opener, epochs)
+        keys.use(opener)
         agreed(storeId, head, JSONArray(epochs), recs)
         return recs to reply
     }

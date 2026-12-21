@@ -242,6 +242,31 @@ async function agreed(core, storeId, head, extra, records) {
   await keep(storeId, records, head, { base: head, dirty: {}, epochs });
 }
 
+/**
+ * Open `head` with whichever of this device's keys its entry needs: during a master password change a device holds
+ * keys from both halves, and a head written before or after the change opens with one of them ([PW-9], [PW-13]).
+ * Returns `{ store, opener }`. → the first key's error when none opens
+ */
+export function openWith(core, head, ctx) {
+  const devices = ctx.devices ?? [ctx.device];
+  let first;
+  for (const d of devices) {
+    try {
+      return { store: core.Store.open(head, d), opener: d };
+    } catch (e) {
+      first ??= e;
+    }
+  }
+  throw first;
+}
+
+/** [`Store.adopt`] with [`openWith`]: a new view of `head`; the store is left as it was, for the caller to free. */
+function adoptWith(core, store, head, ctx, epochs) {
+  if (!ctx.devices || ctx.devices.length < 2) return { store: store.adopt(head, ctx.device, epochs), opener: ctx.device };
+  core.verifyHead(head, store.head(), epochs, ctx.account, unb64(ctx.storeId));
+  return openWith(core, head, ctx);
+}
+
 function readOr(store, rec) {
   try {
     return JSON.parse(store.read(rec));
@@ -340,22 +365,22 @@ export async function syncStore(api, ctx) {
       // Fast-forward: nothing here since the agreed head, so the server's head loses nothing ([HED-3]). The records
       // are checked with a separate view first, and the open store is freed only once the new view stands: a refused
       // head leaves it usable.
-      const probe = core.Store.open(remoteHead, device);
+      const probe = openWith(core, remoteHead, ctx).store;
       let recs;
       try {
         recs = listedRecords(probe, remoteRecords, records);
       } finally {
         probe.free();
       }
-      const next = store.adopt(remoteHead, device, epochs);
+      const next = adoptWith(core, store, remoteHead, ctx, epochs);
       try {
         await agreed(core, storeId, remoteHead, remote.epochs, recs);
       } catch (e) {
-        next.free();
+        next.store.free();
         throw e;
       }
       store.free();
-      return { store: next, records: recs, outcome: 'pulled' };
+      return { store: next.store, opener: next.opener, records: recs, outcome: 'pulled' };
     }
     if (order === 'stale') {
       // Ours is ahead of the server's: upload what it lacks. The server checks that ours extends its head; if it does
@@ -382,12 +407,12 @@ export async function syncStore(api, ctx) {
     } catch (e) {
       throw new SyncError(e.message);
     }
-    const baseStore = core.Store.open(base, device);
+    const baseStore = openWith(core, base, ctx).store;
     const baseBody = JSON.parse(baseStore.body());
     const baseItems = baseBody.items;
     baseStore.free();
     const dirty = (await db.get('meta', `dirty:${storeId}`)) ?? {};
-    const fresh = core.Store.open(remoteHead, device);
+    const { store: fresh, opener } = openWith(core, remoteHead, ctx);
     const remoteItems = listed(fresh);
     const localItems = listed(store);
     // Nothing the server sent is kept unchecked, and nothing held here is dropped for it ([HED-11]).
@@ -429,6 +454,8 @@ export async function syncStore(api, ctx) {
     const localBody = JSON.parse(store.body());
     const freshBody = JSON.parse(fresh.body());
     for (const id of Object.keys(localBody.devices)) {
+      // This device's own new id after a master password change is not carried: the change is made again ([PW-13]).
+      if (ctx.ownIds?.includes(id)) continue;
       if (!baseBody.devices[id] && !freshBody.devices[id] && !pendingRevoke.includes(id)) fresh.carryDevice(store, id, random);
     }
     const name = (body, id) => body.folders?.[id]?.name;
@@ -466,7 +493,7 @@ export async function syncStore(api, ctx) {
       continue;
     }
     await agreed(core, storeId, head, remote.epochs, recs);
-    return { store, records, outcome: 'merged' };
+    return { store, opener, records, outcome: 'merged' };
   }
   throw new SyncError('busy');
 }
@@ -508,20 +535,20 @@ export async function acceptPut(ctx, body) {
   if (body.head.rev !== JSON.parse(local).rev + 1 && (await hasPending(storeId, local))) throw new SyncError('fork');
   const sent = new Map((body.records ?? []).map((r) => [r.id, canonicalString(r)]));
   // Check the records with a separate view first; the open store is freed only once the new view stands.
-  const probe = core.Store.open(head, device);
+  const probe = openWith(core, head, ctx).store;
   let recs;
   try {
     recs = listedRecords(probe, sent, records);
   } finally {
     probe.free();
   }
-  const next = store.adopt(head, device, canonicalString(epochs));
+  const next = adoptWith(core, store, head, ctx, canonicalString(epochs));
   try {
     await agreed(core, storeId, head, epochs, recs);
   } catch (e) {
-    next.free();
+    next.store.free();
     throw e;
   }
   store.free();
-  return { store: next, records: recs, reply: { rev: body.head.rev } };
+  return { store: next.store, opener: next.opener, records: recs, reply: { rev: body.head.rev } };
 }

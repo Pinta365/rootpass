@@ -27,7 +27,11 @@ import java.util.concurrent.TimeoutException
  */
 class Peers(
     private val rtc: Rtc,
-    private val device: Device,
+    /**
+     * This device's current keys first; during a master password change also its keys from the other half with the
+     * same id, so that a peer that has not yet seen the change verifies one of the two signals ([PER-1], [PW-13]).
+     */
+    private val signers: () -> List<Device>,
     private val account: String,
     private val api: StoreApi,
     private val trusted: () -> Map<String, String>,
@@ -60,7 +64,7 @@ class Peers(
         var answered = false
     }
 
-    private val me = b64(device.id())
+    private val me get() = b64(signers().first().id())
     private val offers = ConcurrentHashMap<String, Offer>()
     private val work = Executors.newCachedThreadPool()
     private val timer = Executors.newSingleThreadScheduledExecutor()
@@ -83,8 +87,16 @@ class Peers(
 
     private fun signal(to: String, sid: String, kind: String, sdp: String) {
         if (stopped) throw SyncError("closed") // the device keys may be gone after a lock
-        val msg = device.signSignal(account, unb64(to), unb64(sid), kind, sdp, now())
+        val keys = signers()
+        val first = keys.first()
+        val msg = first.signSignal(account, unb64(to), unb64(sid), kind, sdp, now())
         api.call("POST", "/signals/$to", JSONObject().put("msg", b64(msg)).toString())
+        for (k in keys.drop(1)) {
+            // Another id is another registration: the server would not pass it.
+            if (!k.id().contentEquals(first.id())) continue
+            val second = k.signSignal(account, unb64(to), unb64(sid), kind, sdp, now())
+            runCatching { api.call("POST", "/signals/$to", JSONObject().put("msg", b64(second)).toString()) }
+        }
     }
 
     private fun peerTrust(): String {

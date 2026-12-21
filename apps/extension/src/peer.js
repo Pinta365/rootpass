@@ -160,8 +160,11 @@ export function asServer(l) {
  * peers' auth keys `{ "<device id>": "ed25519:…" }` ([PER-3]), `serve(peer, request)` answers a peer's requests and
  * `onLink(peer, link)` receives each connection this device answered.
  */
-export function peers({ core, device, account, api, trusted, serve, onLink = () => {} }) {
-  const me = b64(device.id);
+export function peers({ core, device, signers = () => [device], account, api, trusted, serve, onLink = () => {} }) {
+  // `signers()` is this device's current keys first; during a master password change also its keys from the other
+  // half with the same id, so that a peer that has not yet seen the change verifies one of the two signals ([PW-13]).
+  const own = () => signers()[0];
+  const me = b64(own().id);
   const offers = new Map(); // peer → { sid, pc, resolve }
   let ice;
   let timer;
@@ -174,8 +177,14 @@ export function peers({ core, device, account, api, trusted, serve, onLink = () 
 
   const signal = async (to, sid, kind, sdp) => {
     if (stopped) throw new SyncError('closed'); // the device keys may be gone after a lock
-    const msg = device.signSignal(account, unb64(to), sid, kind, sdp, now());
+    const [first, ...rest] = signers();
+    const msg = first.signSignal(account, unb64(to), sid, kind, sdp, now());
     await api.call('POST', `/signals/${to}`, { msg: b64(msg) });
+    for (const k of rest) {
+      if (b64(k.id) !== b64(first.id)) continue; // another id is another registration: the server would not pass it
+      const second = k.signSignal(account, unb64(to), sid, kind, sdp, now());
+      await api.call('POST', `/signals/${to}`, { msg: b64(second) }).catch(() => {});
+    }
   };
 
   const channelOpen = (ch) => (ch.readyState === 'open'
@@ -212,7 +221,7 @@ export function peers({ core, device, account, api, trusted, serve, onLink = () 
   const handle = async ({ from, msg }) => {
     let s;
     try {
-      s = JSON.parse(core.verifySignal(unb64(msg), account, device.id, now(), JSON.stringify(trusted())));
+      s = JSON.parse(core.verifySignal(unb64(msg), account, own().id, now(), JSON.stringify(trusted())));
     } catch {
       return; // [PER-1]: not for us, too old, or from a device we do not trust
     }

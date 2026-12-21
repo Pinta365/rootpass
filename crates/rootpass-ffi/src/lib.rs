@@ -177,6 +177,11 @@ impl Device {
         self.with(|k| Ok(k.auth_public.to_vec()))
     }
 
+    /// `pin(R)` of the `R` these keys come from, in memory only: compared with a password identity's `seed` ([PW-11]).
+    pub fn seed_pin(&self) -> R<Vec<u8>> {
+        self.with(|k| Ok(k.seed_pin().to_vec()))
+    }
+
     /// Sign the registration of the key `auth` for a password identity ([SRV-21], [SRV-22]): `by` is `device`,
     /// `approver` or `kit-key`.
     pub fn sign_register(
