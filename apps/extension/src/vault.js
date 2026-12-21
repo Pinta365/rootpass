@@ -49,6 +49,9 @@ const breachCounts = () => new Map([...breaches].filter(([id, b]) => items.get(i
   .map(([id, b]) => [id, b.n]));
 const otherStores = new Map(); // store id → { store, records, items } of every other open store
 const offers = new Map(); // store id → a store found by sync that the user has not accepted yet ([CLI-15] 5)
+// Stores this device holds that did not open at unlock ([CLI-15] 1): left as saved, not synced, not offered, and no
+// password change or move to another server starts or completes while there is one.
+const unopened = new Set();
 let editing; // { id?, type }
 let viewing; // the id of the item the detail view shows
 let viewed; // the item object it was drawn from, to redraw only when it changed
@@ -92,6 +95,7 @@ function lock(why) {
   store?.free();
   for (const o of otherStores.values()) o.store.free();
   otherStores.clear();
+  unopened.clear();
   for (const o of offers.values()) o.store.free();
   offers.clear();
   dismissed.clear();
@@ -438,10 +442,13 @@ function allDevices() {
   return out;
 }
 
-/** An open store other than `sid` that lists device `id`, to carry it from ([CLI-15] 4). */
-function listing(id, sid) {
-  const from = openIds().find((o) => o !== sid && JSON.parse(entry(o).store.body()).devices[id]);
-  return from && entry(from).store;
+/**
+ * [CLI-15] 3: the devices that every open store lists, which a new store gets. A device that only some stores list (one
+ * found in a store accepted by mistake, AR-P7) is not passed on.
+ */
+function sharedDevices() {
+  const [first, ...rest] = openIds().map((sid) => JSON.parse(entry(sid).store.body()).devices);
+  return Object.keys(first ?? {}).filter((id) => rest.every((d) => d[id]));
 }
 
 function renderDevices() {
@@ -612,7 +619,8 @@ async function rotateHere(sids, revokeIds, kitBox) {
       const head = e.store.commit(random);
       // The new head with every re-encrypted record, and the pending kit mark, at once (SY5).
       await keep(sid, rotated, head, {
-        kit: Boolean(kitBox), ops: kitBox ? (sid === first ? kitFromOps(rest, first) : [['del', 'meta', `kitfrom:${sid}`]]) : [],
+        kit: Boolean(kitBox),
+        ops: kitBox ? (sid === first ? kitFromOps([...rest, ...unopened], first) : [['del', 'meta', `kitfrom:${sid}`]]) : [],
       });
       took({ store: e.store, records: rotated }, sid);
     }
@@ -891,6 +899,7 @@ $('pw-change').addEventListener('submit', async (ev) => {
     const account = JSON.parse(store.head()).account;
     // [PW-8]: only on a device that uses the current password, with the newest head (synced first).
     if (change && !change.done) throw new Error('an earlier change is still being finished; sync and try again');
+    if (unopened.size > 0) throw new Error('a store did not open on this device; the change waits until every store opens');
     if (openIds().some((sid) => !equal(device.seedPin, seedOf(entry(sid).store)))) { // [CLI-15] 4: in every store
       throw new Error('this device does not use the current master password yet; enter the new one first');
     }
@@ -962,12 +971,14 @@ $('pw-change-confirm').addEventListener('submit', async (ev) => {
 async function revoke(id, label) {
   try {
     const sids = openIds().filter((sid) => JSON.parse(entry(sid).store.body()).devices[id]);
-    for (const sid of sids) {
+    // A store that did not open here is marked too, and loses the device when it opens ([CLI-15] 1, 4).
+    for (const sid of [...sids, ...unopened]) {
       const pending = (await db.get('meta', `revoke:${sid}`)) ?? [];
       await db.put('meta', `revoke:${sid}`, [...new Set([...pending, id])]);
     }
     await rotateHere(sids, [id]);
-    status(`${label} was removed and ${sids.length > 1 ? 'every store has' : 'the store has'} a new key.`);
+    status(`${label} was removed and ${sids.length > 1 ? 'every store has' : 'the store has'} a new key.`
+      + (unopened.size > 0 ? ' A store that did not open here is changed once it opens.' : ''));
     await runSync();
   } catch (e) {
     status(`Could not remove the device: ${e.message}`);
@@ -1148,6 +1159,7 @@ $('delete-selected').addEventListener('click', async (ev) => {
   delete ev.target.dataset.armed;
   const gone = [];
   let failed = false;
+  const sid = storeId; // as for a save
   try {
     for (const id of selected) {
       if (!items.has(id)) continue;
@@ -1160,9 +1172,10 @@ $('delete-selected').addEventListener('click', async (ev) => {
   }
   try {
     await commit(new Map(gone.map((id) => [id, null]))); // one commit for the batch, with the records it drops
+    const here = entry(sid);
     for (const id of gone) {
-      records.delete(id);
-      items.delete(id);
+      here?.records.delete(id);
+      here?.items.delete(id);
     }
   } catch (e) {
     status(`The delete could not be saved: ${e.message}`);
@@ -1749,11 +1762,20 @@ $('unlock').addEventListener('submit', async (ev) => {
     if (heads.length === 0) throw new Error('no store');
     // [UNL-1] step 4, [CLI-15] 1: every store this device holds, with the keys of either half during a change ([PW-9]);
     // the one selected last is shown.
+    // A store that does not open (damaged, or at a password this device does not hold) does not lock out the
+    // others: it is left as saved and reported. Unlock fails only when none opens.
     const opened = new Map();
-    try {
-      for (const head of heads) opened.set(JSON.parse(head).store, openAs(head));
-    } catch (e) {
-      for (const s of opened.values()) s.free();
+    let failure;
+    for (const head of heads) {
+      try {
+        opened.set(JSON.parse(head).store, openAs(head));
+      } catch (e) {
+        failure ??= e;
+        unopened.add(JSON.parse(head).store);
+      }
+    }
+    if (opened.size === 0) {
+      const e = failure;
       // [PW-11]: in strict mode a typed password that opens nothing here may be the new one of a change made on
       // another device. Keep it, and ask for the previous one once.
       if (pw && (await db.get('meta', 'device')).strict && e.message === 'unlock_failed' && !strictNew) {
@@ -1776,29 +1798,44 @@ $('unlock').addEventListener('submit', async (ev) => {
     }
     // [UNL-3]: a typed master password counts as entered only once it is known to be the right one.
     if (pw) await confirmDevice(reason);
+    const saved = new Map(); // store id → its records, after catch-up
     for (let [sid, s] of opened) {
       // Earlier versions kept a pending kit's box here in the clear; the mark is enough ([HED-12], #82).
       if (typeof (await db.get('meta', `kit:${sid}`)) === 'string') await db.put('meta', `kit:${sid}`, true);
       let recs = await savedRecords(sid);
       // [CLI-15] 4: a device change that ended half-way is finished here, also without sync.
-      const listing = (id) => [...opened].find(([o, os]) => o !== sid && JSON.parse(os.body()).devices[id])?.[1];
       try {
-        recs = (await catchUp({ store: s, storeId: sid, records: recs }, { listing, store: (x) => opened.get(x) }, now()))
-          ?? recs;
+        recs = (await catchUp({ store: s, storeId: sid, records: recs }, { store: (x) => opened.get(x) }, now())) ?? recs;
       } catch {
         // Tried again at the next sync, from what this device saved.
         s.free();
-        s = openAs(await db.get('heads', sid));
+        try {
+          s = openAs(await db.get('heads', sid));
+        } catch {
+          opened.delete(sid);
+          unopened.add(sid);
+          continue;
+        }
         opened.set(sid, s);
         recs = await savedRecords(sid);
       }
+      saved.set(sid, recs);
+    }
+    if (opened.size === 0) throw failure ?? new Error('unlock_failed');
+    if (!opened.has(storeId)) storeId = [...opened.keys()][0];
+    for (const [sid, s] of opened) {
       if (sid === storeId) {
         store = s;
-        records = recs;
+        records = saved.get(sid);
       } else {
-        const read = readItems(s, recs);
-        otherStores.set(sid, { store: s, records: recs, items: read.items, unreadable: read.unreadable });
+        const read = readItems(s, saved.get(sid));
+        otherStores.set(sid, { store: s, records: saved.get(sid), items: read.items, unreadable: read.unreadable });
       }
+    }
+    if (unopened.size > 0) {
+      const one = unopened.size === 1;
+      unlockNote = `${one ? 'One store' : `${unopened.size} stores`} did not open on this device and ${one ? 'is' : 'are'} `
+        + `left as saved. A master password change or a move to another server waits until ${one ? 'it opens' : 'they open'}.`;
     }
     decryptAll();
     await startKeeper(halves);
@@ -1855,14 +1892,21 @@ $('editor').addEventListener('submit', async (ev) => {
     return;
   }
   try {
+    // Another store may be selected, or a sync may replace this one's maps, while the change is saved: the store is
+    // looked up again by its id after.
+    const sid = storeId;
     const rec = store.putItem(editing.id ? unb64(editing.id) : new Uint8Array(), JSON.stringify(item), random);
     const id = JSON.parse(rec).id;
+    const read = JSON.parse(store.read(rec));
     await commit(new Map([[id, rec]]));
-    records.set(id, rec);
-    items.set(id, JSON.parse(store.read(rec)));
-    closeEditor(false);
-    render();
-    show(id);
+    const here = entry(sid);
+    here?.records.set(id, rec);
+    here?.items.set(id, read);
+    if (storeId === sid) {
+      closeEditor(false);
+      render();
+      show(id);
+    }
     status('Saved.');
     scheduleSync();
   } catch (e) {
@@ -1878,13 +1922,17 @@ $('delete').addEventListener('click', async (ev) => {
   }
   const { id } = editing;
   try {
+    const sid = storeId; // as for a save
     store.removeItem(unb64(id));
     await commit(new Map([[id, null]]));
-    records.delete(id);
-    items.delete(id);
-    closeEditor(false);
-    closeDetail();
-    render();
+    const here = entry(sid);
+    here?.records.delete(id);
+    here?.items.delete(id);
+    if (storeId === sid) {
+      closeEditor(false);
+      closeDetail();
+      render();
+    }
     status('Deleted.');
     scheduleSync();
   } catch (e) {
@@ -1944,7 +1992,7 @@ $('store-rename').addEventListener('submit', async (ev) => {
   }
 });
 
-// [CLI-15] 3: a new store gets every device that the open stores list, with its body entry carried over unchanged,
+// [CLI-15] 3: a new store gets every device that every open store lists, with its body entry carried over unchanged,
 // and the kit, each wrapped under its own new key.
 $('store-new').addEventListener('submit', async (ev) => {
   ev.preventDefault();
@@ -1957,14 +2005,20 @@ $('store-new').addEventListener('submit', async (ev) => {
     const account = JSON.parse(store.head()).account;
     const body = JSON.parse(store.body());
     const self = body.devices[b64(device.id)];
-    const kit = body.kit ? unb64(body.kit.box.split(':')[1]) : new Uint8Array();
-    made = core.Store.create(account, name, device, self.label, !!self.weak, kit, now(), random);
-    for (const id of allDevices().keys()) if (id !== b64(device.id)) made.carryDevice(listing(id), id, random);
+    made = core.Store.create(account, name, device, self.label, !!self.weak, new Uint8Array(), now(), random);
+    for (const id of sharedDevices()) if (id !== b64(device.id)) made.carryDevice(store, id, random);
+    made.carryKit(store, random);
     const head = made.commit(random) ?? made.head();
     const sid = JSON.parse(head).store;
     // Its first head is the base of its first sync ([CLI-8]), as for the first store at setup.
     await keep(sid, new Map(), head, { base: head, dirty: {} });
-    if (locks !== gen) throw new Error('locked');
+    if (locks !== gen) {
+      // Locked meanwhile: it is kept, and opens at the next unlock.
+      made.free();
+      made = undefined;
+      status(`Store ${name} was added and opens at the next unlock.`);
+      return;
+    }
     took({ store: made, records: new Map() }, sid);
     made = undefined;
     select(sid);
@@ -2142,7 +2196,7 @@ function took(r, sid = storeId) {
 async function catchUpHere(sid) {
   const e = entry(sid);
   if (!e) return;
-  const stores = { listing: (id) => listing(id, sid), store: (x) => entry(x)?.store };
+  const stores = { store: (x) => entry(x)?.store };
   const recs = await catchUp({ ...e, storeId: sid }, stores, now());
   if (recs) took({ store: e.store, records: recs }, sid);
 }
@@ -2189,7 +2243,7 @@ async function serve(peer, req) {
     if (!l || l.closed) throw new SyncError('closed');
     const r = await syncStore(asServer(l), await syncCtx(sid));
     took(r, sid);
-      setTimeout(() => { settle().catch(() => {}); }, 0);
+    setTimeout(() => { settle().catch(() => {}); }, 0);
     return { outcome: r.outcome };
   } catch (e) {
     if (!(e instanceof SyncError)) {
@@ -2324,7 +2378,7 @@ const dismissed = new Set(); // stores the user chose Not now for, until the nex
  * before they do. A store this device is not enrolled in, or an incomplete copy, is not offered.
  */
 async function offer(sid, fetch) {
-  if (offers.has(sid) || dismissed.has(sid) || entry(sid)) return;
+  if (offers.has(sid) || dismissed.has(sid) || entry(sid) || unopened.has(sid)) return;
   const account = (await db.get('meta', 'device')).account;
   const remote = await fetch();
   const head = canonicalString(remote.head);
@@ -2386,7 +2440,11 @@ async function acceptOffer(sid) {
     await keep(sid, o.records, o.head, {
       base: o.head, dirty: {}, epochs: JSON.parse(core.chainEpochs(o.head, JSON.stringify(o.epochs))),
     });
-    if (locks !== gen) throw new Error('locked'); // kept, and opened at the next unlock
+    if (locks !== gen) {
+      o.store.free();
+      status(`${o.name} was added and opens at the next unlock.`);
+      return;
+    }
     took({ store: o.store, records: o.records }, sid);
     status(`${o.name} was added. Choose it in the store list at the top.`);
   } catch (e) {
@@ -2682,6 +2740,7 @@ $('move-server').addEventListener('submit', async (ev) => {
   try {
     const reg = server(f.url.value.trim());
     if (reg.origin === new URL(cfg.url).origin) throw new SyncError('same_server');
+    if (unopened.size > 0) throw new SyncError('unopened'); // [CLI-15] 1: it would not reach the new server
     if (f.last.checked && !pw && !f.password.value) {
       status('Enter your rootcard password: deleting everything on the old server needs it.');
       return;
@@ -2769,6 +2828,7 @@ $('move-server').addEventListener('submit', async (ev) => {
 const MOVE_ERRORS = {
   same_server: 'that is the server this browser already syncs with',
   stale: 'the servers do not hold the same stores yet; try again after Sync now',
+  unopened: 'a store did not open on this device, so it cannot be moved; unlock again once it opens',
   not_held: 'the old server holds a store this browser does not have yet; add it first, or move without deleting',
   bad_url: 'the address must be https (or http on this computer)',
 };
@@ -2811,7 +2871,8 @@ $('enroll-approve').addEventListener('click', async () => {
     // half-way is carried into the rest at the next unlock or sync.
     const rest = openIds().filter((sid) => sid !== storeId);
     const head = store.commit(random);
-    await db.batch([...(head ? [['put', 'heads', storeId, head]] : []), ...await carryOps(rest, id)]);
+    // A store that did not open here is marked too, and gets the device when it opens ([CLI-15] 1).
+    await db.batch([...(head ? [['put', 'heads', storeId, head]] : []), ...await carryOps([...rest, ...unopened], id, storeId)]);
     for (const sid of rest) await catchUpHere(sid);
     renderStores();
     if (pw) {

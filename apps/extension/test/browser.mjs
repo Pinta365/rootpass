@@ -496,6 +496,23 @@ try {
         await b.evaluate(tabB, "(() => { const s = document.getElementById('store-select'); s.value = [...s.options].find((o) => o.textContent === 'Work').value; s.dispatchEvent(new Event('change')); })()");
         check('the other browser reads the new store', await listed(b, tabB) === 'Work login', await listed(b, tabB));
         await b.evaluate(tabB, "(() => { const s = document.getElementById('store-select'); s.value = [...s.options].find((o) => o.textContent === 'Personal').value; s.dispatchEvent(new Event('change')); })()");
+
+        // [CLI-15] 1: a store that does not open (here a head without this browser's entry) does not lock out the others; reject first, then
+        // the same store opens again once its head is whole.
+        const workId = await b.evaluate(tabB, "[...document.getElementById('store-select').options].find((o) => o.textContent === 'Work').value");
+        const whole = await b.evaluate(tabB, `import('./db.js').then(async (d) => { const h = await d.get('heads', '${workId}');
+          const o = JSON.parse(h); o.keys = []; // no entry for this browser
+          await d.put('heads', '${workId}', JSON.stringify(o)); return h; })`);
+        await b.evaluate(tabB, "document.getElementById('lock').click()");
+        await b.evaluate(tabB, "document.getElementById('unlock').requestSubmit()");
+        const partly = await b.waitFor(tabB, "!document.getElementById('open').hidden && document.getElementById('status').textContent", 30000);
+        const why = partly || await b.evaluate(tabB, "`open=${!document.getElementById('open').hidden} status=${document.getElementById('status').textContent}`");
+        check('a store that does not open is reported and the others open', /One store did not open/.test(partly ?? '') && await listed(b, tabB) === 'Example' && await b.evaluate(tabB, "document.getElementById('store-select').hidden"), why);
+        await b.evaluate(tabB, `import('./db.js').then((d) => d.put('heads', '${workId}', ${JSON.stringify('__WHOLE__')}))`.replace(JSON.stringify('__WHOLE__'), JSON.stringify(whole)));
+        await b.evaluate(tabB, "document.getElementById('lock').click()");
+        await b.evaluate(tabB, "document.getElementById('unlock').requestSubmit()");
+        await b.waitFor(tabB, "!document.getElementById('open').hidden && 'open'", 30000);
+        check('the store opens again once its head is whole', await names(b, tabB) === 'Personal,Work', await names(b, tabB));
       }
 
       // [SRV-16], review E5: a switch to direct is learnt from the server, a switch back to copy only offered; this

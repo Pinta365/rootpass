@@ -356,14 +356,18 @@ class Sync(private val db: Kv) {
     }
 
     /** Devices approved for every store that are not in this one yet ([CLI-15] 4). */
-    fun pendingCarries(storeId: String): List<String> {
-        val a = db.get("meta", "carry:$storeId")?.let(::JSONArray) ?: return emptyList()
-        return (0 until a.length()).map { a.getString(it) }
+    /** Device id → the store it was approved in. */
+    fun pendingCarries(storeId: String): Map<String, String> {
+        val o = db.get("meta", "carry:$storeId")?.let(::JSONObject) ?: return emptyMap()
+        return o.keyList().associateWith { o.getString(it) }
     }
 
-    /** The marks that bring an approved device into each store of `storeIds` ([CLI-15] 4), as batch operations. */
-    fun carryOps(storeIds: Collection<String>, device: String): List<Kv.Op> = storeIds.map {
-        Kv.Op("meta", "carry:$it", JSONArray((pendingCarries(it) + device).distinct()).toString())
+    /**
+     * The marks that bring device `device`, approved in store `from`, into each store of `storeIds` ([CLI-15] 4), as
+     * batch operations.
+     */
+    fun carryOps(storeIds: Collection<String>, device: String, from: String): List<Kv.Op> = storeIds.map {
+        Kv.Op("meta", "carry:$it", JSONObject(pendingCarries(it) + (device to from)).toString())
     }
 
     /** The marks that bring a new kit from store `from` into each store of `storeIds` ([CLI-15] 4), as batch operations. */
@@ -372,15 +376,15 @@ class Sync(private val db: Kv) {
     /**
      * [CLI-15] 4: a device change made for every store (a device approved or removed, a new kit) that did not reach
      * this one, because it ended half-way. It waits in `carry:`, `revoke:` or `kitfrom:<store>` and is made here: an
-     * approved device is carried over from `listing(id)`, an open store that lists it; a removal rotates the key; a new
-     * kit rotates the key and is carried over from `store(id)`, the store that got it first (its box is never kept in
-     * the clear, [HED-12]). Returns the store's new records, or null when nothing changed.
+     * approved device is carried over from `storeOf(from)`, the store it was approved in, and from no other (a store
+     * accepted by mistake cannot pass its devices on, AR-P7); a removal rotates the key; a new kit rotates the key and
+     * is carried over from `storeOf(id)`, the store that got it first (its box is never kept in the clear, [HED-12]).
+     * Returns the store's new records, or null when nothing changed.
      */
     fun catchUp(
         storeId: String,
         store: Store,
         records: Map<String, String>,
-        listing: (String) -> Store?,
         storeOf: (String) -> Store? = { null },
     ): MutableMap<String, String>? {
         val revoke = pendingRevocations(storeId)
@@ -388,15 +392,17 @@ class Sync(private val db: Kv) {
         var carried = false
         if (carry.isNotEmpty()) {
             val listed = JSONObject(store.body()).getJSONObject("devices")
-            for (id in carry) {
+            val left = mutableMapOf<String, String>()
+            for ((id, from) in carry) {
                 if (listed.has(id) || id in revoke) continue
-                val source = listing(id) ?: continue
+                val source = storeOf(from)
+                // Not open here now: carried at a later unlock or sync. Open and no longer listing it: removed there since.
+                if (source == null) left[id] = from
+                if (source == null || !JSONObject(source.body()).getJSONObject("devices").has(id)) continue
                 store.carryDevice(source, id)
                 carried = true
             }
-            // A device no open store lists yet stays marked and is carried at a later unlock or sync.
-            val left = carry.filter { id -> id !in revoke && !JSONObject(store.body()).getJSONObject("devices").has(id) }
-            val mark = if (left.isEmpty()) null else JSONArray(left).toString()
+            val mark = if (left.isEmpty()) null else JSONObject(left as Map<*, *>).toString()
             val head = store.commit()
             db.batch(listOfNotNull(head?.let { Kv.Op("heads", storeId, it) }, Kv.Op("meta", "carry:$storeId", mark)))
         }
@@ -406,7 +412,8 @@ class Sync(private val db: Kv) {
         val kitSource = kitFrom?.let(storeOf)
         fun kitOf(s: Store) = JSONObject(s.body()).optJSONObject("kit")?.optString("box")
         val kitHere = kitSource != null && kitOf(kitSource) != kitOf(store)
-        if (kitFrom != null && !kitHere) db.del("meta", "kitfrom:$storeId") // in place already, or nowhere to carry it from
+        // In place already: done. Its store not open here now: carried at a later unlock or sync.
+        if (kitSource != null && !kitHere) db.del("meta", "kitfrom:$storeId")
         if (gone.isEmpty() && !kitHere) return if (carried) records.toMutableMap() else null
         val rotated = rotate(store, gone, records)
         if (kitHere) store.carryKit(kitSource!!)

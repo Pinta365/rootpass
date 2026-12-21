@@ -160,11 +160,11 @@ export async function finishKit(storeId) {
 }
 
 /** The marks that bring an approved device into each store of `storeIds` ([CLI-15] 4), as batch operations. */
-export async function carryOps(storeIds, device) {
+export async function carryOps(storeIds, device, from) {
   const ops = [];
   for (const sid of storeIds) {
-    const pending = (await db.get('meta', `carry:${sid}`)) ?? [];
-    ops.push(['put', 'meta', `carry:${sid}`, [...new Set([...pending, device])]]);
+    const pending = (await db.get('meta', `carry:${sid}`)) ?? {};
+    ops.push(['put', 'meta', `carry:${sid}`, { ...pending, [device]: from }]);
   }
   return ops;
 }
@@ -177,29 +177,31 @@ export function kitFromOps(storeIds, from) {
 /**
  * [CLI-15] 4: a device change made for every store (a device approved or removed, a new kit) that did not reach this
  * one, because it ended half-way. It waits in `carry:`, `revoke:` or `kitfrom:<store>` and is made here: an approved
- * device is carried over from `stores.listing(id)`, an open store that lists it; a removal rotates the key; a new kit
+ * device is carried over from `stores.store(from)`, the store it was approved in, and from no other (a store accepted
+ * by mistake cannot pass its devices on, AR-P7); a removal rotates the key; a new kit
  * rotates the key and is carried over from `stores.store(id)`, the store that got it first (its box is never kept in
  * the clear, [HED-12]). Returns the store's new records, or undefined when nothing changed.
  */
 export async function catchUp({ store, storeId, records }, stores, now) {
   const revoke = (await db.get('meta', `revoke:${storeId}`)) ?? [];
-  const carry = (await db.get('meta', `carry:${storeId}`)) ?? [];
+  const carry = Object.entries((await db.get('meta', `carry:${storeId}`)) ?? {});
   let carried = false;
   if (carry.length > 0) {
     const listed = JSON.parse(store.body()).devices;
-    for (const id of carry) {
-      const source = listed[id] || revoke.includes(id) ? undefined : stores.listing(id);
-      if (!source) continue;
+    const left = {};
+    for (const [id, from] of carry) {
+      if (listed[id] || revoke.includes(id)) continue;
+      const source = stores.store(from);
+      // Not open here now: carried at a later unlock or sync. Open and no longer listing it: removed there since.
+      if (!source) left[id] = from;
+      if (!source || !JSON.parse(source.body()).devices[id]) continue;
       store.carryDevice(source, id, random);
       carried = true;
     }
-    // A device no open store lists yet stays marked and is carried at a later unlock or sync.
-    const listedNow = JSON.parse(store.body()).devices;
-    const left = carry.filter((id) => !revoke.includes(id) && !listedNow[id]);
     const head = store.commit(random);
     await db.batch([
       ...(head ? [['put', 'heads', storeId, head]] : []),
-      left.length > 0 ? ['put', 'meta', `carry:${storeId}`, left] : ['del', 'meta', `carry:${storeId}`],
+      Object.keys(left).length > 0 ? ['put', 'meta', `carry:${storeId}`, left] : ['del', 'meta', `carry:${storeId}`],
     ]);
   }
   const devices = JSON.parse(store.body()).devices;
@@ -207,7 +209,8 @@ export async function catchUp({ store, storeId, records }, stores, now) {
   const kitFrom = await db.get('meta', `kitfrom:${storeId}`);
   const kitSource = kitFrom && stores.store(kitFrom);
   const kitHere = kitSource && JSON.parse(kitSource.body()).kit?.box !== JSON.parse(store.body()).kit?.box;
-  if (kitFrom && !kitHere) await db.del('meta', `kitfrom:${storeId}`); // in place already, or nowhere to carry it from
+  // In place already: done. Its store not open here now: carried at a later unlock or sync.
+  if (kitSource && !kitHere) await db.del('meta', `kitfrom:${storeId}`);
   if (gone.length === 0 && !kitHere) return carried ? records : undefined;
   const rotated = rotateStore(store, gone, records);
   if (kitHere) store.carryKit(kitSource, random);

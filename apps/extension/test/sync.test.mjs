@@ -482,11 +482,17 @@ async function twoStores() {
 
 const devicesOf = (s) => Object.keys(JSON.parse(s.body()).devices);
 
-test('[CLI-15] an approval that ended half-way is carried into the other store, and only once', async () => {
+const from = (store) => {
+  const id = JSON.parse(store.head()).store;
+  return { id, stores: { store: (x) => (x === id ? store : undefined) } };
+};
+
+test('[CLI-15] an approval that ended half-way is carried from the store it was made in, and only once', async () => {
   const { device, phone, first, ctx, phoneId } = await twoStores();
-  assert.equal(await catchUp(ctx, { listing: () => first }, now), undefined, 'nothing is pending');
-  await db.batch(await carryOps([ctx.storeId], phoneId));
-  const recs = await catchUp(ctx, { listing: (id) => (devicesOf(first).includes(id) ? first : undefined) }, now);
+  const src = from(first);
+  assert.equal(await catchUp(ctx, src.stores, now), undefined, 'nothing is pending');
+  await db.batch(await carryOps([ctx.storeId], phoneId, src.id));
+  const recs = await catchUp(ctx, src.stores, now);
   assert.equal(recs, ctx.records);
   assert.ok(devicesOf(ctx.store).includes(phoneId));
   assert.equal(await db.get('meta', `carry:${ctx.storeId}`), undefined);
@@ -494,21 +500,35 @@ test('[CLI-15] an approval that ended half-way is carried into the other store, 
   const onPhone = rp.Store.open(await db.get('heads', ctx.storeId), phone);
   onPhone.free();
   assert.deepEqual(passwords(await unlock(device)), ['pw-work']);
-  assert.equal(await catchUp(ctx, { listing: () => first }, now), undefined, 'the mark is gone');
+  assert.equal(await catchUp(ctx, src.stores, now), undefined, 'the mark is gone');
 });
 
-test('[CLI-15] a device no open store lists yet stays marked until it can be carried', async () => {
-  const { ctx, phoneId } = await twoStores();
-  await db.batch(await carryOps([ctx.storeId], phoneId));
-  assert.equal(await catchUp(ctx, { listing: () => undefined }, now), undefined);
-  assert.deepEqual(await db.get('meta', `carry:${ctx.storeId}`), [phoneId]);
+test('[CLI-15] an approval is not carried from a store other than the one it was made in (AR-P7)', async () => {
+  const { account, device, first, ctx, phoneId } = await twoStores();
+  // The mark names a store that does not list the phone; `first`, which does, is not asked.
+  const other = rp.Store.create(account, 'Other', device, 'Laptop', false, new Uint8Array(), now, random);
+  const src = from(other);
+  await db.batch(await carryOps([ctx.storeId], phoneId, src.id));
+  const stores = { store: (x) => (x === src.id ? other : first) };
+  assert.equal(await catchUp(ctx, stores, now), undefined);
+  assert.ok(!devicesOf(ctx.store).includes(phoneId));
+  assert.equal(await db.get('meta', `carry:${ctx.storeId}`), undefined, 'removed there since: dropped');
+});
+
+test('[CLI-15] an approval whose store is not open stays marked until it can be carried', async () => {
+  const { first, ctx, phoneId } = await twoStores();
+  const src = from(first);
+  await db.batch(await carryOps([ctx.storeId], phoneId, src.id));
+  assert.equal(await catchUp(ctx, { store: () => undefined }, now), undefined);
+  assert.deepEqual(await db.get('meta', `carry:${ctx.storeId}`), { [phoneId]: src.id });
 });
 
 test('[CLI-15] a device removed meanwhile is not carried into the other store', async () => {
   const { first, ctx, phoneId } = await twoStores();
-  await db.batch(await carryOps([ctx.storeId], phoneId));
+  const src = from(first);
+  await db.batch(await carryOps([ctx.storeId], phoneId, src.id));
   await db.put('meta', `revoke:${ctx.storeId}`, [phoneId]);
-  assert.equal(await catchUp(ctx, { listing: () => first }, now), undefined);
+  assert.equal(await catchUp(ctx, src.stores, now), undefined);
   assert.ok(!devicesOf(ctx.store).includes(phoneId));
   assert.equal(await db.get('meta', `carry:${ctx.storeId}`), undefined);
 });
@@ -518,12 +538,12 @@ test('[CLI-15] a removal that ended half-way rotates the other store, and only o
   ctx.store.carryDevice(first, phoneId, random);
   await db.put('heads', ctx.storeId, ctx.store.commit(random));
   await db.put('meta', `revoke:${ctx.storeId}`, [phoneId]);
-  const recs = await catchUp(ctx, { listing: () => undefined }, now);
+  const recs = await catchUp(ctx, { store: () => undefined }, now);
   assert.equal(recs.size, 1);
   assert.ok(!devicesOf(ctx.store).includes(phoneId));
   assert.equal(JSON.parse(await db.get('heads', ctx.storeId)).epoch, 2);
   assert.deepEqual(passwords(await unlock(device)), ['pw-work']);
-  assert.equal(await catchUp({ ...ctx, records: recs }, { listing: () => undefined }, now), undefined, 'no second rotation');
+  assert.equal(await catchUp({ ...ctx, records: recs }, { store: () => undefined }, now), undefined, 'no second rotation');
 });
 
 test('[CLI-15] [HED-12] a new kit that ended half-way is carried from the first store, and only once', async () => {
@@ -533,7 +553,7 @@ test('[CLI-15] [HED-12] a new kit that ended half-way is carried from the first 
   first.commit(random);
   const firstId = JSON.parse(first.head()).store;
   await db.batch(kitFromOps([ctx.storeId], firstId));
-  const stores = { listing: () => undefined, store: (x) => (x === firstId ? first : undefined) };
+  const stores = { store: (x) => (x === firstId ? first : undefined) };
   const recs = await catchUp(ctx, stores, now);
   assert.ok(recs);
   assert.equal(JSON.parse(await db.get('heads', ctx.storeId)).epoch, 2);
@@ -544,10 +564,10 @@ test('[CLI-15] [HED-12] a new kit that ended half-way is carried from the first 
   assert.equal(await db.get('meta', `kit:${ctx.storeId}`), true);
   assert.deepEqual(passwords(await unlock(device)), ['pw-work']);
   assert.equal(await catchUp({ ...ctx, records: recs }, stores, now), undefined, 'no second rotation');
-  // Reject: with the first store not open, nothing is carried and the mark goes.
-  await db.batch(kitFromOps([ctx.storeId], 'gone'));
+  // Reject: with the first store not open here, nothing is carried, and the mark stays for when it opens.
+  await db.batch(kitFromOps([ctx.storeId], 'elsewhere'));
   assert.equal(await catchUp({ ...ctx, records: recs }, stores, now), undefined);
-  assert.equal(await db.get('meta', `kitfrom:${ctx.storeId}`), undefined);
+  assert.equal(await db.get('meta', `kitfrom:${ctx.storeId}`), 'elsewhere');
 });
 
 test('[CLI-15] a store the server refuses over its quota does not stop the others; another error does', async () => {

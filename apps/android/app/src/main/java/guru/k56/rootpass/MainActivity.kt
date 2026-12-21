@@ -602,6 +602,8 @@ private fun OfferCard(o: Vault.Offer) {
                     scope.launch {
                         Vault.status = try {
                             "${Vault.acceptOffer(o.store)} was added. Choose it in the store list at the top."
+                        } catch (_: Vault.AddedLocked) {
+                            "${o.name} was added and opens at the next unlock."
                         } catch (e: Exception) {
                             "Could not add the store: ${friendly(e)}"
                         }
@@ -1493,6 +1495,7 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
                                     error = "Could not move: " + when (e.code()) {
                                         "same_server" -> "that is the server this phone already syncs with."
                                         "stale" -> "the servers do not hold the same stores yet. Sync now and try again."
+                                        "unopened" -> "a store did not open on this phone, so it cannot be moved. Unlock again once it opens."
                                         else -> friendly(e)
                                     } + " Sync stays with $host."
                                 }
@@ -1707,6 +1710,8 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
                         newStore = ""
                         storeRename = null
                         status = "Store ${n.trim()} added. New items go to the store chosen at the top."
+                    } catch (_: Vault.AddedLocked) {
+                        Vault.status = "Store ${n.trim()} was added and opens at the next unlock."
                     } catch (e: Exception) {
                         error = "Could not add the store: ${if (e is Items.Invalid) e.code() else friendly(e)}"
                     }

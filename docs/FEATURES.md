@@ -66,15 +66,16 @@ Legend: ✓ done · `#n` missing, tracked in that issue · n/a not relevant, wit
 | Feature | Rules | Extension | Android |
 |---|---|---|---|
 | Every store opened at unlock; one shown at a time, chosen in a selector at the top that appears with a second store | [CLI-15] | ✓ | ✓ |
+| A store that does not open does not lock out the others or stop autofill; it is reported and left as saved, and a password change or a move waits | [CLI-15] | ✓ | ✓ |
 | Settings and Lock in a menu behind a gear, beside the store selector | | ✓ | ✓ |
-| Add a store: every device and the kit carried over; it is selected once made | [CLI-15] | ✓ | ✓ |
+| Add a store: the devices every store lists and the kit carried over; it is selected once made | [CLI-15] | ✓ | ✓ |
 | Rename the selected store | [CLI-15] | ✓ | ✓ |
 | New items, folders and imports go to the selected store; restoring from an export file applies to it | [CLI-15], [EXP-6] | ✓ | ✓ |
 | Autofill and Save login use every open store; a new login goes to the selected store | [CLI-15], [CLI-11] | ✓ | ✓ |
 | Unencrypted export and the export file cover every store | [CLI-15], [EXP-1], [EXP-3] | ✓ | ✓ |
 | A store made on another device is offered with its name and creator, and kept only when the user adds it | [CLI-15], [HED-12] | ✓ | ✓ |
 | Every store synced; a store the server refuses over its quota does not stop the others, and the sync state says how many were not synced | [CLI-15], [SRV-10] | ✓ | ✓ |
-| Device approval, removal and a new kit reach every store; one that ends half-way is finished at the next unlock or sync | [CLI-15] | ✓ | ✓ |
+| Device approval, removal and a new kit reach every store; one that ends half-way is finished at the next unlock or sync, an approval only from the store it was made in | [CLI-15] | ✓ | ✓ |
 | The device list shows every device of the identity, from every store | [CLI-15] | ✓ | ✓ |
 
 ## One-time codes

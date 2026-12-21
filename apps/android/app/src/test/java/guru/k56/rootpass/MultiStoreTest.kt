@@ -135,37 +135,52 @@ class MultiStoreTest {
     private fun devicesOf(s: Store) = JSONObject(s.body()).getJSONObject("devices").keyList()
     private val bId get() = b64(b.id())
 
+    private fun idOf(s: Store) = JSONObject(s.head()).getString("store")
+    private fun only(s: Store) = { id: String -> s.takeIf { id == idOf(it) } }
+
     @Test
-    fun anApprovalThatEndedHalfWayIsCarriedIntoTheOtherStoreOnce() {
+    fun anApprovalThatEndedHalfWayIsCarriedFromTheStoreItWasMadeInOnce() {
         val h = half()
         val sync = Sync(h.kv)
-        assertNull(sync.catchUp(h.sid, h.second, h.records, listing = { h.first }))
-        h.kv.batch(sync.carryOps(listOf(h.sid), bId))
-        assertEquals(h.records, sync.catchUp(h.sid, h.second, h.records, listing = { id -> h.first.takeIf { id in devicesOf(it) } }))
+        assertNull(sync.catchUp(h.sid, h.second, h.records, only(h.first)))
+        h.kv.batch(sync.carryOps(listOf(h.sid), bId, idOf(h.first)))
+        assertEquals(h.records, sync.catchUp(h.sid, h.second, h.records, only(h.first)))
         assertTrue(bId in devicesOf(h.second))
         assertNull(h.kv.get("meta", "carry:${h.sid}"))
         // Kept: B opens the saved head and reads the item.
         val onB = Store.open(h.kv.get("heads", h.sid)!!, b)
         assertEquals("Work login", Items.title(JSONObject(onB.read(h.records.values.first()))))
-        assertNull(sync.catchUp(h.sid, h.second, h.records, listing = { h.first }))
+        assertNull(sync.catchUp(h.sid, h.second, h.records, only(h.first)))
     }
 
     @Test
-    fun aDeviceNoOpenStoreListsYetStaysMarked() {
+    fun anApprovalIsNotCarriedFromAnotherStoreThanTheOneItWasMadeIn() {
         val h = half()
         val sync = Sync(h.kv)
-        h.kv.batch(sync.carryOps(listOf(h.sid), bId))
-        assertNull(sync.catchUp(h.sid, h.second, h.records, listing = { null }))
-        assertEquals(listOf(bId), sync.pendingCarries(h.sid))
+        // The mark names a store that does not list B; the first store, which does, is not asked (AR-P7).
+        val other = Store.create(account, "Other", a, "A", false, ByteArray(0), now())
+        h.kv.batch(sync.carryOps(listOf(h.sid), bId, idOf(other)))
+        assertNull(sync.catchUp(h.sid, h.second, h.records) { id -> if (id == idOf(other)) other else h.first })
+        assertTrue(bId !in devicesOf(h.second))
+        assertNull(h.kv.get("meta", "carry:${h.sid}"))
+    }
+
+    @Test
+    fun anApprovalWhoseStoreIsNotOpenStaysMarked() {
+        val h = half()
+        val sync = Sync(h.kv)
+        h.kv.batch(sync.carryOps(listOf(h.sid), bId, idOf(h.first)))
+        assertNull(sync.catchUp(h.sid, h.second, h.records) { null })
+        assertEquals(mapOf(bId to idOf(h.first)), sync.pendingCarries(h.sid))
     }
 
     @Test
     fun aDeviceRemovedMeanwhileIsNotCarried() {
         val h = half()
         val sync = Sync(h.kv)
-        h.kv.batch(sync.carryOps(listOf(h.sid), bId))
+        h.kv.batch(sync.carryOps(listOf(h.sid), bId, idOf(h.first)))
         sync.addRevocation(h.sid, bId)
-        assertNull(sync.catchUp(h.sid, h.second, h.records, listing = { h.first }))
+        assertNull(sync.catchUp(h.sid, h.second, h.records, only(h.first)))
         assertTrue(bId !in devicesOf(h.second))
         assertNull(h.kv.get("meta", "carry:${h.sid}"))
     }
@@ -177,12 +192,12 @@ class MultiStoreTest {
         h.second.carryDevice(h.first, bId)
         h.kv.put("heads", h.sid, h.second.commit()!!)
         sync.addRevocation(h.sid, bId)
-        val recs = sync.catchUp(h.sid, h.second, h.records, listing = { null })
+        val recs = sync.catchUp(h.sid, h.second, h.records)
         assertNotNull(recs)
         assertTrue(bId !in devicesOf(h.second))
         assertEquals(2L, JSONObject(h.kv.get("heads", h.sid)!!).getLong("epoch"))
         assertEquals("Work login", Items.title(JSONObject(h.second.read(recs!!.values.first()))))
-        assertNull(sync.catchUp(h.sid, h.second, recs, listing = { null }))
+        assertNull(sync.catchUp(h.sid, h.second, recs))
     }
 
     @Test
@@ -195,18 +210,18 @@ class MultiStoreTest {
         val firstId = JSONObject(h.first.head()).getString("store")
         h.kv.batch(sync.kitFromOps(listOf(h.sid), firstId))
         val storeOf = { id: String -> h.first.takeIf { id == firstId } }
-        val recs = sync.catchUp(h.sid, h.second, h.records, { null }, storeOf)
+        val recs = sync.catchUp(h.sid, h.second, h.records, storeOf)
         assertNotNull(recs)
         assertEquals(2L, JSONObject(h.kv.get("heads", h.sid)!!).getLong("epoch"))
         Store.openWithKit(h.kv.get("heads", h.sid)!!, kit, r, account)
         // Only the marks are kept: the pending kit for the next sync, and no box in the clear ([HED-12]).
         assertNull(h.kv.get("meta", "kitfrom:${h.sid}"))
         assertEquals("1", h.kv.get("meta", "kit:${h.sid}"))
-        assertNull(sync.catchUp(h.sid, h.second, recs!!, { null }, storeOf))
-        // Reject: with the first store not open, nothing is carried and the mark goes.
-        h.kv.batch(sync.kitFromOps(listOf(h.sid), "gone"))
-        assertNull(sync.catchUp(h.sid, h.second, recs, { null }, storeOf))
-        assertNull(h.kv.get("meta", "kitfrom:${h.sid}"))
+        assertNull(sync.catchUp(h.sid, h.second, recs!!, storeOf))
+        // Reject: with the first store not open here, nothing is carried, and the mark stays for when it opens.
+        h.kv.batch(sync.kitFromOps(listOf(h.sid), "elsewhere"))
+        assertNull(sync.catchUp(h.sid, h.second, recs, storeOf))
+        assertEquals("elsewhere", h.kv.get("meta", "kitfrom:${h.sid}"))
     }
 
     @Test
