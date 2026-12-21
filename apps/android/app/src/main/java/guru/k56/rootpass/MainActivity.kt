@@ -172,12 +172,22 @@ private fun SetupScreen(activity: MainActivity, done: () -> Unit) {
             finished != null -> {
                 SectionCard("Done") {
                     Text(finished!!)
+                    // Filling in apps needs Rootpass as the system's autofill service ([CLI-9]); offer it once here.
+                    val afm = activity.getSystemService(AutofillManager::class.java)
+                    if (afm?.hasEnabledAutofillServices() != true) {
+                        Text("To fill logins in apps and browsers, choose Rootpass as the autofill service.",
+                            modifier = Modifier.padding(top = 8.dp))
+                        OutlinedButton(onClick = {
+                            activity.startActivity(Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, Uri.fromParts("package", activity.packageName, null)))
+                        }, modifier = Modifier.fillMaxWidth()) { Text("Turn on autofill") }
+                    }
                     PrimaryButton("Open Rootpass", done)
                 }
             }
             code != null -> {
                 SectionCard("Approve on your other device") {
-                    Text("On a device that already has Rootpass, open Settings → Add a device, then scan this QR code or type the code under it:")
+                    Text("On a device that already has Rootpass, turn on sync with the same server if it is off. Then open Add a device " +
+                        "(in the app under Settings, in the browser under Settings → Sync) and scan this QR code or type the code under it:")
                     QrCode(code!!, Modifier.padding(top = 12.dp).align(Alignment.CenterHorizontally))
                     Text(
                         code!!,
@@ -193,7 +203,7 @@ private fun SetupScreen(activity: MainActivity, done: () -> Unit) {
             k != null -> KitConfirm(k) {
                 Setup(Vault.db).finish(k)
                 kitStep = null
-                finished = "Rootpass is set up."
+                finished = "Rootpass is set up. Your passwords are only on this phone for now: to use them on another device, turn on sync under Settings → Sync."
             }
             else -> {
                 SectionCard("What do you want to do?") {
@@ -1522,6 +1532,10 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
         }
 
         SectionCard("Devices") {
+            if (!registered) {
+                Text("To add another device, turn on sync above first.", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
+            }
             for (d in Vault.devices) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {

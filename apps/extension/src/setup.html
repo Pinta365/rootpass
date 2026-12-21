@@ -4,39 +4,42 @@
 <link rel="stylesheet" href="style.css">
 <main>
   <header class="brand"><img src="../icons/icon-48.png" alt=""><h1>Set up rootpass</h1></header>
+  <p id="already" class="warn" hidden>rootpass is already set up in this browser. Open it from the toolbar button.</p>
   <form id="signin">
     <fieldset>
-      <legend>Half of the key comes from</legend>
+      <legend>What do you want to do?</legend>
+      <label><input name="mode" type="radio" value="new" checked> Start a new rootpass
+        <span class="sub">(first device; you get an emergency kit to write down)</span></label>
+      <label><input name="mode" type="radio" value="join"> Add this browser to my rootpass on another device</label>
+      <label><input name="mode" type="radio" value="recover"> Recover with my emergency kit (every device is lost)</label>
+    </fieldset>
+    <fieldset>
+      <legend id="s1-legend">What opens it, together with this browser?</legend>
       <label><input name="s1" type="radio" value="rootcard" checked> My rootcard identity (recommended)</label>
       <label><input name="s1" type="radio" value="password"> A master password, without rootcard</label>
-      <p class="sub">This is chosen once, for a new rootpass, and cannot be changed later. Further devices use what the
-        first one chose.</p>
+      <p id="s1-fixed" class="sub">This is chosen once, for a new rootpass, and cannot be changed later. Further devices
+        use what the first one chose.</p>
     </fieldset>
     <div id="s1-rootcard">
       <p>Sign in with your rootcard identity. The password is used here only, to read rootpass's half of the key
         from your rootcard vault.</p>
-      <label>rootcard host <input name="base" type="url" required placeholder="https://id.example.com"></label>
-      <label>Handle <input name="handle" required placeholder="Astra#3F9C"></label>
+      <label>Handle <input name="handle" required placeholder="Name#ABCD" autocomplete="username" spellcheck="false"></label>
       <label>rootcard password <input name="password" type="password" required autocomplete="current-password"></label>
+      <label>rootcard host (where your rootcard account lives) <input name="base" type="url" required value="https://rootcard.org"></label>
     </div>
     <div id="s1-password" hidden>
       <p class="warn">Nobody can reset a master password, and it cannot be changed later. If you forget it and lose
         your devices, your stores are gone, emergency kit or not. Use a passphrase of several words. The master password
         and the emergency kit together open everything, so they must never be kept in the same place.</p>
-      <label id="account-row" hidden>Account id of your rootpass (shown on a device that has it, under Sync, and printed
-        on your emergency kit) <input name="account" autocomplete="off" spellcheck="false" placeholder="U…"></label>
+      <label id="account-row" hidden>Account id of your rootpass (printed on your emergency kit, and shown on a device
+        that has it, under Settings) <input name="account" autocomplete="off" spellcheck="false" placeholder="U…"></label>
       <label>Master password (at least 12 characters) <input name="master" type="password" minlength="12" autocomplete="new-password"></label>
       <label id="confirm-row">Master password again <input name="confirm" type="password" autocomplete="new-password"></label>
     </div>
+    <label id="kit-row" hidden>Emergency kit <input name="kit" autocomplete="off" spellcheck="false" placeholder="RP1-…"></label>
+    <label id="file-row" hidden>Export file (instead of the server) <input name="file" type="file" accept=".json,application/json"></label>
+    <label id="server-row" hidden>Sync server (the one your other devices use) <input name="server" type="url" value="https://pass.56k.guru"></label>
     <label>Name of this device <input name="label" required value="Browser"></label>
-    <fieldset>
-      <label><input name="mode" type="radio" value="new" checked> Start a new rootpass</label>
-      <label><input name="mode" type="radio" value="join"> Add this browser to my rootpass on another device</label>
-      <label><input name="mode" type="radio" value="recover"> Recover with my emergency kit (every device is lost)</label>
-      <label id="kit-row" hidden>Emergency kit <input name="kit" autocomplete="off" spellcheck="false" placeholder="RP1-…"></label>
-      <label id="file-row" hidden>Export file (instead of the server) <input name="file" type="file" accept=".json,application/json"></label>
-      <label id="server-row" hidden>Sync server <input name="server" type="url" value="https://pass.56k.guru"></label>
-    </fieldset>
     <label><input name="strict" type="checkbox"> Strict mode: ask for the <span id="strict-name">rootcard password</span> at every unlock</label>
     <button>Continue</button>
   </form>
@@ -58,12 +61,18 @@
   </section>
   <section id="join" hidden>
     <h2>Approve this browser</h2>
-    <p>On a device where rootpass is unlocked, open Sync, choose Add a device and type this code, or scan it with the
-      Android app:</p>
+    <p>On a device where rootpass is unlocked, turn on sync with the same server if it is off. Then open Add a device
+      (in a browser under Settings → Sync, in the Android app under Settings) and type this code, or scan it with the
+      app:</p>
     <pre id="join-code"></pre>
     <div id="join-qr"></div>
     <p class="sub">The code works once and for 10 minutes. Type it only on your own device and let nobody else see it.
       Keep this page open.</p>
+  </section>
+  <section id="done" hidden>
+    <p id="done-local">Your passwords are only in this browser for now. To use them on another device, turn on sync
+      under Settings → Sync.</p>
+    <button type="button" id="open" class="primary">Open rootpass</button>
   </section>
   <p id="status" role="status"></p>
 </main>

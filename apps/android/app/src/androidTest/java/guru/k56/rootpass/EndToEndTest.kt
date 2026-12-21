@@ -165,7 +165,7 @@ class EndToEndTest {
             field(label).performTextReplacement(groups[i - 1])
         }
         button("I wrote it down").performScrollTo().performClick()
-        waitFor("Rootpass is set up.", 60_000)
+        waitFor("Rootpass is set up.", 60_000, substring = true)
         button("Open Rootpass").performClick()
 
         // Unlock with the Keystore prompt ([UNL-1]).

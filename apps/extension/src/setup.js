@@ -1,5 +1,5 @@
 import { loadCore, random } from './core.js';
-import { ERROR } from './ui.js';
+import { ERROR, openVault } from './ui.js';
 import { signIn } from './rootcard-client.js';
 import { setUpDevice } from './device.js';
 import { PRF_HELP } from './prf.js';
@@ -38,9 +38,38 @@ function arrange() {
   $('account-row').hidden = mode === 'new';
   el.account.required = password && mode !== 'new';
   $('strict-name').textContent = password ? 'master password' : 'rootcard password';
+  $('s1-legend').textContent = mode === 'new' ? 'What opens it, together with this browser?' : 'What opens that rootpass?';
+  $('s1-fixed').hidden = mode !== 'new';
 }
 for (const r of document.querySelectorAll('input[name=mode], input[name=s1]')) r.addEventListener('change', arrange);
 arrange();
+
+// A name the user recognizes in the device list ("Chrome on Windows"), where the browser tells it.
+{
+  const ua = navigator.userAgentData;
+  const brand = ua?.brands?.map((b) => b.brand).find((b) => /^(Google Chrome|Microsoft Edge|Chromium|Brave|Opera)$/.test(b));
+  if (brand) $('signin').label.value = `${brand.replace(/^(Google|Microsoft) /, '')}${ua.platform ? ` on ${ua.platform}` : ''}`;
+}
+
+// A browser that holds a store is set up: this page never replaces it. One without a store may hold what an earlier,
+// unfinished setup left (a device without a store, a sync server, a kit auth key): a new attempt forgets that first.
+if ((await db.all('heads')).length > 0) {
+  $('signin').hidden = true;
+  $('already').hidden = false;
+}
+async function startOver() {
+  if ((await db.all('heads')).length > 0) throw new Error('rootpass is already set up in this browser.');
+  await db.batch((await Promise.all(['meta', 'records', 'epochs'].map(async (t) => (await db.keys(t)).map((k) => ['del', t, k])))).flat());
+}
+
+/** The last step of every way through: the message, and the vault one click away. */
+function finished(message, local = false) {
+  $('signin').hidden = true;
+  $('done-local').hidden = !local;
+  $('done').hidden = false;
+  status(message);
+}
+$('open').addEventListener('click', () => openVault().then(() => window.close()));
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -268,7 +297,7 @@ function showKit(core, { account, kit, kitBox, device, label, text, check }) {
     device.free();
     $('kit-code').textContent = '';
     $('kit').hidden = true;
-    status('rootpass is set up. Open it from the toolbar.');
+    finished('rootpass is set up.', true);
   }, { once: false });
 }
 
@@ -333,8 +362,7 @@ async function setUpWithPassword(core, form, f) {
       device.free();
       if (n === 0) throw new Error('No store in that copy opens with this kit and master password.');
       const rest = other ? ` ${other} other store${other === 1 ? ' does' : 's do'} not open with this kit.` : '';
-      status(`Recovered ${n} store${n === 1 ? '' : 's'}.${rest} Open rootpass and remove the lost devices under Devices.`);
-      $('signin').hidden = true;
+      finished(`Recovered ${n} store${n === 1 ? '' : 's'}.${rest} Open rootpass and remove the lost devices under Settings → Devices.`);
       return;
     }
 
@@ -345,7 +373,7 @@ async function setUpWithPassword(core, form, f) {
       const n = await join(core, api, device, account, meta.label, true);
       await api.logout();
       device.free();
-      status(`rootpass is set up with ${n} store${n === 1 ? '' : 's'}. Open it from the toolbar.`);
+      finished(`rootpass is set up with ${n} store${n === 1 ? '' : 's'}.`);
       return;
     }
 
@@ -379,6 +407,12 @@ $('signin').addEventListener('submit', async (ev) => {
   const core = await loadCore();
   let session;
   let r;
+  try {
+    await startOver();
+  } catch (e) {
+    status(`Setup failed: ${e.message}`);
+    return;
+  }
   if (f.get('s1') === 'password') return setUpWithPassword(core, ev.target, f);
   try {
     status('Signing in to rootcard (this takes a few seconds)…');
@@ -436,8 +470,7 @@ $('signin').addEventListener('submit', async (ev) => {
       device.free();
       if (n === 0) throw new Error('No store in that copy opens with this kit.');
       const rest = other ? ` ${other} other store${other === 1 ? ' does' : 's do'} not open with this kit.` : '';
-      status(`Recovered ${n} store${n === 1 ? '' : 's'}.${rest} Open rootpass and remove the lost devices under Devices.`);
-      $('signin').hidden = true;
+      finished(`Recovered ${n} store${n === 1 ? '' : 's'}.${rest} Open rootpass and remove the lost devices under Settings → Devices.`);
       return;
     }
 
@@ -451,7 +484,7 @@ $('signin').addEventListener('submit', async (ev) => {
       const n = await join(core, api, device, meta.account, meta.label);
       await api.logout();
       device.free();
-      status(`rootpass is set up with ${n} store${n === 1 ? '' : 's'}. Open it from the toolbar.`);
+      finished(`rootpass is set up with ${n} store${n === 1 ? '' : 's'}.`);
       return;
     }
 

@@ -295,6 +295,12 @@ try {
     // [PW-4]: nothing on the device tests a guess of the password without the passkey.
     const meta = await a.evaluate(tabA, "import('./db.js').then((d) => d.get('meta', 'device'))");
     check('a password identity stores no pin of R', meta && !('pin' in meta) && meta.account === account, JSON.stringify(Object.keys(meta ?? {})));
+    check('setup ends with a button that opens the vault', await a.evaluate(tabA, "!document.getElementById('done').hidden && !document.getElementById('open').hidden"), '');
+    // A browser that holds a store is never set up again from the setup page.
+    await a.send('Page.navigate', { url: `chrome-extension://${idA}/src/setup.html` }, tabA);
+    await sleep(1000);
+    const setUpAgain = await a.evaluate(tabA, "!document.getElementById('already').hidden && document.getElementById('signin').hidden");
+    check('the setup page refuses a browser that is set up', setUpAgain === true, String(setUpAgain));
 
     await a.send('Page.navigate', { url: `chrome-extension://${idA}/src/vault.html` }, tabA);
     await sleep(1500);
@@ -619,7 +625,9 @@ try {
         hasUserVerification: true, isUserVerified: true, hasPrf: true, automaticPresenceSimulation: true,
       },
     }, tab);
-    await evaluate(tab, `(() => { const f = document.getElementById('signin');
+    const named = await evaluate(tab, "document.getElementById('signin').label.value");
+    check('the device name defaults to the browser and its system', / on /.test(named ?? ''), named);
+    await evaluate(tab, `(() => { const f = document.getElementById('signin'); f.label.value = 'Browser';
       f.base.value = ${JSON.stringify(host)}; f.handle.value = ${JSON.stringify(handle)};
       f.password.value = ${JSON.stringify(password)}; f.requestSubmit(); })()`);
     const kit = await waitFor(tab, "document.getElementById('kit').hidden ? '' : document.getElementById('kit-code').textContent", 60000);
