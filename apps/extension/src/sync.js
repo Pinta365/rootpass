@@ -235,30 +235,27 @@ export async function pendingMarks(storeIds) {
 }
 
 /**
- * [CLI-15] 5: bring a store found at the server or a peer in line with the open stores before it is kept. The devices
- * that every open store lists (`shared`) are carried in from `ref`, the selected store; any other device is removed
- * with a rotation (a store made on a device that had not yet learned of a removal, or a store accepted by mistake,
- * AR-P7); and an older kit is replaced by the kit of `ref`, also with a rotation ([KIT-4]). A newer kit there is left
- * as it is: an accepted store never passes anything on to the others. Returns `{ records, kit }`, the store's records
- * after the change and whether its kit was replaced, or undefined when nothing changed.
+ * [CLI-15] 5: bring a store found at the server or a peer in line with the open stores before it is kept. `ref` is the
+ * selected store and `shared` the devices that every open store lists. Any device that is not in `shared`, or that the
+ * store lists with other keys than `ref` does, is removed; the devices it lacks are carried in from `ref`; an older kit
+ * is replaced by the kit of `ref` ([KIT-4]). The store always gets a new key, unless it just got one here (`rekeyed`):
+ * whoever made it knows the old one, whatever devices it lists (AR-P7). Returns `{ records, kit }`, the store's records
+ * after the change and whether its kit was replaced. → `newer_kit`, before anything changes, when the store has a kit
+ * that is not older than, and not the same as, the one of `ref`, or `ref` has none
  */
-export function align(store, records, ref, shared) {
+export function align(store, records, ref, shared, { rekeyed = false } = {}) {
   const body = JSON.parse(store.body());
-  const refKit = JSON.parse(ref.body()).kit;
-  let carried = false;
-  for (const id of shared) {
-    if (body.devices[id]) continue;
-    store.carryDevice(ref, id, random);
-    carried = true;
-  }
-  const extra = Object.keys(body.devices).filter((id) => !shared.includes(id));
-  const kit = body.kit;
-  const olderKit = Boolean(refKit) && refKit.box !== kit?.box && (!kit || kit.added <= refKit.added);
-  if (extra.length === 0 && !olderKit) return carried ? { records, kit: false } : undefined;
-  if (carried) store.commit(random); // a rotation starts from a committed body
-  const rotated = rotateStore(store, extra, records);
-  if (olderKit) store.carryKit(ref, random);
-  return { records: rotated, kit: olderKit };
+  const { devices, kit: refKit } = JSON.parse(ref.body());
+  const { kit } = body;
+  const otherKit = kit?.box !== refKit?.box;
+  if (kit && otherKit && !(refKit && kit.added <= refKit.added)) throw new SyncError('newer_kit');
+  const same = (id) => body.devices[id].box === devices[id]?.box && body.devices[id].auth === devices[id]?.auth;
+  const gone = Object.keys(body.devices).filter((id) => !shared.includes(id) || !same(id));
+  let out = records;
+  if (!rekeyed || gone.length > 0 || otherKit) out = rotateStore(store, gone, records);
+  for (const id of shared) if (!body.devices[id] || gone.includes(id)) store.carryDevice(ref, id, random);
+  if (otherKit) store.carryKit(ref, random);
+  return { records: out, kit: otherKit };
 }
 
 /**

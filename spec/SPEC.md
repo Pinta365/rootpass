@@ -1106,11 +1106,13 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
      nothing of the store is kept; a store the user declines is offered again after the next unlock. In a password
      identity a store at another master password is offered only when the device can bring it to the current one
      (item 4). **Before an accepted store is kept** it is brought in line with the open stores, since it may have been
-     made on a device that had not learned of a change: it is brought to the current password (item 4); every device
-     that every open store lists and it lacks is carried in from the selected store; every device it lists that not
-     every open store lists is removed with a rotation ([ROT-1]); and a kit older (`added`) than the selected store's
-     is replaced by that kit with a rotation ([KIT-4]). A newer kit is left as it is: an accepted store passes nothing
-     on to the other stores. The changes are uploaded at the next sync.
+     made on a device that had not learned of a change, or by someone who is no device of the identity (AR-P7): it is
+     brought to the current password (item 4); every device it lists that not every open store lists, or that it lists
+     with another `box` or `auth` than the selected store does, is removed; every device that every open store lists and
+     it then lacks is carried in from the selected store; and a kit older (`added`) than the selected store's is
+     replaced by that kit ([KIT-4]). A store with another kit that is not older is not kept → `newer_kit`: it is
+     offered again once the open stores hold that kit. The store always gets a new `VK` ([ROT-3]), also when nothing
+     else changed, because whoever made it knows the first one. The changes are uploaded at the next sync.
 
   *Rationale:* stores separate items (personal, work) and are what will be shared later (#31); a device that showed
   or filled from only one of them would hide the others' items without saying so.
@@ -1205,7 +1207,8 @@ does not open, `bad_field`, `bad_key`, `bad_signature`, `account_mismatch`, `too
 | `bad_breach_range` | A breach-check range response is malformed ([BRE-3]) |
 
 Clients add `wrong_password`: a typed master password is not the identity's current one ([PW-4], [PW-8], [PW-11]).
-The core reports such a password as `unlock_failed` or `seed_changed`.
+The core reports such a password as `unlock_failed` or `seed_changed`. They also add `newer_kit`: a store found by sync
+has another emergency kit that is not older than the open stores' ([CLI-15] 5).
 
 ---
 

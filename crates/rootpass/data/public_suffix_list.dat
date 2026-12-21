@@ -3,8 +3,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // Rules from https://publicsuffix.org/list/public_suffix_list.dat, both sections, other comments
 // dropped and non-ASCII labels in their xn-- form (scripts/update-psl.py).
-// VERSION: 2026-12-18_13-31-53_UTC
-// COMMIT: 12c041cdee5e0c1f58bbb79e9b5bb8866d556023
+// VERSION: 2026-12-21_16-46-42_UTC
+// COMMIT: d05b01ec35110f1268d564f005a2b9d9eb48b9b0
 ac
 com.ac
 edu.ac
@@ -8165,6 +8165,7 @@ lpg.objectstorage.ch
 rma.objectstorage.ch
 cloudzyro.app
 wnext.app
+clusterz.app
 cnpy.gdn
 *.otap.co
 co.ca
@@ -8651,6 +8652,7 @@ v6.navy
 dynv6.net
 v6.rocks
 e4.cz
+apps.arraylake.app
 easypanel.app
 easypanel.host
 *.ewp.live
@@ -8892,6 +8894,7 @@ freedesktop.org
 pvf.cc
 kz.ci
 xyz.ci
+nl0.net
 freemyip.com
 freshasite.com
 *.frusky.de
@@ -8947,6 +8950,7 @@ githubusercontent.com
 githubpreview.dev
 github.io
 gitlab.io
+gitmoap.page
 gitpage.si
 glideos.app
 nog.community
@@ -9343,6 +9347,7 @@ keenetic.io
 keenetic.link
 keenetic.name
 keenetic.pro
+runkeg.dev
 ae.kg
 keymachine.de
 kiloapps.ai
@@ -9416,6 +9421,8 @@ loginline.services
 loginline.site
 lohmus.me
 *.loop32.app
+louped.dev
+louped.page
 lovable.app
 auth.lovable.app
 lovableproject.com
@@ -9501,6 +9508,7 @@ atoms.world
 pub.atoms.world
 meteorapp.com
 eu.meteorapp.com
+meticulous-preview.app
 co.pl
 *.azurecontainer.io
 azure-api.net
@@ -9614,6 +9622,7 @@ routingthecloud.org
 same-app.com
 same-preview.com
 csx.cc
+miovisionusercontent.com
 miren.app
 miren.systems
 apps.mistral.run
@@ -9940,6 +9949,7 @@ gl.srv.us
 pdaspace.cz
 mypep.link
 pplx.app
+phronsandbox.com
 phronusercontent.com
 forgeblocks.com
 id.forgerock.io
@@ -10324,6 +10334,7 @@ stackit.run
 stackit.zone
 sryze.cc
 indevs.in
+onstacks.site
 musician.io
 novecore.site
 staticrun.app

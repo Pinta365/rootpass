@@ -493,6 +493,14 @@ try {
         const took = await b.waitFor(tabB, "/was added|Could not/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 15000);
         const heads = await b.evaluate(tabB, "import('./db.js').then((d) => d.all('heads')).then((h) => h.length)");
         check('the accepted store is kept and listed', /Work was added/.test(took ?? '') && heads === 2 && await names(b, tabB) === 'Personal,Work', `${took} ${heads} ${await names(b, tabB)}`);
+        // [CLI-15] 5: it got a new key here, which the next sync uploads.
+        const rekeyed = await b.waitFor(tabB, `import('./db.js').then(async (d) => {
+          for (const h of await d.all('heads')) {
+            const { store, epoch } = JSON.parse(h);
+            if (epoch === 2 && await d.get('meta', 'base:' + store) === h) return 'y';
+          }
+        })`, 30000);
+        check('the accepted store has a new key, and the server holds it', rekeyed === 'y');
         await b.evaluate(tabB, "(() => { const s = document.getElementById('store-select'); s.value = [...s.options].find((o) => o.textContent === 'Work').value; s.dispatchEvent(new Event('change')); })()");
         check('the other browser reads the new store', await listed(b, tabB) === 'Work login', await listed(b, tabB));
         await b.evaluate(tabB, "(() => { const s = document.getElementById('store-select'); s.value = [...s.options].find((o) => o.textContent === 'Personal').value; s.dispatchEvent(new Event('change')); })()");

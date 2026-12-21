@@ -89,47 +89,73 @@ class MultiStoreTest {
         sel.commit()
         val w = madeElsewhere(listOf(b64(b.id()) to first))
         val out = Sync(MemKv()).align(w, emptyMap(), sel, shared(sel, first))
-        assertNotNull(out)
-        assertEquals(false, out!!.kit)
+        assertEquals(false, out.kit)
         assertEquals(setOf(b64(a.id())), devicesOf(w).toSet())
         val head = w.commit()!!
         assertEquals(2L, JSONObject(head).getLong("epoch"))
         assertTrue(runCatching { Store.open(head, b) }.isFailure)
     }
 
+    /** [CLI-15] 5: whoever made the store knows its first key, whatever devices it lists (AR-P7). */
     @Test
-    fun anAcceptedStoreGetsADeviceEveryOpenStoreListsWithoutARotation() {
+    fun anAcceptedStoreGetsADeviceEveryOpenStoreListsAndAlwaysANewKey() {
         val (first, _) = twoStores()
-        val w = madeElsewhere(emptyList())
         val sync = Sync(MemKv())
-        assertNotNull(sync.align(w, emptyMap(), first, shared(first)))
+        val w = madeElsewhere(emptyList())
+        assertEquals(false, sync.align(w, emptyMap(), first, shared(first)).kit)
         assertTrue(b64(b.id()) in devicesOf(w))
         val head = w.commit()!!
-        assertEquals(1L, JSONObject(head).getLong("epoch"))
+        assertEquals(2L, JSONObject(head).getLong("epoch"))
         Store.open(head, b)
-        // Accept: a store already in line is left as it is.
-        assertNull(sync.align(w, emptyMap(), first, shared(first)))
+        // A store that lists exactly the right devices is rekeyed too.
+        val v = madeElsewhere(listOf(b64(b.id()) to first))
+        sync.align(v, emptyMap(), first, shared(first))
+        assertEquals(2L, JSONObject(v.commit()!!).getLong("epoch"))
+        // One that got a new key here already (a store brought to the current password) is not rekeyed twice.
+        sync.align(v, emptyMap(), first, shared(first), rekeyed = true)
+        assertEquals(2L, JSONObject(v.commit() ?: v.head()).getLong("epoch"))
+    }
+
+    /** [CLI-15] 5: a device id every open store lists, but listed with other keys, is replaced (AR-P7). */
+    @Test
+    fun anAcceptedStoreDoesNotKeepAnotherDeviceUnderAKnownId() {
+        val (first, _) = twoStores()
+        val id = b64(b.id())
+        val impostor = Device.derive(r, ByteArray(32) { 9 }, account, b.id())
+        val other = Store.create(account, "Other", impostor, "B", false, ByteArray(0), now())
+        other.commit()
+        val w = madeElsewhere(listOf(id to other))
+        Store.open(w.head(), impostor)
+        Sync(MemKv()).align(w, emptyMap(), first, shared(first))
+        val head = w.commit()!!
+        fun entry(s: Store) = canon(JSONObject(s.body()).getJSONObject("devices").getJSONObject(id))
+        assertEquals(entry(first), entry(w))
+        Store.open(head, b)
+        assertTrue(runCatching { Store.open(head, impostor) }.isFailure)
     }
 
     @Test
-    fun anAcceptedStoreWithAnOlderKitGetsTheOpenStoresKitANewerOneIsKept() {
+    fun anAcceptedStoreWithAnOlderKitGetsTheOpenStoresKitANewerOneIsRefused() {
         val oldKit = kitGenerate()
         val w = madeElsewhere(emptyList(), kitBox(oldKit, r, account))
         val sel = Store.create(account, "Personal", a, "A", false, ByteArray(0), now())
+        val sync = Sync(MemKv())
+        // Reject: the open store has no kit, so the kit of the other store is not known here.
+        assertEquals("newer_kit", runCatching { sync.align(w, emptyMap(), sel, shared(sel)) }.exceptionOrNull()?.message)
         val newKit = kitGenerate()
         sel.setKit(kitBox(newKit, r, account), now() + 60)
         sel.commit()
-        val sync = Sync(MemKv())
-        assertEquals(true, sync.align(w, emptyMap(), sel, shared(sel))?.kit)
+        assertEquals(true, sync.align(w, emptyMap(), sel, shared(sel)).kit)
         val head = w.commit()!!
         Store.openWithKit(head, newKit, r, account)
         assertTrue(runCatching { Store.openWithKit(head, oldKit, r, account) }.isFailure)
-        // Reject: a store whose kit is newer than the open store's keeps it, and passes nothing back.
-        val newer = kitGenerate()
-        val v = madeElsewhere(emptyList(), kitBox(newer, r, account))
-        v.setKit(kitBox(newer, r, account), now() + 600)
+        // Reject: a kit newer than the open store's, before anything changes.
+        val v = madeElsewhere(emptyList())
+        v.setKit(kitBox(kitGenerate(), r, account), now() + 600)
         v.commit()
-        assertNull(sync.align(v, emptyMap(), sel, shared(v)))
+        val before = v.head()
+        assertEquals("newer_kit", runCatching { sync.align(v, emptyMap(), sel, shared(sel)) }.exceptionOrNull()?.message)
+        assertEquals(before, v.commit() ?: v.head())
     }
 
     @Test

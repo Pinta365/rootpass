@@ -609,39 +609,57 @@ test('[CLI-15] 5: an accepted store loses a device the open stores do not all li
   assert.throws(() => rp.Store.open(head, phone), 'the removed device opens nothing written after');
 });
 
-test('[CLI-15] 5: an accepted store gets a device every open store lists, without a rotation', async () => {
+test('[CLI-15] 5: an accepted store gets a device every open store lists, and always a new key (AR-P7)', async () => {
   const { account, device, phone, first, phoneId } = await twoStores();
   const w = madeElsewhere(account, device, []);
-  const out = align(w, new Map(), first, devicesOf(first));
-  assert.ok(out);
-  assert.ok(devicesOf(w).includes(phoneId));
+  assert.equal(align(w, new Map(), first, devicesOf(first)).kit, false);
+  assert.deepEqual(devicesOf(w).sort(), devicesOf(first).sort());
   const head = w.commit(random);
-  assert.equal(JSON.parse(head).epoch, 1);
+  assert.equal(JSON.parse(head).epoch, 2);
   rp.Store.open(head, phone).free();
-  // Accept: a store already in line is left as it is.
-  assert.equal(align(w, new Map(), first, devicesOf(first)), undefined);
+  // A store that lists exactly the right devices is rekeyed too: whoever made it knows its first key.
+  const v = madeElsewhere(account, device, [[phoneId, first]]);
+  align(v, new Map(), first, devicesOf(first));
+  assert.equal(JSON.parse(v.commit(random)).epoch, 2);
+  // One that got a new key here already (a store brought to the current password) is not rekeyed twice.
+  assert.ok(align(v, new Map(), first, devicesOf(first), { rekeyed: true }));
+  assert.equal(JSON.parse(v.commit(random) ?? v.head()).epoch, 2);
 });
 
-test('[CLI-15] 5, [KIT-4]: an accepted store with an older kit gets the open store\'s kit; a newer one is kept', async () => {
+test('[CLI-15] 5: a device id listed with other keys than the open stores\' is replaced (AR-P7)', async () => {
+  const { account, r, device, phone, first, phoneId } = await twoStores();
+  // Another device under the phone's id: listed by id in every open store, but not with these keys.
+  const impostor = rp.Device.derive(r, rand(32), account, phone.id);
+  const other = rp.Store.create(account, 'Other', impostor, 'Phone', false, new Uint8Array(), now, random);
+  const w = madeElsewhere(account, device, [[phoneId, other]]);
+  rp.Store.open(w.head(), impostor).free();
+  align(w, new Map(), first, devicesOf(first));
+  const head = w.commit(random);
+  assert.deepEqual(JSON.parse(w.body()).devices[phoneId], JSON.parse(first.body()).devices[phoneId]);
+  rp.Store.open(head, phone).free();
+  assert.throws(() => rp.Store.open(head, impostor), 'the other keys open nothing written after');
+});
+
+test('[CLI-15] 5, [KIT-4]: an accepted store with an older kit gets the open store\'s kit; a newer one is refused', async () => {
   const { account, r, device, first } = await twoStores();
   const oldKit = rp.kitGenerate(random);
   const w = madeElsewhere(account, device, [], rp.kitBox(oldKit, r, account));
+  // Reject: the open store has no kit, so the kit of the other store is not known here.
+  assert.throws(() => align(w, new Map(), first, devicesOf(first)), (e) => e.code === 'newer_kit');
   const newKit = rp.kitGenerate(random);
   first.setKit(rp.kitBox(newKit, r, account), now + 60, random);
   first.commit(random);
-  const shared = devicesOf(w);
-  const out = align(w, new Map(), first, shared);
-  assert.equal(out?.kit, true);
+  assert.equal(align(w, new Map(), first, devicesOf(first)).kit, true);
   const head = w.commit(random);
   rp.Store.openWithKit(head, newKit, r, account).free();
   assert.throws(() => rp.Store.openWithKit(head, oldKit, r, account), 'the old kit opens nothing written after');
-  // Reject: a store whose kit is newer than the open store's keeps it, and passes nothing back.
-  const newer = rp.kitGenerate(random);
-  const v = madeElsewhere(account, device, [], rp.kitBox(newer, r, account));
-  v.setKit(rp.kitBox(newer, r, account), now + 600, random);
+  // Reject: a kit newer than the open store's, before anything changes.
+  const v = madeElsewhere(account, device, []);
+  v.setKit(rp.kitBox(rp.kitGenerate(random), r, account), now + 600, random);
   v.commit(random);
-  assert.equal(align(v, new Map(), first, devicesOf(v)), undefined);
-  rp.Store.openWithKit(v.head(), newer, r, account).free();
+  const before = v.head();
+  assert.throws(() => align(v, new Map(), first, devicesOf(first)), (e) => e.code === 'newer_kit');
+  assert.equal(v.commit(random) ?? v.head(), before);
 });
 
 test('[CLI-15] 3: a new store waits for an approval or a kit not yet carried into every store', async () => {
