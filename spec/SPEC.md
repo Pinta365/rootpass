@@ -1360,7 +1360,12 @@ re-encrypted under the target store's keys.
      an own `sign` key the device does not hold leaves the store unopened ([CLI-15] 1) until its private stores have
      synced, never rejected for good: the device syncs its private stores before the shared ones. A retired secret is
      dropped once every store shared to the identity that the device holds opens with the current one; a store that is
-     wrapped only to a dropped secret is offered again only after the owner shares it again.
+     wrapped only to a dropped secret is offered again only after the owner shares it again. When the server's head of
+     a store the identity owns carries a roster signed with a retired own key that is not the one of the device's held
+     head (a device that had not yet learned of the replacement uploaded it, or the losing key of two made at the same
+     time signed it), the device shows the store's members and devices as that head lists them and, after the user
+     confirms them, signs the roster again with the current key at `n + 1` on top of that head; until then the store
+     stays unopened ([CLI-15] 1). Members accept the new roster as any other ([SHR-11]).
   2. **Owners.** An owner's client that sees a member's published `box` change rotates that store ([ROT-1]) after the
      user confirms the member's new fingerprint, and wraps to the new `box`. A member accepts a roster signed with the
      owner's new key only after the user confirms the owner's new fingerprint ([SHR-4]).
@@ -1443,8 +1448,18 @@ re-encrypted under the target store's keys.
   the store without a successor ([HED-4], [ITM-1]). Every upload of a shared store the server already holds is one head
   on top of the server's: the client makes it as [CLI-8] re-applies changes, also when the server's head has not
   changed, so it has `rev` = the server's `rev` + 1, and each item record it changes has the stored record's `rev` + 1,
-  or 1 for a new item. The server refuses anything else → 409 `stale` ([SHR-17]). A member and a server together can
-  still end a store this way; the way out is a new shared store (THREAT_MODEL.md AR-P35).
+  or 1 for a new item. In a head that starts a new epoch ([ROT-1]), a record that is only re-encrypted keeps the stored
+  `rev`, and one that was also edited has the stored `rev` + 1. The server refuses anything else → 409 `stale`
+  ([SHR-17]). A member and a server together can still end a store this way (THREAT_MODEL.md AR-P35).
+- **[SHR-21]** **A head that verifies but does not open.** The server cannot see a body, so a member can upload a head
+  that keeps `epoch`, `key`, `rotated`, `keys` and `roster` but whose body does not decrypt or does not match the roster
+  (`bad_body`, `bad_roster`), or whose body lists an item at another `rev` than its record has. In a shared store a
+  device checks, as part of [HED-11], that every listed `rev` equals its record's → `bad_item`. When the server's head
+  of a shared store verifies ([HED-2]) and keeps those fields of the device's last good head byte for byte, but its body
+  or a listed item fails, the device does not stop: it makes its last good state again on top of that head (`rev` + 1,
+  `prev` = its hash, its own changes re-applied as [CLI-8] does), uploads it, and tells the user which store was
+  repaired. The owner then decides whether to remove the member who wrote it ([SHR-16]); a store that keeps being broken
+  this way is recovered into a new shared store (AR-P35).
 
 ### 18.4 Members
 
@@ -1476,8 +1491,8 @@ re-encrypted under the target store's keys.
   2. **What a member may write.** A member's session reads and writes only the stores it is a member of, and deletes
      none ([SRV-9]); a head it writes keeps `epoch`, `key`, `rotated`, `keys` and `roster` of the stored head byte for
      byte → 403 `not_allowed`. Every head of a shared store, from the owner or a member, is the stored `rev` + 1, its
-     changed item records each the stored record's `rev` + 1 or 1 ([SHR-13]), and its `roster.n` not lower than the
-     stored head's ([SHR-11]) → 409 `stale`.
+     changed item records each the stored record's `rev` + 1 or 1, or the stored `rev` in a new epoch ([SHR-13]), and
+     its `roster.n` not lower than the stored head's ([SHR-11]) → 409 `stale`.
   3. **Quota and lifetime.** Shared stores count towards the owner's quota ([SRV-10]) under a limit of their own, by
      default a quarter of it, so members cannot stop the sync of the owner's private stores → 507 `quota`. Forgetting
      the owner's identity ([SRV-9]) deletes the stores it owns with their member lists; a member's copy then stays on
@@ -1505,7 +1520,9 @@ re-encrypted under the target store's keys.
      stores.
   3. **A shared store the identity owns that a device has not held** ([CLI-15] 5), made on another of its devices, is
      shown as shared and owned by the identity instead of by the device that created it, since a shared body names no
-     approver ([SHR-7]); its roster must verify with an own `sign` key ([SHR-5] 1). It is aligned with a private
+     approver ([SHR-7]); its roster must verify with an own `sign` key ([SHR-5] 1). The confirmation also shows its
+     member list, and says that a member the identity has not pinned ([SHR-4]) is dropped when it is aligned, since a
+     roster signed with a retired key may not be the owner's own list. It is aligned with a private
      store, never with a store shared to the identity: the selected store if it is private, else the first private store
      by id. Devices and the kit are compared and carried in by `box_c` and `auth` against that store's entries, and the
      new `VK` it always gets comes with a roster signed with the current key at `n + 1`.
