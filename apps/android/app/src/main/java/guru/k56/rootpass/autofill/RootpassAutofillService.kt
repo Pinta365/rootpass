@@ -52,7 +52,8 @@ class RootpassAutofillService : AutofillService() {
         val codeOnly = target.fields.keys.filter { it.type == "login" } == listOf(Kind.OTP)
         if (Vault.unlocked) {
             for (type in target.suggested) {
-                val offered = Vault.items.filterValues { it.optString("type") == type }
+                // [CLI-15] 1: from every open store; a dataset names its item by store id and item id.
+                val offered = Vault.allItems.filterValues { it.optString("type") == type }
                     .filterValues {
                         type != "login" || Items.fillsOrigin(it, target.webOrigin) || appOrigins.any { o -> Items.fillsOrigin(it, o) }
                     }

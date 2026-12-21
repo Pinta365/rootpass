@@ -441,6 +441,80 @@ try {
       const items = await second.b.waitFor(second.tabB, "!document.getElementById('open').hidden && [...document.querySelectorAll('#items li button.link')].map((x) => x.textContent).join(',')");
       check('the second browser reads the items', items === 'Example', items || await text(second.b, second.tabB));
 
+      // [CLI-15]: a second store. It gets every device, autofill answers from both stores, and the other browser keeps
+      // it only after the user accepts it ([HED-12]).
+      {
+        const { b, tabB } = second;
+        const names = (br, t) => br.evaluate(t, "[...document.getElementById('store-select').options].map((o) => o.textContent).join(',')");
+        const listed = (br, t) => br.evaluate(t, "[...document.querySelectorAll('#items li button.link')].map((x) => x.textContent).join(',')");
+        await a.evaluate(tabA, `(() => { document.getElementById('status').textContent = ''; const f = document.getElementById('store-new');
+          f.elements.name.value = 'Work'; f.requestSubmit(); })()`);
+        const added = await a.waitFor(tabA, "/Store Work added|Could not/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 15000);
+        const shownA = await a.evaluate(tabA, "!document.getElementById('store-select').hidden && document.getElementById('store-name').textContent");
+        check('a new store is added and shown', /Store Work added/.test(added ?? '') && shownA === 'Work' && await names(a, tabA) === 'Personal,Work' && await listed(a, tabA) === '', `${added} ${shownA} ${await names(a, tabA)}`);
+        await a.evaluate(tabA, `(() => { document.getElementById('new').click(); const f = document.getElementById('editor');
+          f.elements.title.value = 'Work login'; f.elements.username.value = 'ada'; f.elements.password.value = 'work secret';
+          f.elements.url.value = 'https://work.example'; f.requestSubmit(); })()`);
+        await a.waitFor(tabA, "document.querySelectorAll('#items li button.link').length === 1 && 'y'", 10000);
+        const devices = await a.evaluate(tabA, "document.querySelectorAll('#device-list li').length");
+        check('the new store lists every device of the identity', devices === 2, String(devices));
+        await a.evaluate(tabA, "(() => { const s = document.getElementById('store-select'); s.value = [...s.options].find((o) => o.textContent === 'Personal').value; s.dispatchEvent(new Event('change')); })()");
+        check('the selector shows the other store', await listed(a, tabA) === 'Example' && await text(a, tabA, 'store-name') === 'Personal', await listed(a, tabA));
+        // The service worker stands in for the popup; the open vault page answers it.
+        const sw = (await a.send('Target.getTargets')).targetInfos.find((t) => t.type === 'service_worker' && t.url.startsWith(`chrome-extension://${idA}/`));
+        const { sessionId: bg } = await a.send('Target.attachToTarget', { targetId: sw.targetId, flatten: true });
+        const ask = async (m) => {
+          await a.evaluate(bg, `globalThis.__answer = undefined; chrome.runtime.sendMessage(${JSON.stringify(m)})
+            .then((r) => { globalThis.__answer = JSON.stringify(r ?? null); }, (e) => { globalThis.__answer = 'error ' + e.message; }); 0`);
+          return a.waitFor(bg, 'globalThis.__answer', 10000);
+        };
+        const matches = await ask({ kind: 'matches', url: 'https://work.example/login' });
+        const mid = JSON.parse(matches ?? '[]')[0]?.id;
+        const secret = await ask({ kind: 'secret', id: mid, url: 'https://work.example/login' });
+        check('autofill answers from a store that is not shown', /"title":"Work login"/.test(matches ?? '') && /"password":"work secret"/.test(secret ?? ''), `${matches} ${!!secret}`);
+        await a.evaluate(tabA, "document.getElementById('sync-now').click()");
+        const both = await a.waitFor(tabA, "/uploaded|failed/.test(document.getElementById('sync-state').textContent) && document.getElementById('sync-state').textContent", 30000);
+        check('sync uploads the new store', /uploaded/.test(both ?? ''), both);
+
+        // Reject first: Not now keeps nothing here.
+        await b.evaluate(tabB, "document.getElementById('sync-now').click()");
+        const offered = await b.waitFor(tabB, "document.querySelector('#offers .offer')?.textContent", 30000);
+        check('another browser is offered the new store, named with its creator', /Work, created on Browser|Work, created on /.test(offered ?? ''), offered);
+        await b.evaluate(tabB, "[...document.querySelectorAll('#offers button')].find((x) => x.textContent === 'Not now').click()");
+        const kept = await b.evaluate(tabB, "import('./db.js').then((d) => d.all('heads')).then((h) => h.length)");
+        await b.evaluate(tabB, "document.getElementById('sync-now').click()");
+        await sleep(3000);
+        check('a store the user did not accept is not kept or offered again before the next unlock', kept === 1 && await b.evaluate(tabB, "document.querySelectorAll('#offers .offer').length") === 0 && await b.evaluate(tabB, "document.getElementById('store-select').hidden"), String(kept));
+        await b.evaluate(tabB, "document.getElementById('lock').click()");
+        await b.evaluate(tabB, "document.getElementById('unlock').requestSubmit()");
+        await b.waitFor(tabB, "!document.getElementById('open').hidden && 'open'", 30000);
+        await b.waitFor(tabB, "document.querySelector('#offers .offer') && 'y'", 30000);
+        await b.evaluate(tabB, "[...document.querySelectorAll('#offers button')].find((x) => x.textContent === 'Add store').click()");
+        const took = await b.waitFor(tabB, "/was added|Could not/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 15000);
+        const heads = await b.evaluate(tabB, "import('./db.js').then((d) => d.all('heads')).then((h) => h.length)");
+        check('the accepted store is kept and listed', /Work was added/.test(took ?? '') && heads === 2 && await names(b, tabB) === 'Personal,Work', `${took} ${heads} ${await names(b, tabB)}`);
+        await b.evaluate(tabB, "(() => { const s = document.getElementById('store-select'); s.value = [...s.options].find((o) => o.textContent === 'Work').value; s.dispatchEvent(new Event('change')); })()");
+        check('the other browser reads the new store', await listed(b, tabB) === 'Work login', await listed(b, tabB));
+        await b.evaluate(tabB, "(() => { const s = document.getElementById('store-select'); s.value = [...s.options].find((o) => o.textContent === 'Personal').value; s.dispatchEvent(new Event('change')); })()");
+
+        // [CLI-15] 1: a store that does not open (here a head without this browser's entry) does not lock out the others; reject first, then
+        // the same store opens again once its head is whole.
+        const workId = await b.evaluate(tabB, "[...document.getElementById('store-select').options].find((o) => o.textContent === 'Work').value");
+        const whole = await b.evaluate(tabB, `import('./db.js').then(async (d) => { const h = await d.get('heads', '${workId}');
+          const o = JSON.parse(h); o.keys = []; // no entry for this browser
+          await d.put('heads', '${workId}', JSON.stringify(o)); return h; })`);
+        await b.evaluate(tabB, "document.getElementById('lock').click()");
+        await b.evaluate(tabB, "document.getElementById('unlock').requestSubmit()");
+        const partly = await b.waitFor(tabB, "!document.getElementById('open').hidden && document.getElementById('status').textContent", 30000);
+        const why = partly || await b.evaluate(tabB, "`open=${!document.getElementById('open').hidden} status=${document.getElementById('status').textContent}`");
+        check('a store that does not open is reported and the others open', /One store did not open/.test(partly ?? '') && await listed(b, tabB) === 'Example' && await b.evaluate(tabB, "document.getElementById('store-select').hidden"), why);
+        await b.evaluate(tabB, `import('./db.js').then((d) => d.put('heads', '${workId}', ${JSON.stringify('__WHOLE__')}))`.replace(JSON.stringify('__WHOLE__'), JSON.stringify(whole)));
+        await b.evaluate(tabB, "document.getElementById('lock').click()");
+        await b.evaluate(tabB, "document.getElementById('unlock').requestSubmit()");
+        await b.waitFor(tabB, "!document.getElementById('open').hidden && 'open'", 30000);
+        check('the store opens again once its head is whole', await names(b, tabB) === 'Personal,Work', await names(b, tabB));
+      }
+
       // [SRV-16], review E5: a switch to direct is learnt from the server, a switch back to copy only offered; this
       // browser uploads nothing until the user chooses copy here.
       {
@@ -484,7 +558,7 @@ try {
       const denied = await recoverWith('not the master password');
       check('the kit without the master password registers nothing', /does not know this account id with this kit/.test(denied ?? ''), denied);
       const back = await recoverWith(master);
-      check('the kit and the master password recover the store', /^Recovered 1 store/.test(back ?? ''), back);
+      check('the kit and the master password recover every store', /^Recovered 2 stores/.test(back ?? ''), back);
 
       // [CLI-13]: sync settings. The server counts sign-ins per address and minute ([SRV-10]): a fresh window first.
       await sleep((61 - (Math.floor(Date.now() / 1000) % 60)) * 1000);
@@ -579,9 +653,9 @@ try {
         // [KIT-4], [PW-14]: recovery needs the new kit with the new password; the old ones open nothing at the server.
         await sleep((61 - (Math.floor(Date.now() / 1000) % 60)) * 1000);
         const oldKitBack = await recoverWith(master);
-        check('the old kit and the old password recover nothing after a change', !/^Recovered 1 store/.test(oldKitBack ?? ''), oldKitBack);
+        check('the old kit and the old password recover nothing after a change', !/^Recovered/.test(oldKitBack ?? ''), oldKitBack);
         const newKitBack = await recoverWith(newMaster, newKit);
-        check('the new kit and the new password recover the store', /^Recovered 1 store/.test(newKitBack ?? ''), newKitBack);
+        check('the new kit and the new password recover every store ([CLI-15] 4)', /^Recovered 2 stores/.test(newKitBack ?? ''), newKitBack);
       }
       // [CLI-14]: move to another server. Each browser moves by itself; the last one deletes everything on the old one.
       const pwServer2 = process.env.ROOTPASS_TEST_PW_SERVER2;

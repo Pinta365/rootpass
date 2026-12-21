@@ -11,6 +11,23 @@ import guru.k56.rootpass.core.verifyHead
 
 class SyncError(code: String) : Exception(code)
 
+/**
+ * [CLI-15] 1: sync each store of `ids` in turn with `one`. A store the server refuses over its quota ([SRV-10] `quota`)
+ * does not stop the others; any other error does. Returns the stores refused.
+ */
+inline fun eachStore(ids: List<String>, one: (String) -> Unit): List<String> {
+    val refused = mutableListOf<String>()
+    for (sid in ids) {
+        try {
+            one(sid)
+        } catch (e: HttpError) {
+            if (e.code != "quota") throw e
+            refused += sid
+        }
+    }
+    return refused
+}
+
 /** What the server needs to register a device ([SRV-3]): the identity, its verified log and an account proof. */
 interface AccountProver {
     val account: String
@@ -172,7 +189,8 @@ class Sync(private val db: Kv) {
     /**
      * Keep a store's new state in one batch (SY5): `records` (all the head lists, or null to leave them as they are),
      * the head, and the meta that goes with it where given (`kit` marks a kit replaced in this head as pending,
-     * [KIT-4]). A process that ends half-way never leaves a head without its records.
+     * [KIT-4]; `ops`, more writes in the same batch). A process that ends half-way never leaves a head without its
+     * records.
      */
     fun keep(
         storeId: String,
@@ -182,8 +200,9 @@ class Sync(private val db: Kv) {
         dirty: String? = null,
         epochs: String? = null,
         kit: Boolean = false,
+        ops: List<Kv.Op> = emptyList(),
     ) {
-        val ops = mutableListOf<Kv.Op>()
+        val ops = ops.toMutableList()
         if (records != null) {
             for (k in db.all("records").keys) {
                 if (k.startsWith("$storeId/") && k.removePrefix("$storeId/") !in records) ops.add(Kv.Op("records", k, null))
@@ -334,6 +353,73 @@ class Sync(private val db: Kv) {
     fun addRevocation(storeId: String, device: String) {
         val list = (pendingRevocations(storeId) + device).distinct()
         db.put("meta", "revoke:$storeId", JSONArray(list).toString())
+    }
+
+    /** Devices approved for every store that are not in this one yet ([CLI-15] 4). */
+    /** Device id → the store it was approved in. */
+    fun pendingCarries(storeId: String): Map<String, String> {
+        val o = db.get("meta", "carry:$storeId")?.let(::JSONObject) ?: return emptyMap()
+        return o.keyList().associateWith { o.getString(it) }
+    }
+
+    /**
+     * The marks that bring device `device`, approved in store `from`, into each store of `storeIds` ([CLI-15] 4), as
+     * batch operations.
+     */
+    fun carryOps(storeIds: Collection<String>, device: String, from: String): List<Kv.Op> = storeIds.map {
+        Kv.Op("meta", "carry:$it", JSONObject(pendingCarries(it) + (device to from)).toString())
+    }
+
+    /** The marks that bring a new kit from store `from` into each store of `storeIds` ([CLI-15] 4), as batch operations. */
+    fun kitFromOps(storeIds: Collection<String>, from: String): List<Kv.Op> = storeIds.map { Kv.Op("meta", "kitfrom:$it", from) }
+
+    /**
+     * [CLI-15] 4: a device change made for every store (a device approved or removed, a new kit) that did not reach
+     * this one, because it ended half-way. It waits in `carry:`, `revoke:` or `kitfrom:<store>` and is made here: an
+     * approved device is carried over from `storeOf(from)`, the store it was approved in, and from no other (a store
+     * accepted by mistake cannot pass its devices on, AR-P7); a removal rotates the key; a new kit rotates the key and
+     * is carried over from `storeOf(id)`, the store that got it first (its box is never kept in the clear, [HED-12]).
+     * Returns the store's new records, or null when nothing changed.
+     */
+    fun catchUp(
+        storeId: String,
+        store: Store,
+        records: Map<String, String>,
+        storeOf: (String) -> Store? = { null },
+    ): MutableMap<String, String>? {
+        val revoke = pendingRevocations(storeId)
+        val carry = pendingCarries(storeId)
+        var carried = false
+        if (carry.isNotEmpty()) {
+            val listed = JSONObject(store.body()).getJSONObject("devices")
+            val left = mutableMapOf<String, String>()
+            for ((id, from) in carry) {
+                if (listed.has(id) || id in revoke) continue
+                val source = storeOf(from)
+                // Not open here now: carried at a later unlock or sync. Open and no longer listing it: removed there since.
+                if (source == null) left[id] = from
+                if (source == null || !JSONObject(source.body()).getJSONObject("devices").has(id)) continue
+                store.carryDevice(source, id)
+                carried = true
+            }
+            val mark = if (left.isEmpty()) null else JSONObject(left as Map<*, *>).toString()
+            val head = store.commit()
+            db.batch(listOfNotNull(head?.let { Kv.Op("heads", storeId, it) }, Kv.Op("meta", "carry:$storeId", mark)))
+        }
+        val devices = JSONObject(store.body()).getJSONObject("devices")
+        val gone = revoke.filter { devices.has(it) }
+        val kitFrom = db.get("meta", "kitfrom:$storeId")
+        val kitSource = kitFrom?.let(storeOf)
+        fun kitOf(s: Store) = JSONObject(s.body()).optJSONObject("kit")?.optString("box")
+        val kitHere = kitSource != null && kitOf(kitSource) != kitOf(store)
+        // In place already: done. Its store not open here now: carried at a later unlock or sync.
+        if (kitSource != null && !kitHere) db.del("meta", "kitfrom:$storeId")
+        if (gone.isEmpty() && !kitHere) return if (carried) records.toMutableMap() else null
+        val rotated = rotate(store, gone, records)
+        if (kitHere) store.carryKit(kitSource!!)
+        val done = if (kitHere) listOf(Kv.Op("meta", "kitfrom:$storeId", null)) else emptyList()
+        keep(storeId, rotated, store.commit() ?: store.head(), kit = kitHere, ops = done)
+        return rotated
     }
 
     /**
@@ -644,4 +730,75 @@ class Sync(private val db: Kv) {
         agreed(storeId, head, JSONArray(epochs), recs)
         return recs to reply
     }
+}
+
+/**
+ * A copy of a store this device has not held, checked and ready to keep: `head` verified as a first contact
+ * ([HED-2]) and opened with this device's key, and every record the head lists read with its hash ([HED-11]).
+ * `creator` is the label of the device that created it ([CLI-15] 5, [HED-12]).
+ */
+class Copy(
+    val store: String,
+    val head: String,
+    val epochs: String,
+    val records: Map<String, String>,
+    val name: String,
+    val creator: String?,
+)
+
+/**
+ * Check a copy of a store from the server or a peer (`head`, `epochs`, `records`). Returns null when this device is not
+ * enrolled in it, or a record it lists is missing or damaged ([HED-11], [SRV-7]).
+ */
+fun checkCopy(remote: JSONObject, keys: Keys, account: String): Copy? {
+    val sid = remote.getJSONObject("head").getString("store")
+    val head = canon(remote.getJSONObject("head"))
+    val epochs = canon(remote.optJSONArray("epochs") ?: JSONArray())
+    val store = try {
+        verifyHead(head, "", epochs, account, unb64(sid)) // first contact ([HED-2])
+        keys.open(head).first // with either half during a master password change ([PW-9])
+    } catch (_: CoreException) {
+        return null // not enrolled in this store (yet)
+    }
+    try {
+        val body = JSONObject(store.body())
+        val listed = body.getJSONObject("items")
+        val keep = mutableMapOf<String, String>()
+        val recs = remote.optJSONArray("records") ?: JSONArray()
+        for (j in 0 until recs.length()) {
+            val rec = recs.getJSONObject(j)
+            if (!listed.has(rec.getString("id"))) continue
+            val c = canon(rec)
+            store.read(c) // [HED-11]: only records the head lists, with its hash
+            keep[rec.getString("id")] = c
+        }
+        if (keep.size != listed.length()) return null
+        return Copy(sid, head, epochs, keep, body.optString("name"), creatorOf(body.getJSONObject("devices")))
+    } catch (_: CoreException) {
+        return null
+    } finally {
+        store.erase()
+        store.destroy()
+    }
+}
+
+/**
+ * The label of the device that created a store: it names itself as its approver, and devices carried into a new store
+ * keep theirs ([CLI-15] 3), so of the devices that do, the one added last ([CLI-15] 5).
+ */
+internal fun creatorOf(devices: JSONObject): String? = devices.keyList()
+    .map { it to devices.getJSONObject(it) }
+    .filter { (id, d) -> d.optString("by") == id }
+    .maxByOrNull { (_, d) -> d.optLong("added") }
+    ?.second?.optString("label")
+
+/** Keep a checked copy: its head is the base of the next sync, with the epoch records that chain to it ([ROT-5]). */
+fun keepCopy(db: Kv, c: Copy) {
+    val ops = mutableListOf<Kv.Op>()
+    for ((id, rec) in c.records) ops.add(Kv.Op("records", "${c.store}/$id", rec))
+    ops.add(Kv.Op("heads", c.store, c.head))
+    ops.add(Kv.Op("epochs", c.store, chainEpochs(c.head, c.epochs)))
+    ops.add(Kv.Op("meta", "base:${c.store}", c.head))
+    ops.add(Kv.Op("meta", "dirty:${c.store}", "{}"))
+    db.batch(ops)
 }

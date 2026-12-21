@@ -36,6 +36,7 @@ import guru.k56.rootpass.SectionCard
 import guru.k56.rootpass.Theme
 import guru.k56.rootpass.Tone
 import guru.k56.rootpass.UnlockScreen
+import guru.k56.rootpass.unref
 import guru.k56.rootpass.Vault
 import guru.k56.rootpass.code
 import guru.k56.rootpass.friendly
@@ -95,12 +96,13 @@ class SaveActivity : ComponentActivity() {
 @Composable
 private fun SaveForm(c: Captured, appLabel: String?, done: (String?) -> Unit) {
     val scope = rememberCoroutineScope()
-    val plan = remember { Save.plan(Vault.items, c) }
+    // [CLI-15] 1, 2: a login of any open store is updated in its store; a new one goes to the selected store.
+    val plan = remember { Save.plan(Vault.allItems, c) }
     if (plan is SavePlan.Same) {
         LaunchedEffect(Unit) { done("Already saved in Rootpass.") }
         return
     }
-    val previous = (plan as? SavePlan.Update)?.let { Vault.items[it.id] }
+    val previous = (plan as? SavePlan.Update)?.let { Vault.allItems[it.id] }
     var title by remember { mutableStateOf(previous?.let(Items::title) ?: Save.title(c, appLabel)) }
     var username by remember { mutableStateOf(c.username) }
     var reveal by remember { mutableStateOf(false) }
@@ -130,7 +132,8 @@ private fun SaveForm(c: Captured, appLabel: String?, done: (String?) -> Unit) {
                 try {
                     val edited = Captured(c.packageName, c.origin, username.trim(), c.password)
                     val values = Save.values(edited, title.trim(), previous)
-                    Vault.put((plan as? SavePlan.Update)?.id, Items.build("login", values, now(), previous))
+                    val at = (plan as? SavePlan.Update)?.id?.let(::unref)
+                    Vault.put(at?.second, Items.build("login", values, now(), previous), at?.first)
                     done(if (previous != null) "Password updated." else "Saved in Rootpass.")
                 } catch (e: Exception) {
                     error = if (e is Items.Invalid) e.code() else "Could not save: ${friendly(e)}"

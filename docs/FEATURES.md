@@ -22,7 +22,7 @@ Legend: ✓ done · `#n` missing, tracked in that issue · n/a not relevant, wit
 | A master password instead of a rootcard identity: chosen when the first store is created, typed twice as the first step (no kit groups retyped), kit states the account id | [S1-1], [PW-1]–[PW-6], [KIT-2] | ✓ | ✓ |
 | Join, recover, unlock, strict mode and re-entry in a password identity; the app names the right secret for the identity's kind and shows the account id for a new device | [S1-2], [PW-4], [PW-5], [SRV-21], [SRV-22] | ✓ | ✓ |
 | Sync, new kit and unencrypted export in a password identity (no rootcard password asked) | [SRV-21], [SRV-22], [KIT-5], [EXP-3] | ✓ | ✓ |
-| Change the master password: new kit shown first, other devices keep opening and move after the new password is typed there | [PW-8]–[PW-14] | ✓ | ✓ |
+| Change the master password: new kit shown first, other devices keep opening and move after the new password is typed there; every store changes | [PW-8]–[PW-14], [CLI-15] | ✓ | ✓ |
 | Join as a further device: code and QR code shown, approved on another device | [ENR-1]–[ENR-3] | ✓ | ✓ |
 | Recover with the kit, from the server or from an export file | [UNL-4], [EXP-1] | ✓ | ✓ |
 | Everyday unlock with the device's own authenticator | [UNL-1], [DEV-4] | ✓ passkey (WebAuthn PRF) | ✓ biometrics or screen lock (Keystore) |
@@ -61,6 +61,23 @@ Legend: ✓ done · `#n` missing, tracked in that issue · n/a not relevant, wit
 | Breach check, only when started in Password health: five characters of each password's SHA-1 to Have I Been Pwned, results until the lock | [BRE-1]–[BRE-3] | ✓ | ✓ |
 | Favorites | | none by decision ([FLD-8]) | none |
 
+## Stores
+
+| Feature | Rules | Extension | Android |
+|---|---|---|---|
+| Every store opened at unlock; one shown at a time, chosen in a selector at the top that appears with a second store | [CLI-15] | ✓ | ✓ |
+| A store that does not open does not lock out the others or stop autofill; it is reported and left as saved, and a password change or a move waits | [CLI-15] | ✓ | ✓ |
+| Settings and Lock in a menu behind a gear, beside the store selector | | ✓ | ✓ |
+| Add a store: the devices every store lists and the kit carried over; it is selected once made | [CLI-15] | ✓ | ✓ |
+| Rename the selected store | [CLI-15] | ✓ | ✓ |
+| New items, folders and imports go to the selected store; restoring from an export file applies to it | [CLI-15], [EXP-6] | ✓ | ✓ |
+| Autofill and Save login use every open store; a new login goes to the selected store | [CLI-15], [CLI-11] | ✓ | ✓ |
+| Unencrypted export and the export file cover every store | [CLI-15], [EXP-1], [EXP-3] | ✓ | ✓ |
+| A store made on another device is offered with its name and creator, and kept only when the user adds it | [CLI-15], [HED-12] | ✓ | ✓ |
+| Every store synced; a store the server refuses over its quota does not stop the others, and the sync state says how many were not synced | [CLI-15], [SRV-10] | ✓ | ✓ |
+| Device approval, removal and a new kit reach every store; one that ends half-way is finished at the next unlock or sync, an approval only from the store it was made in | [CLI-15] | ✓ | ✓ |
+| The device list shows every device of the identity, from every store | [CLI-15] | ✓ | ✓ |
+
 ## One-time codes
 
 | Feature | Rules | Extension | Android |
@@ -68,7 +85,7 @@ Legend: ✓ done · `#n` missing, tracked in that issue · n/a not relevant, wit
 | A login's code from a URI or a base32 secret, normalized on save | [TOT-1] | ✓ | ✓ |
 | Live code with time left in the editor, copy | [TOT-2] | ✓ | ✓ |
 | Generate a new secret for a service that lets the user choose one | [TOT-3] | ✓ | ✓ |
-| Code view: every login with a code, searchable, a click copies; an invalid setup links to its editor | [TOT-2] | ✓ | ✓ |
+| Code view: every login with a code in the selected store, searchable, a click copies; an invalid setup links to its editor | [TOT-2] | ✓ | ✓ |
 
 ## Filling and saving
 
@@ -88,7 +105,7 @@ Legend: ✓ done · `#n` missing, tracked in that issue · n/a not relevant, wit
 |---|---|---|---|
 | Sync settings: Only on this device, or Sync with a server's address; turning sync on signs in with the device key and asks for the rootcard password only to register | [CLI-13], §11 | ✓ | ✓ |
 | Turn sync off: keep the server for the other devices, or delete everything on the server after a confirmation | [CLI-13], [SRV-9] | ✓ | ✓ |
-| Move to another server, keeping the mode; the last device can delete everything on the old server | [CLI-14] | ✓ | ✓ |
+| Move to another server, keeping the mode, with every store; the last device can delete everything on the old server unless it holds a store not added here | [CLI-14], [CLI-15] | ✓ | ✓ |
 | Sync now, and the last sync's state | [CLI-8] | ✓ | ✓ |
 | Checkbox: keep an encrypted copy of the stores on the server (off: the devices sync directly) | [CLI-13], [SRV-16], §11.5 | ✓ | ✓ |
 | A switch back to a server copy is only offered until the user chooses it on the device | [SRV-16] | ✓ | ✓ |
@@ -96,7 +113,7 @@ Legend: ✓ done · `#n` missing, tracked in that issue · n/a not relevant, wit
 | List devices, with added date and weaker ones marked | §9 | ✓ | ✓ |
 | Add a device: type the code, approve after seeing its name | [ENR-2] | ✓ | ✓ |
 | Add a device by scanning its QR code | [ENR-2] | n/a (no camera expected; the code is typed) | ✓ |
-| Remove a device, which rotates the store key, also offline | §10 | ✓ | ✓ |
+| Remove a device, which rotates the key of every store, also offline | §10, [CLI-15] | ✓ | ✓ |
 | Devices show when each last signed in at the sync server ("last seen"), to find a lost or unused one | [SRV-24] | ✓ | ✓ |
 
 ## Backup, import and export
@@ -107,8 +124,8 @@ Legend: ✓ done · `#n` missing, tracked in that issue · n/a not relevant, wit
 | Restore items from a rootpass export file | [EXP-6] | ✓ | ✓ |
 | Import from Bitwarden, Proton Pass, KeePassXC, KeePass, Chrome, Edge, Firefox | §12 | ✓ | ✓ |
 | Unencrypted export (Bitwarden JSON or CSV), after the rootcard password and a warning | [EXP-3] | ✓ | ✓ |
-| New emergency kit (the store gets a new key) | [KIT-4] | ✓ | ✓ |
-| New store key | §10 | ✓ | ✓ |
+| New emergency kit (every store gets a new key) | [KIT-4], [CLI-15] | ✓ | ✓ |
+| New store key for the selected store | §10, [CLI-15] | ✓ | ✓ |
 
 ## Platform
 

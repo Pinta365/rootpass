@@ -443,40 +443,10 @@ class Setup(private val db: Kv) {
     private fun adopt(copies: List<JSONObject>, device: Device, account: String): Int {
         var joined = 0
         for (remote in copies) {
-            val sid = remote.getJSONObject("head").getString("store")
-            if (db.get("heads", sid) != null) continue
-            val head = canon(remote.getJSONObject("head"))
-            val epochs = canon(remote.getJSONArray("epochs"))
-            val store = try {
-                verifyHead(head, "", epochs, account, unb64(sid)) // first contact ([HED-2])
-                Store.open(head, device)
-            } catch (_: CoreException) {
-                continue // not enrolled in this store (yet)
-            }
-            val keep = mutableMapOf<String, String>()
-            val complete = try {
-                val listed = JSONObject(store.body()).getJSONObject("items")
-                val recs = remote.getJSONArray("records")
-                for (j in 0 until recs.length()) {
-                    val rec = recs.getJSONObject(j)
-                    if (!listed.has(rec.getString("id"))) continue
-                    val c = canon(rec)
-                    store.read(c) // [HED-11]: only records the head lists, with its hash
-                    keep[rec.getString("id")] = c
-                }
-                keep.size == listed.length()
-            } catch (_: CoreException) {
-                false
-            } finally {
-                store.erase()
-                store.destroy()
-            }
-            if (!complete) continue // a damaged or missing record: not adopted ([HED-11], [SRV-7])
-            for ((id, c) in keep) db.put("records", "$sid/$id", c)
-            db.put("heads", sid, head)
-            db.put("epochs", sid, chainEpochs(head, epochs)) // [ROT-5]
-            db.put("meta", "base:$sid", head)
-            db.put("meta", "dirty:$sid", "{}")
+            if (db.get("heads", remote.getJSONObject("head").getString("store")) != null) continue
+            // Not enrolled in this store (yet), or a damaged or missing record: not adopted ([HED-11], [SRV-7]).
+            val c = checkCopy(remote, Keys(device), account) ?: continue
+            keepCopy(db, c)
             joined++
         }
         return joined

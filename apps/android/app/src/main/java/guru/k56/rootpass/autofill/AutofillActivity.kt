@@ -138,7 +138,7 @@ class AutofillActivity : ComponentActivity() {
      */
     @Suppress("DEPRECATION")
     private fun fill(id: String, origin: String?, fields: Map<Kind, AutofillId>) {
-        val item = Vault.items[id] ?: return
+        val item = Vault.allItems[id] ?: return // `id` names the store and the item ([CLI-15] 1)
         val type = item.optString("type")
         if (type == "login" && origin != null && !Items.fillsOrigin(item, origin)) return
         val view = RemoteViews(packageName, R.layout.autofill_item).apply {
@@ -183,7 +183,7 @@ private fun Picker(pkg: String, origin: String?, browser: Boolean, types: List<S
     }
     val bound = verified.orEmpty()
     fun forApp(it: JSONObject) = it.optString("type") == "login" && bound.any { o -> Items.fillsOrigin(it, o) }
-    val shown = Vault.items.entries
+    val shown = Vault.allItems.entries
         .filter { it.value.optString("type") in types }
         .filter { it.value.optString("type") != "login" || origin == null || Items.fillsOrigin(it.value, origin) }
         .filter { Items.matches(it.value, q) }

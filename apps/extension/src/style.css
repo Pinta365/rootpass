@@ -157,6 +157,22 @@ main:has(> #open:not([hidden])) > .brand { margin: 0; }
 #open > .top h2 { flex: 1; min-width: 0; color: var(--sub); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #open > .top h2::before { content: '/ '; color: var(--line); }
 #open > .top button { margin: 0; }
+#open > .top select#store-select { flex: 1; min-width: 0; max-width: 320px; margin: 0; font-weight: 600; }
+#open > .top select#store-select:not([hidden]) ~ * { flex: none; }
+/* The selector is capped in width: the sync state and the menu stay at the right edge, as beside the store name. */
+#open > .top select#store-select:not([hidden]) + #sync-pill,
+#open > .top select#store-select:not([hidden]) + #sync-pill[hidden] + .menu { margin-left: auto; }
+details.menu { position: relative; margin: 0; padding: 0; background: transparent; border: 0; }
+details.menu > summary { list-style: none; cursor: pointer; display: flex; align-items: center; padding: 6px 8px; border: 1px solid var(--line-soft); border-radius: 8px; font-weight: 400; }
+details.menu[open] > summary { border-bottom: 1px solid var(--line-soft); }
+details.menu > .menu-list { margin: 0; }
+details.menu > summary::-webkit-details-marker { display: none; }
+details.menu > summary.attention { position: relative; }
+details.menu > summary.attention::after { content: ''; position: absolute; top: 2px; right: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
+.menu-list { position: absolute; right: 0; top: calc(100% + 4px); z-index: 10; display: flex; flex-direction: column; gap: 4px; padding: 6px; min-width: 140px; background: var(--card); border: 1px solid var(--line-soft); border-radius: 8px; box-shadow: 0 4px 16px rgb(0 0 0 / 0.15); }
+.menu-list button { width: 100%; text-align: left; }
+#offers { flex: 1 1 100%; }
+#offers .offer { margin-top: 8px; }
 main > #status { flex: 1 1 100%; }
 button.quiet { background: transparent; color: var(--text); border-color: var(--line-soft); }
 button.quiet[aria-pressed=true] { background: var(--tonal); color: var(--on-tonal); }

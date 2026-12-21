@@ -119,7 +119,7 @@ it still lacks `D` (G-P1).
 | T-P8b | Someone who sees the enrollment code (over the shoulder, a photo) enrolls a device of their own | Y4, Y12 | The applicant posts its request before the code is shown and the mailbox keeps the first message (409 `taken`); the approver sees the applicant's label before approving; the clients say to keep the code from others | SRV-8, ENR-3 | A server that is itself the attacker can still swap the request, but needs the code, which it does not see (T-P8) |
 | T-P9 | Phishing page or hidden form harvests credentials through autofill | Y9 | Exact origin match by default, user action required, visible fields only, no cross-origin frames, no http unless saved | ITM-4, CLI-5 | A site compromised at its own origin receives what the user fills there |
 | T-P10 | Revoked device keeps reading new data | Y8 | Revocation rotates `VK`, re-encrypts items and removes the device at the server; the new epoch is signed by the old head key | ROT-1, ROT-2 | It keeps what it already read; it can race the rotation (AR-P2) |
-| T-P11 | Inject a store of the attacker's choosing that a device opens (phishing entries, a store the user then fills with secrets) | Y2+Y5, Y8 | Box keys never appear in the clear, so an outsider cannot wrap to a device; new stores need the user's confirmation | HED-12 | A revoked device that learned box keys, together with a server session, can offer a store; the user confirmation is the last line (AR-P7) |
+| T-P11 | Inject a store of the attacker's choosing that a device opens (phishing entries, a store the user then fills with secrets) | Y2+Y5, Y8 | Box keys never appear in the clear, so an outsider cannot wrap to a device; a store a device has not held is kept only after the user confirms it, shown with its name and the device that created it | HED-12, CLI-15 | A revoked device that learned box keys, together with a server session, can offer a store; the user confirmation is the last line, and an accepted store does not pass its devices to the others (AR-P7) |
 | T-P12 | Server sign-in by a rootcard password thief | Y4 | First sign-in needs a rootcard proof, later ones the device auth key (`R ‖ D`); a new instance drops all registrations | SRV-3–SRV-5 | A password thief can register a new device at the server and then delete or withhold data, but cannot write a head (T-P4) |
 | T-P13 | rootcard password typed into a phishing page that imitates rootpass | Y2, Y9 | The password is typed only into the extension's own pages or the app | RC-2, CLI-2 | A user who types it elsewhere gives away `R` and their rootcard identity, not their stores (T-P1) |
 | T-P14 | Modified extension or app | Y10 | Store distribution, reproducible builds, no remote code, strict CSP, minimal permissions, `cargo deny` | CLI-2, CLI-6, CLI-12 | A compromised store account or signing key (AR-P8); a build loaded unpacked with the public key (AR-P26) |
@@ -166,7 +166,10 @@ it still lacks `D` (G-P1).
 - **AR-P6: First contact trusts the copy.** A device that installs fresh has no earlier head, so it accepts the newest
   head the server or file offers, which may be old. Devices that remain enrolled detect the rollback when they sync.
 - **AR-P7: Store injection by a revoked device.** See T-P11. A revoked device that learned box keys can still wrap a
-  store to them; the user must confirm every new store.
+  store to them; the user must confirm every new store. A store accepted by mistake is contained: a new store gets
+  only the devices that every open store lists, and a device approval is carried only from the store it was made in
+  ([CLI-15] 3, 4), so its devices do not spread into the user's other stores. They still show in the device list,
+  and they can sync that store, and only that one, with this device as a peer ([PER-2]).
 - **AR-P8: Distribution channels.** A compromised developer or store account can ship a malicious update. Reproducible
   builds let others detect it, not prevent it.
 - **AR-P9: Online availability of strict mode.** Strict mode needs the home (or a local copy of the rootcard vault) at

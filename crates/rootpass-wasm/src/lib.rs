@@ -332,7 +332,8 @@ impl Store {
         self.0.read(&record_from(record)?).map(|v| plain_out(&v)).map_err(err)
     }
 
-    /// Carry the device `id` over from `from`, another view of this store, as it was added there ([CLI-8]).
+    /// Carry the device `id` over from `from`, another view of this store, as it was added there ([CLI-8]), or another
+    /// store of the identity into a new store ([CLI-15] 3).
     #[wasm_bindgen(js_name = carryDevice)]
     pub fn carry_device(&mut self, from: &Store, id: &str, random: &js_sys::Function) -> Result<(), JsError> {
         let body = from.0.body().clone();
@@ -365,6 +366,11 @@ impl Store {
             .add_device(&d, by.as_ref(), now as i64, &mut checked(random)?)
             .map_err(err)?;
         Ok(d.label)
+    }
+
+    /// Rename the store ([CLI-15] 2). → `bad_field` for a name outside 1–64 characters
+    pub fn rename(&mut self, name: &str) -> Result<(), JsError> {
+        self.0.rename(name).map_err(err)
     }
 
     /// Add a folder (`id` empty) or rename one ([FLD-8]). Returns its id.

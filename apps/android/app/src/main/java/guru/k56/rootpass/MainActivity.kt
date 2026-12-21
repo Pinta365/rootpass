@@ -557,6 +557,64 @@ private fun RekeyCard(activity: MainActivity) {
     }
 }
 
+/** The selected store's name, which opens the list of every store to show another ([CLI-15] 2). */
+@Composable
+private fun StoreSelector() {
+    val scope = rememberCoroutineScope()
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { open = true }) {
+            Text("${Vault.storeName} ▾", style = MaterialTheme.typography.titleMedium, maxLines = 1)
+        }
+        androidx.compose.material3.DropdownMenu(open, { open = false }) {
+            for ((sid, name) in Vault.stores) {
+                androidx.compose.material3.DropdownMenuItem(
+                    { Text(if (sid == Vault.storeId) "✓ $name" else name) },
+                    {
+                        open = false
+                        scope.launch { Vault.select(sid) }
+                    },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * A store that sync found and this phone does not hold yet ([CLI-15] 5): kept only when the user adds it, with its
+ * name and the device that created it ([HED-12]).
+ */
+@Composable
+private fun OfferCard(o: Vault.Offer) {
+    val scope = rememberCoroutineScope()
+    Card(
+        Modifier.fillMaxWidth().padding(bottom = 8.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            Text(
+                "A store you do not have here yet: ${o.name}" + (o.creator?.let { ", created on $it." } ?: ".") +
+                    " Add it only if you or your other devices made it.",
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
+            )
+            Row {
+                TextButton(onClick = {
+                    scope.launch {
+                        Vault.status = try {
+                            "${Vault.acceptOffer(o.store)} was added. Choose it in the store list at the top."
+                        } catch (_: Vault.AddedLocked) {
+                            "${o.name} was added and opens at the next unlock."
+                        } catch (e: Exception) {
+                            "Could not add the store: ${friendly(e)}"
+                        }
+                    }
+                }) { Text("Add store") }
+                TextButton(onClick = { scope.launch { Vault.dismissOffer(o.store) } }) { Text("Not now") }
+            }
+        }
+    }
+}
+
 /** A coloured disc with the item's first letter, so the list can be scanned by eye. */
 @Composable
 private fun Avatar(title: String) {
@@ -642,15 +700,25 @@ private fun ItemList(activity: MainActivity, onOpen: (String) -> Unit, onNew: (S
                 },
                 onDone = { endSelection() },
             ) else Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                // The logo, not the store name ("Personal" for every store so far): it leaves room for the actions.
-                BrandMark(36.dp)
+                // The logo while there is one store; with several, the store selector in its place ([CLI-15] 2).
+                if (Vault.stores.size < 2) BrandMark(36.dp) else StoreSelector()
                 Spacer(Modifier.weight(1f))
                 if (Vault.items.values.any { it.optString("type") == "login" && Items.fields(it).optString("totp").isNotEmpty() }) {
                     TextButton(onClick = onCodes) { Text("OTP") }
                 }
-                TextButton(onClick = onSettings) { Text("Settings") }
-                TextButton(onClick = { autoUnlock = false; Vault.lock() }) { Text("Lock") }
+                // Settings and Lock behind a gear, which leaves room for the store's name.
+                var menu by remember { mutableStateOf(false) }
+                Box {
+                    androidx.compose.material3.IconButton(onClick = { menu = true }) {
+                        androidx.compose.material3.Icon(GearIcon, contentDescription = "Menu", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    androidx.compose.material3.DropdownMenu(menu, { menu = false }) {
+                        androidx.compose.material3.DropdownMenuItem({ Text("Settings") }, { menu = false; onSettings() })
+                        androidx.compose.material3.DropdownMenuItem({ Text("Lock") }, { menu = false; autoUnlock = false; Vault.lock() })
+                    }
+                }
             }
+            for (o in Vault.offers) OfferCard(o)
             // [FLD-8], [FLD-9]: folders and password health sit behind a filter button in the search field.
             val activeName = when (active) {
                 null -> null
@@ -1183,6 +1251,8 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
     var confirmKey by remember { mutableStateOf(false) }
     var importPlan by remember { mutableStateOf<Vault.ImportPlan?>(null) }
     var newFolder by remember { mutableStateOf("") }
+    var newStore by remember { mutableStateOf("") }
+    var storeRename by remember { mutableStateOf<String?>(null) }
     var exportPlan by remember { mutableStateOf<Vault.ExportPlan?>(null) }
     // [EXP-3]: a plaintext export only after the rootcard password and an explicit warning.
     var plainFormat by remember { mutableStateOf("bitwarden-json") }
@@ -1425,6 +1495,7 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
                                     error = "Could not move: " + when (e.code()) {
                                         "same_server" -> "that is the server this phone already syncs with."
                                         "stale" -> "the servers do not hold the same stores yet. Sync now and try again."
+                                        "unopened" -> "a store did not open on this phone, so it cannot be moved. Unlock again once it opens."
                                         else -> friendly(e)
                                     } + " Sync stays with $host."
                                 }
@@ -1609,6 +1680,43 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
                     }
                 }
             }
+        }
+
+        SectionCard("Stores") {
+            // [CLI-15] 2, 3: the selected store's name, and a new store with every device and the kit.
+            Text(
+                if (Vault.stores.size == 1) "One store. Add another to keep items apart, for example for work; your devices and kit open it too."
+                else "${Vault.stores.size} stores. The one chosen at the top of the list is shown, and new items go to it.",
+            )
+            Field("Name of ${Vault.storeName}", storeRename ?: Vault.storeName, { storeRename = it.take(Items.FOLDER_NAME_MAX) })
+            OutlinedButton(enabled = !storeRename.isNullOrBlank() && storeRename?.trim() != Vault.storeName, onClick = {
+                val n = storeRename ?: ""
+                scope.launch {
+                    try {
+                        Vault.rename(n)
+                        storeRename = null
+                        status = "Store renamed."
+                    } catch (e: Exception) {
+                        error = "Could not rename the store: ${if (e is Items.Invalid) e.code() else friendly(e)}"
+                    }
+                }
+            }) { Text("Rename store") }
+            Field("New store", newStore, { newStore = it.take(Items.FOLDER_NAME_MAX) }, last = true)
+            OutlinedButton(enabled = newStore.isNotBlank(), onClick = {
+                val n = newStore
+                scope.launch {
+                    try {
+                        Vault.addStore(n)
+                        newStore = ""
+                        storeRename = null
+                        status = "Store ${n.trim()} added. New items go to the store chosen at the top."
+                    } catch (_: Vault.AddedLocked) {
+                        Vault.status = "Store ${n.trim()} was added and opens at the next unlock."
+                    } catch (e: Exception) {
+                        error = "Could not add the store: ${if (e is Items.Invalid) e.code() else friendly(e)}"
+                    }
+                }
+            }) { Text("Add store") }
         }
 
         SectionCard("Folders") {
@@ -1808,7 +1916,7 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
                     scope.launch {
                         try {
                             Vault.replaceKit(shown)
-                            status = "The new kit is in place and the store has a new key. Destroy the old kit."
+                            status = "The new kit is in place and every store has a new key. Destroy the old kit."
                         } catch (e: Exception) {
                             status = ""
                             error = "Could not replace the kit: ${friendly(e)}"
@@ -1817,7 +1925,7 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
                 }
             } else {
                 SectionCard("Emergency kit") {
-                    Text("Lost or exposed your kit? Make a new one. The store gets a new key, so the old kit opens nothing saved from now on.")
+                    Text("Lost or exposed your kit? Make a new one. Every store gets a new key, so the old kit opens nothing saved from now on.")
                     Field(secret, kitPassword, { kitPassword = it }, secret = true, last = true)
                     PrimaryButton("Make a new kit", enabled = kitPassword.isNotEmpty(), busy = kitBusy, onClick = {
                         val pw = kitPassword
@@ -1844,7 +1952,7 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
                         scope.launch {
                             try {
                                 Vault.newStoreKey()
-                                status = "The store key was changed."
+                                status = "The key of ${Vault.storeName} was changed."
                             } catch (e: Exception) {
                                 error = "Could not change the key: ${friendly(e)}"
                             }
