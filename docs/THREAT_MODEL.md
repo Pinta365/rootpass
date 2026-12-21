@@ -61,6 +61,7 @@ belongs to.
 | Y10 | **Supply-chain attacker** | Tries to ship a modified extension, app or dependency |
 | Y11 | **Kit thief** | Holds `K` |
 | Y12 | **Master password thief** (password identities) | Knows the master password and the account id, so derives `R`; has no rootcard identity to act through |
+| Y13 | **Malicious member** *(draft, #31)* | Another identity that a store is shared to: holds its `VK`, reads and edits its items, and may work with the server |
 
 Password identities ([S1-1]) have no home: Y2 and Y3 do not exist for them, Y4 becomes Y12, and T-P7, T-P13's rootcard
 part and T-P22 do not apply. What changes for them is in T-P26, T-P27, T-P28, AR-P27, AR-P28 and AR-P30; everything else is the same.
@@ -138,6 +139,9 @@ it still lacks `D` (G-P1).
 | T-P28 | Use an old master password, or an old kit, after the owner changed the password; or turn a change against the owner | Y12, Y11, Y5, Y6 | The changing device rotates the store key in the same head that replaces its own keys and the kit and sets the new `pin(R')`, so the old kit is in no head of the new epoch and the old password opens a new head only with the `D` of a device that has not been unlocked since; each other device replaces its own keys at its next unlock after checking the new password against the encrypted `seed`; the server's `auth` keys are replaced only by the device itself, signed by its registered key; a change record under `D` makes every step repeatable, so an interruption loses nothing and locks no device out; two changes at once end with the one that reached the store first, and the other device says its kit is void | PW-8–PW-14, ROT-1, KIT-4, SRV-22, CLI-8 | Until a device rekeys, the old password with that device's `D` still opens the newest head; the old kit with the old password opens copies made before the change, such as old export files (AR-P30) |
 | T-P18 | A stolen session token, or a flood of sign-in attempts | Y5, Y9 | Tokens are random, stored only as SHA-256, end after 12 h, at device removal and at a new rootcard instance; challenges are single use for 60 s; sign-in endpoints are rate limited per address, and no identity is charged for a request that proves nothing, so knowing an account id does not let anyone stop its sign-ins; adding or removing a device and forgetting the identity also need the session device's signature on a fresh challenge | SRV-10, SRV-12, SRV-22, SRV-23 | A token thief can delete or withhold data until the token ends, but cannot write a head (T-P4); an attacker with many addresses can still load the server and so slow every sign-in down (AR-P11) |
 | T-P29 | A login is filled on a host the user never signed in to under a whole-site address: a subdomain that serves other people's content, one taken over, or a tenant of a platform the shipped list does not yet name | Y9 | Every address is an exact origin unless the user writes it as `*.example.com`; whole-site addresses are https only, need a registrable domain of their own (no public suffix, no IP address) and use the core's Public Suffix List with its private section, so tenants of listed platforms are separate sites; imports and saved logins are always exact origins; the list is refreshed before each release | ITM-4 | The user chose the whole site; a platform not yet listed, or a hostile subdomain of the site itself (AR-P31) |
+| T-P30 | *(Draft, #31, SPEC §18.)* A member of a shared store changes who can open it: adds or removes a member or device, replaces a wrap, rotates the key, renames the store, or brings back an older roster | Y13 | Every head of a shared store carries the owner's signed roster over `epoch`, `key`, `keys` and a hash of `devices`, `kit`, `members` and `name`, with a counter `n` that no verifier lets go back; the server lets members write only heads that keep `epoch`, `keys` and `roster` | SHR-10, SHR-11, SHR-12, SHR-16 | A member reads, copies and edits every item, and with the server can withhold or drop data, which devices detect ([HED-11]) |
+| T-P31 | *(Draft, #31.)* Make an owner wrap a store to a share key of the attacker's choosing, make a member accept a roster signed by one, or offer a member a store of the attacker's own (share box keys are public) | Y2, Y4, Y5 | Share keys are taken from the identity's signed public profile, pinned in private stores after the user compares the fingerprint, and a changed key is used only after the user confirms its new fingerprint | SHR-3, SHR-4, SHR-5, SHR-14 | The first contact trusts the profile as it is then (trust on first use); a user who confirms without comparing the fingerprint |
+| T-P32 | *(Draft, #31.)* A member learns the owner's device or kit box keys from a shared body and offers the owner a store of their own (T-P11) | Y13 | Shared bodies carry only commitments to the owner's box keys, no device labels and no `seed` | SHR-7, SHR-8 | – |
 
 ---
 
@@ -157,6 +161,8 @@ it still lacks `D` (G-P1).
   when each device last signed in ([SRV-24]).
 - **AR-P3: Metadata.** The server and anyone with an export see store count, item count, padded size classes, change
   times, device count and the identity's account id. Item names, sites and device labels are encrypted.
+  *(Draft, #31.)* With sharing, member account ids appear in the clear in a shared store's key list and the server
+  keeps each store's member list, so the server also learns who shares with whom.
 - **AR-P4: Everyday mode trusts user verification.** In everyday mode `R` is cached under `D`, so passing the device's
   user verification is enough. Strict mode removes this at the cost of typing the rootcard password at every unlock.
 - **AR-P5: No back door.** If every device is lost and the kit is lost, or if `R` is lost (a rootcard `fresh` instance
@@ -288,6 +294,14 @@ it still lacks `D` (G-P1).
   an extension with rootpass's ID. Chrome runs one extension per ID in a profile, so such a build replaces rootpass only
   if the user removes rootpass and loads it in Developer mode; it then has rootpass's origin and passkey, as any modified
   extension the user installs would have its own (T-P14).
+- **AR-P33: A revoked device and share keys (draft, #31).** Revoking a device, or replacing an exposed kit, replaces the
+  identity's share key ([SHR-5]), but owners rotate the stores they share to it only after their user confirms the new
+  fingerprint. Until then the revoked device can still open those stores, the same window as AR-P2; and members cannot
+  accept the new rosters of the stores that identity owns until they confirm its new fingerprint. A new key endorsed by
+  the old one would close the window but let the revoked device endorse a key of its own.
+- **AR-P34: A revoked owner device signs a roster (draft, #31).** Until members have confirmed the owner's new share
+  key ([SHR-5]), a revoked owner device holds the old `sign` key and could sign a roster of its own. This races like
+  AR-P2: members see a fork against the owner's next roster, and the owner moves the items from a trusted device.
 
 ---
 
