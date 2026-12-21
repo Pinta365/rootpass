@@ -897,6 +897,19 @@ pub fn canonical_json(text: String) -> R<String> {
     Ok(to_string(&json(&text)?))
 }
 
+/// The site of an `https` origin for a `site` address ([ITM-4]): `https://` and the registrable domain by the Public
+/// Suffix List the core ships, or null when it has none (another scheme, an IP address, a public suffix).
+#[uniffi::export]
+pub fn site_of(origin: String) -> Option<String> {
+    rootpass::site::site_of(&origin)
+}
+
+/// The version line of the Public Suffix List the core ships.
+#[uniffi::export]
+pub fn psl_version() -> String {
+    rootpass::site::list_version().to_string()
+}
+
 /// Parse a TOTP URI or bare base32 secret ([TOT-1]). Returns `{uri, issuer, label, algorithm, digits, period}` as
 /// canonical JSON, `uri` normalized for the login's `totp` field. → `bad_totp`
 #[uniffi::export]

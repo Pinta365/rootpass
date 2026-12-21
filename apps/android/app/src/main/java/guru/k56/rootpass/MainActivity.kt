@@ -787,7 +787,7 @@ private fun Editor(id: String?, type: String, close: () -> Unit) {
     val fields = Items.fields(item)
     val values = remember(id) {
         val m = mutableMapOf("title" to fields.optString("title"), "note" to fields.optString("note"))
-        for (f in def.fields) m[f.name] = if (f.url) Items.allUrls(fields).joinToString("\n") else fields.optString(f.name)
+        for (f in def.fields) m[f.name] = if (f.url) Items.addressLines(fields).joinToString("\n") else fields.optString(f.name)
         androidx.compose.runtime.mutableStateMapOf<String, String>().apply { putAll(m) }
     }
     val revealed = remember(id) { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
@@ -818,7 +818,7 @@ private fun Editor(id: String?, type: String, close: () -> Unit) {
                 lines.forEachIndexed { i, u ->
                     if (u.isNotBlank()) {
                         try {
-                            Items.checkUrl(u)
+                            Items.parseAddress(u)
                         } catch (e: Items.Invalid) {
                             urlError = e.code()
                             urlBad = i
@@ -885,6 +885,11 @@ private fun Editor(id: String?, type: String, close: () -> Unit) {
                 if (lines.size < Items.URLS_MAX) {
                     TextButton(onClick = { values[f.name] = (values[f.name] ?: "") + "\n" }) { Text("Add address") }
                 }
+                Text(
+                    "*.example.com fills on every page of example.com and its subdomains, over https.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 continue
             }
             Field(f.label, values[f.name] ?: "", { values[f.name] = it; error = ""; if (f.url) urlError = "" }, secret = f.secret, reveal = revealed[f.name] == true, singleLine = !f.multiline,

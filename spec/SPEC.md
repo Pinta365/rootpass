@@ -526,14 +526,21 @@ A failed tag → `bad_item`. Each encryption uses a fresh nonce.
   normative. Unknown types and fields are kept and synced unchanged but not shown. → `bad_item`
   for a schema error.
 - **[ITM-4]** A `login` item's addresses are a list of `{ "url": "<absolute https URL, or http for a saved http site>",
-  "match": "origin" | "site" }`. `origin` (the default) matches scheme, host and port exactly; `site` matches the same
-  scheme and registrable domain (by the Public Suffix List the client ships). Autofill uses only these rules ([CLI-5]).
-  A login holds at most 32 addresses and fills on any of them. There is no implicit `www` rule:
-  `https://www.example.com` and `https://example.com` are different origins, and a user who signs in on both saves
-  both addresses, which every client's editor lets the user enter. A client that ships no Public Suffix List treats `site` as `origin`
-  (the stricter rule), never as a looser one. *Decided (2026-12-19):* v1 clients ship none. Several addresses per
-  login cover the common case (`www`), and a shipped list goes stale and fills on every host of a domain, including
-  ones the user never signed in to.
+  "match": "origin" | "site" }`. `origin` (the default) matches scheme, host and port exactly; `site` also matches any
+  `https` page whose host has the same registrable domain as the address's, by the Public Suffix List the core ships
+  (`crates/rootpass/data`, both its ICANN and private sections, with the list's version line; `site::site_of`), port
+  aside. A `site` address that is not `https`, or whose host has no registrable domain of its own (an IP address, a
+  public suffix such as `github.io`), matches as `origin`, never more widely; a client that cannot reach the core's list
+  does the same. Autofill uses only these rules ([CLI-5]). A login holds at most 32 addresses and fills on any of them.
+  There is no implicit `www` rule: `https://www.example.com` and `https://example.com` are different origins, and a
+  user who signs in on both saves both addresses, which every client's editor lets the user enter. Every address is
+  `origin` unless the user writes it as a whole-site address: in the editors, a line starting with `*.` (as in
+  `*.example.com`, also after `https://`), which must be `https` and have a registrable domain of its own, or the
+  editor refuses it with a message; the editors show a `site` address the same way. Imports and saved logins ([CLI-9],
+  [CLI-11]) are always `origin`, and saving looks for a login by its exact origin. *Decided (2026-12-21, #38):* the
+  core ships a pinned list, refreshed with `scripts/update-psl.py` before each release, and `site` is opt-in per
+  address. It fills on hosts of the domain the user never signed in to, and a list that has gone stale can miss a new
+  private suffix, so the choice stays explicit (THREAT_MODEL.md T-P29, AR-P31).
   An address the user types without a scheme (`npmjs.org`, `example.com:8443`) is stored with `https://`; any other
   scheme is refused with a message, never silently.
 - **[ITM-5]** Values are displayed only as text and never interpreted as HTML, script or a URL to load without the
