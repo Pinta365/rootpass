@@ -3,7 +3,8 @@
 // ([FLD-4]).
 import { loadCore, random } from './core.js';
 import { ERROR } from './ui.js';
-import { b64, unlockDevice, unb64 } from './device.js';
+import { b64, keysFor, readChange, same, sealCache, sealChange, unlockDevice, unb64 } from './device.js';
+import { KEEP_OLD_DAYS, equal, nextStep } from './change.js';
 import { compareLogs, fetchLog, signIn } from './rootcard-client.js';
 import { REASONS, REENTRY_DAYS, passwordReason } from './instance.js';
 import { S1_ERRORS, isPassword, kitSheet, secretName, typedR } from './s1.js';
@@ -19,8 +20,8 @@ import { TYPE_ICONS, icon } from './icons.js';
 import { totpCode } from './totp.js';
 import { health, healthLabels, inHealthFilter } from './health.js';
 import {
-  SyncError, acceptPut, finishKit, finishRevocations, hasPending, keep, knownEpochs, rotateStore, saveChange, server,
-  storeReply, syncStore,
+  SyncError, acceptPut, finishKit, finishRevocations, hasPending, keep, knownEpochs, openWith, rotateStore, saveChange,
+  server, storeReply, syncStore,
 } from './sync.js';
 import { asServer, peers } from './peer.js';
 import * as db from './db.js';
@@ -56,6 +57,14 @@ const links = new Map(); // peer device id → open link
 let selecting = false; // [FLD-10]: the list is in selection mode
 const selected = new Set(); // selected item ids
 let shownIds = []; // the ids the list shows now
+// A master password change (SPEC §3.2), while unlocked: the device's keys from the change record's other half, the key
+// for the cache and the record, the record itself (halves erased on lock), and this device's R.
+let others = [];
+let cacheKey;
+let change;
+let heldR;
+let serverKey; // the keys this device signed in with at the sync server: during a change, perhaps the old ones ([PW-12])
+let strictNew; // a typed password that did not open this device in strict mode: perhaps the new one ([PW-11])
 
 // [CLI-3]: the locked page says when and why the store last locked (no secrets: the time and this message only).
 function showLastLock(last) {
@@ -71,6 +80,14 @@ function lock(why) {
   }
   store?.free();
   device?.free();
+  for (const o of others) o.free();
+  others = [];
+  change?.old.fill(0);
+  change?.new.fill(0);
+  heldR?.fill(0);
+  change = heldR = cacheKey = undefined;
+  $('rekey').hidden = true;
+  hidePwChange();
   store = device = storeId = editing = undefined;
   records = new Map();
   items = new Map();
@@ -94,7 +111,7 @@ function lock(why) {
   setSelecting(false); // [FLD-10]: the selection goes with the lock
   stopDirect();
   api?.logout();
-  api = undefined;
+  api = serverKey = undefined;
   seen = {};
 }
 
@@ -212,7 +229,7 @@ async function reopenStore(e) {
   store = undefined;
   try {
     const head = await db.get('heads', storeId);
-    store = core.Store.open(head, device);
+    store = openAs(head);
     records = new Map();
     for (const r of await db.all('records')) {
       const rec = JSON.parse(r);
@@ -467,6 +484,310 @@ async function rotateHere(revokeIds, kitBox) {
   render();
   renderDevices();
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Changing the master password (SPEC §3.2). The device where it is changed writes one head that rotates the store key,
+// moves its own keys and the kit to the new password and sets the new `seed` ([PW-10]); every other device rekeys
+// itself when it is next unlocked ([PW-11]). The change record ([PW-9]) makes each step repeatable after an
+// interruption; `settle` runs after every unlock and sync and takes the next step ([PW-12], [PW-13]).
+
+/** Wait until no sync runs, then hold syncs off while `fn` changes the store. */
+async function exclusive(fn) {
+  for (let i = 0; (syncing || directRun) && i < 300; i++) await new Promise((r) => setTimeout(r, 100));
+  if (syncing || directRun) throw new Error('a sync is still running; try again in a moment');
+  syncing = true;
+  try {
+    return await fn();
+  } finally {
+    syncing = false;
+  }
+}
+
+/** Keep the change record ([PW-9]) and, with it, whatever else `ops` writes, in one transaction. */
+async function keepChange(rec, ops = [], key = cacheKey) {
+  await db.batch([...ops, rec ? ['put', 'meta', 'change', await sealChange(key, rec)] : ['del', 'meta', 'change']]);
+}
+
+/** This device's keys from the half `r` among those held now, or undefined. */
+const keysOf = (r) => [device, ...others].find((k) => equal(k.seedPin, core.seedPin(r)));
+
+let settling = false;
+async function settle() {
+  if (!pw || !store || settling || syncing) return;
+  settling = true;
+  try {
+    const body = JSON.parse(store.body());
+    const seed = unb64(body.seed);
+    const pins = change && { old: core.seedPin(change.old), new: core.seedPin(change.new), kit: !!change.kit, done: !!change.done };
+    const step = nextStep({ seed, mine: device.seedPin, rec: pins });
+    if (step === 'change') {
+      await passwordHead();
+      scheduleSync(0);
+    } else if (step === 'rekey') {
+      await rekeyHead();
+      scheduleSync(0);
+    } else if (step === 'finish') {
+      await finishChange();
+    } else if (step === 'lost' || step === 'drop') {
+      if (step === 'lost' && change.kit) {
+        status('The master password was changed on another device at the same time, and that change was kept. The kit this device showed for your change does not work: destroy it.');
+      }
+      change.old.fill(0);
+      change.new.fill(0);
+      change = undefined;
+      await keepChange(undefined);
+      settling = false;
+      return settle();
+    } else if (step === 'ask') {
+      if (change?.done && change.kit) {
+        status('The master password was changed again on another device. Make a new emergency kit once this device uses the new password.');
+      }
+      // [PW-11]: a password typed at this unlock that is the store's new one needs no second asking.
+      if (strictNew && equal(core.seedPin(strictNew), seed)) {
+        const r = strictNew;
+        strictNew = undefined;
+        await startRekey(r);
+      } else {
+        $('rekey').hidden = false;
+      }
+    } else if (change?.done && now() - change.done > KEEP_OLD_DAYS * 86400) {
+      // [PW-12]: the old half is kept for the re-entry interval only.
+      for (const o of others) o.free();
+      others = [];
+      change.old.fill(0);
+      change.new.fill(0);
+      change = undefined;
+      await keepChange(undefined);
+    }
+  } catch (e) {
+    status(`The master password change could not continue: ${S1_ERRORS[e.message] ?? e.message}. It continues at the next unlock.`);
+  } finally {
+    strictNew?.fill(0);
+    strictNew = undefined;
+    settling = false;
+  }
+}
+
+/** [PW-10]: rotate the store key with this device's new keys, the new kit and the new `seed`. */
+async function passwordHead() {
+  const newKeys = keysOf(change.new);
+  if (!newKeys) throw new Error('not_enrolled');
+  await exclusive(async () => {
+    if (equal(device.seedPin, newKeys.seedPin)) return; // made meanwhile
+    const listedIds = Object.keys(JSON.parse(store.body()).items);
+    const all = canonicalString(listedIds.map((id) => JSON.parse(records.get(id))));
+    const out = new Map();
+    for (const r of JSON.parse(store.changePassword(device, newKeys, unb64(change.kit.box), now(), all, random))) {
+      out.set(r.id, canonicalString(r));
+    }
+    const head = store.commit(random);
+    records = out;
+    await keep(storeId, out, head); // the new head with every re-encrypted record, at once (SY5)
+    useKeys(newKeys);
+  });
+  decryptAll();
+  render();
+  renderDevices();
+}
+
+/** [PW-11]: move this device's entry to its keys from the new password. */
+async function rekeyHead() {
+  const newKeys = keysOf(change.new);
+  if (!newKeys) throw new Error('not_enrolled');
+  await exclusive(async () => {
+    if (equal(device.seedPin, newKeys.seedPin)) return; // made meanwhile
+    store.rekey(device, newKeys, random);
+    await saveChange(storeId, store.commit(random), new Map());
+    useKeys(newKeys);
+  });
+  renderDevices();
+}
+
+/**
+ * [PW-12]: the store lists this device's new keys. Once the head is agreed (with the server's copy; at once in direct
+ * mode or without sync), cache the new half, give the server the new kit key at the next sign-in, and keep the old
+ * half for the re-entry interval (in strict mode only until the server has the new auth key).
+ */
+async function finishChange() {
+  const cfg = await db.get('meta', 'sync');
+  if (cfg?.registered && cfg.mode !== 'direct' && (await db.get('meta', `base:${storeId}`)) !== store.head()) return;
+  const meta = await db.get('meta', 'device');
+  const ops = [];
+  let key = cacheKey;
+  if (change.newId && change.newId !== meta.id) {
+    // A new id after an unusable auth seed ([DEV-5]): its own cache key, from its own device half.
+    key = change.newCacheKey ?? (await keysFor(core, meta, change.new)).cacheKey;
+    meta.id = change.newId;
+  }
+  if (!meta.strict) meta.cache = await sealCache(key, change.new);
+  ops.push(['put', 'meta', 'device', meta]);
+  if (change.kit) ops.push(['put', 'meta', 'kitauth', { key: change.kit.auth }]); // sent at the next sign-in
+  ops.push(['put', 'meta', 'rootcard', { at: now() }]); // the new password was just typed ([UNL-3])
+  change.done = now();
+  const drop = meta.strict && !cfg?.registered;
+  await keepChange(drop ? undefined : change, ops, key);
+  cacheKey = key;
+  if (drop) {
+    change.old.fill(0);
+    change.new.fill(0);
+    change = undefined;
+  }
+  $('rekey').hidden = true;
+  status(change?.kit || !change
+    ? 'The master password was changed. Unlock your other devices once: each asks for the new password.'
+    : 'This device now uses the new master password.');
+  if (api) api.drop(); // the next sign-in replaces the auth key at the server
+  scheduleSync(0);
+}
+
+/**
+ * [PW-12], [SRV-22]: the server still knows this device by `old`, its keys from the old half: register the current
+ * keys in their place, signed by `old`, and sign in again with them. A new id is registered and the old one removed.
+ */
+async function replaceAuth(s, account, old) {
+  await s.registerPassword('approver', account, old, device.id, device.authPublic);
+  if (b64(old.id) !== b64(device.id)) {
+    const { challenge } = await s.call('POST', '/challenge', { account });
+    const sig = b64(old.signRemove(account, old.id, unb64(challenge), s.origin));
+    await s.call('POST', `/devices/${b64(old.id)}/remove`, { nonce: challenge, sig }).catch(() => {});
+  }
+  s.drop();
+  await s.login(account, device);
+  serverKey = device;
+  change.auth = true;
+  const meta = await db.get('meta', 'device');
+  if (meta.strict) {
+    // Strict mode keeps no R once the server has the new key ([PW-9], [PW-12]).
+    change.old.fill(0);
+    change.new.fill(0);
+    change = undefined;
+    for (const o of others) o.free();
+    others = [];
+  }
+  await keepChange(change);
+}
+
+/** [PW-11]: the user gave the new password of a change made elsewhere: keep the record, then rekey. */
+async function startRekey(r) {
+  settling = true; // no other step runs while this one does
+  const meta = await db.get('meta', 'device');
+  let halves;
+  const { device: newKeys, id, cacheKey: newKey } = await keysFor(core, meta, r, (x, d) => { halves = { r: b64(x), d: b64(d) }; });
+  const old = heldR ?? change.new; // the half this device's keys come from now
+  change = { v: 1, old: old.slice(), new: r, oldId: b64(device.id), newId: id, newCacheKey: id !== meta.id ? newKey : undefined };
+  await keepChange(change);
+  others.push(newKeys);
+  await rekeyHead();
+  await startKeeper(halves); // autofill opens the store with the new keys
+  $('rekey').hidden = true;
+  await runSync(); // [PW-12]: the change completes once the server holds the head
+  settling = false;
+  await settle();
+}
+
+$('rekey-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const f = ev.target;
+  try {
+    const r = typedR(core, f.password.value, JSON.parse(store.head()).account, store); // checked against `seed`
+    f.password.value = '';
+    await startRekey(r);
+  } catch (e) {
+    settling = false;
+    status(`${S1_ERRORS[e.message] ?? e.message}`);
+  } finally {
+    f.password.value = '';
+  }
+});
+$('rekey-later').addEventListener('click', () => {
+  $('rekey').hidden = true;
+  status('This device keeps working with its old keys and asks again at the next unlock.');
+});
+
+let pwChange; // { r, r2, box, auth } while the new kit is shown ([PW-8])
+function hidePwChange() {
+  pwChange?.r.fill(0);
+  pwChange?.r2.fill(0);
+  pwChange = undefined;
+  $('pw-kit-code').textContent = '';
+  $('pw-change-show').hidden = true;
+  $('pw-change').hidden = false;
+  $('pw-change').reset();
+}
+
+$('pw-change').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const f = ev.target;
+  let r;
+  let r2;
+  try {
+    const account = JSON.parse(store.head()).account;
+    // [PW-8]: only on a device that uses the current password, with the newest head (synced first).
+    if (change && !change.done) throw new Error('an earlier change is still being finished; sync and try again');
+    if (!equal(device.seedPin, unb64(JSON.parse(store.body()).seed))) {
+      throw new Error('this device does not use the current master password yet; enter the new one first');
+    }
+    if (f.next.value !== f.again.value) throw new Error('The new passwords are not the same.');
+    status('Checking your master password…');
+    await runSync();
+    r = typedR(core, f.current.value, account, store); // [PW-4]: checked against `seed`
+    core.passwordCheck(f.next.value); // [PW-3]
+    r2 = core.seedFromPassword(f.next.value, account);
+    if (same(core, r, r2)) throw new Error('The new password is the same as the current one.');
+    let kit = core.kitGenerate(random);
+    let auth;
+    for (let n = 0; !auth; n++) {
+      try {
+        auth = b64(core.kitAuth(kit, r2, account)); // [KIT-5]: an unusable auth seed means another kit
+      } catch (e) {
+        if (e.message !== 'bad_key' || n > 8) throw e;
+        kit = core.kitGenerate(random);
+      }
+    }
+    pwChange = { r, r2, box: b64(core.kitBox(kit, r2, account)), auth };
+    r = r2 = undefined;
+    $('pw-kit-code').textContent = kitSheet(kit, account);
+    f.hidden = true;
+    $('pw-change-show').hidden = false;
+    status('');
+  } catch (e) {
+    r?.fill(0);
+    r2?.fill(0);
+    status(`Could not change the master password: ${S1_ERRORS[e.message] ?? e.message}`);
+  } finally {
+    f.current.value = '';
+    f.next.value = '';
+    f.again.value = '';
+  }
+});
+$('pw-change-cancel').addEventListener('click', () => { hidePwChange(); status('Nothing was changed.'); });
+$('pw-change-confirm').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  if (!pwChange) return;
+  try {
+    const meta = await db.get('meta', 'device');
+    status('Confirm with your passkey…');
+    let halves;
+    const { device: newKeys, id, cacheKey: newKey } = await keysFor(core, meta, pwChange.r2, (x, d) => { halves = { r: b64(x), d: b64(d) }; });
+    change = {
+      v: 1, old: pwChange.r.slice(), new: pwChange.r2.slice(), oldId: b64(device.id), newId: id,
+      kit: { box: pwChange.box, auth: pwChange.auth }, newCacheKey: id !== meta.id ? newKey : undefined,
+    };
+    hidePwChange();
+    settling = true; // no other step runs while this one does
+    await keepChange(change); // [PW-9]: from here on every step can be repeated
+    others.push(newKeys);
+    await passwordHead();
+    await startKeeper(halves);
+    status('Changing the master password…');
+    await runSync();
+    settling = false;
+    await settle();
+  } catch (e) {
+    settling = false;
+    status(`The master password change could not finish now (${S1_ERRORS[e.message] ?? e.message}). It continues at the next unlock.`);
+  }
+});
 
 // Revoke a device ([ROT-1]): rotate the key here, then sync, which uploads the new epoch and removes the device at
 // the server ([SRV-4]). Offline, the rotation waits in `revoke:<store>` and is made again if the server moved on.
@@ -1118,7 +1439,8 @@ function applySource(account) {
 async function pushKitAuth() {
   const ka = await db.get('meta', 'kitauth');
   if (!pw || !ka || ka.sent === api.origin) return;
-  await api.registerPassword('kit-key', JSON.parse(store.head()).account, device, device.id, unb64(ka.key));
+  const k = serverKey ?? device;
+  await api.registerPassword('kit-key', JSON.parse(store.head()).account, k, k.id, unb64(ka.key));
   await db.put('meta', 'kitauth', { key: ka.key, sent: api.origin });
 }
 
@@ -1231,7 +1553,10 @@ $('unlock').addEventListener('submit', async (ev) => {
     }
     let restore;
     let halves;
-    ({ device, restore } = await unlockDevice(readR, { forceR: !!reason, keep: (r, d) => { halves = { r: b64(r), d: b64(d) }; } }));
+    let typed;
+    ({ device, restore, others, cacheKey, change, r: heldR, typed } = await unlockDevice(readR, {
+      forceR: !!reason, keep: (r, d) => { halves = { r: b64(r), d: b64(d) }; },
+    }));
     if (restore) {
       status('');
       if (await askRestore()) {
@@ -1243,14 +1568,35 @@ $('unlock').addEventListener('submit', async (ev) => {
         await rcSession?.close().catch(() => {});
         rcSession = undefined;
       }
-    } else {
+    } else if (!pw) {
       await confirmDevice(reason);
     }
     if (!(await db.get('meta', 'device')).strict) $('strict-pw').hidden = true;
     const heads = await db.all('heads');
     if (heads.length === 0) throw new Error('no store');
-    store = core.Store.open(heads[0], device); // [UNL-1] step 4
     storeId = JSON.parse(heads[0]).store;
+    try {
+      store = openAs(heads[0]); // [UNL-1] step 4, with the keys of either half during a change ([PW-9])
+    } catch (e) {
+      // [PW-11]: in strict mode a typed password that opens nothing here may be the new one of a change made on
+      // another device. Keep it, and ask for the previous one once.
+      if (pw && (await db.get('meta', 'device')).strict && e.message === 'unlock_failed' && !strictNew) {
+        strictNew = heldR;
+        heldR = undefined;
+        throw new Error('strict_new');
+      }
+      throw e;
+    }
+    // [PW-11]: at a re-entry, a typed password that is not this device's is accepted only as the store's new one.
+    if (typed) {
+      if (!equal(core.seedPin(typed), unb64(JSON.parse(store.body()).seed))) {
+        typed.fill(0);
+        throw new Error('wrong_password');
+      }
+      strictNew = typed;
+    }
+    // [UNL-3]: a typed master password counts as entered only once it is known to be the right one.
+    if (pw) await confirmDevice(reason);
     // Earlier versions kept a pending kit's box here in the clear; the mark is enough ([HED-12], #82).
     if (typeof (await db.get('meta', `kit:${storeId}`)) === 'string') await db.put('meta', `kit:${storeId}`, true);
     for (const r of await db.all('records')) {
@@ -1270,6 +1616,7 @@ $('unlock').addEventListener('submit', async (ev) => {
     await showSync();
     await showBackup();
     await refreshMode();
+    await settle();
     scheduleSync(0);
     await takeSave();
   } catch (e) {
@@ -1277,9 +1624,15 @@ $('unlock').addEventListener('submit', async (ev) => {
     rcSession = undefined;
     lock();
     const wrong = pw && ['wrong_password', 'unlock_failed'].includes(e.message);
+    if (e.message !== 'strict_new' && e.message !== 'wrong_password') {
+      strictNew?.fill(0);
+      strictNew = undefined;
+    }
     status(e.message === 'seed_missing_here'
       ? 'Your rootcard identity no longer holds the rootpass key (a new rootcard instance). Unlock on a device that is not in strict mode to write it back.'
-      : `Unlock failed: ${wrong ? S1_ERRORS.wrong_password : S1_ERRORS[e.message] ?? e.message}`);
+      : e.message === 'strict_new'
+        ? 'That password does not open this device. If you changed the master password on another device, unlock once with the previous one; this device then moves to the new one.'
+        : `Unlock failed: ${wrong ? S1_ERRORS.wrong_password : S1_ERRORS[e.message] ?? e.message}`);
   }
 });
 
@@ -1432,7 +1785,21 @@ async function session(cfg, fresh = false) {
   api ??= server(cfg.url);
   if (fresh) api.drop();
   if (!api.signedIn) {
-    await api.login(JSON.parse(store.head()).account, device);
+    const account = JSON.parse(store.head()).account;
+    // [PW-12]: during a master password change the server knows one of this device's two auth keys. The current
+    // keys first, then the others; a sign-in is refused only when every one is.
+    let signer;
+    for (const k of [device, ...others]) {
+      try {
+        await api.login(account, k);
+        signer = k;
+        break;
+      } catch (e) {
+        if (e.code !== 'unauthorized' || k === others[others.length - 1] || others.length === 0) throw e;
+      }
+    }
+    serverKey = signer;
+    if (signer !== device && change?.done) await replaceAuth(api, account, signer);
     await pushKitAuth().catch(() => {}); // tried again at the next sign-in
   }
   return api;
@@ -1475,12 +1842,33 @@ async function refreshMode() {
 }
 
 const syncCtx = async () => ({
-  core, device, account: (await db.get('meta', 'device')).account, store, storeId, records,
+  core, device, devices: [device, ...others], ownIds: ownIds(), account: (await db.get('meta', 'device')).account, store,
+  storeId, records,
 });
+
+/** This device's ids under its other keys, which a merge must not carry over as another device ([PW-13]). */
+function ownIds() {
+  return others.map((o) => b64(o.id)).filter((id) => id !== b64(device.id));
+}
+
+/** Open a head with this device's keys of either half ([PW-9]) and make the keys that opened it the current ones. */
+function openAs(head) {
+  const { store: opened, opener } = openWith(core, head, { devices: [device, ...others] });
+  useKeys(opener);
+  return opened;
+}
+
+/** Make `keys` (one of this device's) the current keys, keeping the others. */
+function useKeys(keys) {
+  if (!keys || keys === device) return;
+  others = [device, ...others.filter((o) => o !== keys)];
+  device = keys;
+}
 
 function took(r) {
   store = r.store;
   records = r.records;
+  useKeys(r.opener);
   decryptAll();
   render();
   renderDevices();
@@ -1510,6 +1898,7 @@ async function serve(peer, req) {
     if (req.t === 'put') {
       const r = await acceptPut(await syncCtx(), req);
       took(r);
+      setTimeout(() => { settle().catch(() => {}); }, 0);
       syncState(`directly: received at ${new Date().toLocaleTimeString()}`);
       return r.reply;
     }
@@ -1517,6 +1906,7 @@ async function serve(peer, req) {
     if (!l || l.closed) throw new SyncError('closed');
     const r = await syncStore(asServer(l), await syncCtx());
     took(r);
+    setTimeout(() => { settle().catch(() => {}); }, 0);
     return { outcome: r.outcome };
   } catch (e) {
     if (!(e instanceof SyncError)) {
@@ -1533,7 +1923,8 @@ function startDirect(cfg) {
   if (net || !store) return;
   const account = JSON.parse(store.head()).account;
   net = peers({
-    core, device, account, trusted, serve,
+    core, account, trusted, serve,
+    signers: () => [device, ...(change ? others : [])],
     api: { call: (...args) => call(cfg, ...args) },
     onLink: (peer, l) => links.set(peer, l),
   });
@@ -1556,6 +1947,7 @@ async function syncWithPeer(l) {
   try {
     const r = await syncStore(asServer(l), await syncCtx());
     took(r);
+    setTimeout(() => { settle().catch(() => {}); }, 0);
     return r.outcome;
   } catch (e) {
     if (!['stale', 'fork'].includes(e.code ?? e.message)) throw e;
@@ -1612,7 +2004,7 @@ async function directOnce(cfg) {
     }
   }
   await finishRevocations({ call: (...args) => call(cfg, ...args) }, storeId, {
-    account: JSON.parse(store.head()).account, device, origin: new URL(cfg.url).origin,
+    account: JSON.parse(store.head()).account, device: serverKey ?? device, origin: new URL(cfg.url).origin,
   });
   if (done.length > 0 && away.length === 0) await finishKit(storeId);
   await refreshSeen({ call: (...args) => call(cfg, ...args) });
@@ -1641,7 +2033,7 @@ async function runSync() {
     const meta = await db.get('meta', 'device');
     const once = async (fresh) => {
       const s = await session(cfg, fresh);
-      return { s, r: await syncStore(s, { core, device, account: meta.account, store, storeId, records }) };
+      return { s, r: await syncStore(s, await syncCtx()) };
     };
     let res;
     try {
@@ -1653,10 +2045,12 @@ async function runSync() {
     }
     const { s, r } = res;
     took(r);
-    await finishRevocations(s, storeId, { account: meta.account, device, origin: s.origin });
+    await finishRevocations(s, storeId, { account: meta.account, device: serverKey ?? device, origin: s.origin });
     await refreshSeen(s);
     await finishKit(storeId);
     syncState(`with ${cfg.url}: ${r.outcome} at ${new Date().toLocaleTimeString()}`);
+    syncing = false;
+    await settle();
   } catch (e) {
     if (e.code === 'unauthorized') {
       // [CLI-13]: a refused device never registers again by itself; it says why sync is off.
@@ -1760,12 +2154,19 @@ $('sync-off-cancel').addEventListener('click', () => showSync());
 async function joinServer(reg, password) {
   const identity = await db.get('meta', 'identity');
   const account = JSON.parse(store.head()).account;
-  try {
-    await reg.login(account, device);
-    return 'known';
-  } catch (e) {
-    if (e.code !== 'unauthorized' && e.code !== 'not_found') throw e;
+  // [PW-12]: during a master password change the server may know this device by its other key; once the change is
+  // complete, the current key takes its place.
+  for (const k of [device, ...others]) {
+    try {
+      await reg.login(account, k);
+      serverKey = k;
+      if (k !== device && change?.done) await replaceAuth(reg, account, k);
+      return 'known';
+    } catch (e) {
+      if (e.code !== 'unauthorized' && e.code !== 'not_found') throw e;
+    }
   }
+  serverKey = device;
   if (pw) {
     await reg.registerPassword('device', account, device);
     const devices = JSON.parse(store.body()).devices;
@@ -1788,10 +2189,10 @@ async function joinServer(reg, password) {
 }
 
 /** Forget the identity at a server ([SRV-9]): a fresh rootcard proof, or this device's signature in a password identity. */
-async function forgetAt(s, password) {
+async function forgetAt(s, password, key = serverKey ?? device) {
   const account = JSON.parse(store.head()).account;
   if (pw) {
-    await s.forgetPassword(account, device);
+    await s.forgetPassword(account, key);
     return;
   }
   const identity = await db.get('meta', 'identity');
@@ -1899,13 +2300,14 @@ $('move-server').addEventListener('submit', async (ev) => {
       if (head !== store.head()) throw new SyncError('stale');
     }
     // 2. Join the new server as turning sync on does.
+    const oldKey = serverKey ?? device; // the key the old server knows ([PW-12])
     const joined = await joinServer(reg, f.password.value);
     if (joined === 'password') {
       status('The new server does not know this browser yet. Enter your rootcard password to register it.');
       await showSync();
       return;
     }
-    if (!reg.signedIn) await reg.login(JSON.parse(store.head()).account, device);
+    if (!reg.signedIn) await reg.login(JSON.parse(store.head()).account, serverKey ?? device);
     // 3. A new identity there gets this device's mode before anything is uploaded; else the server's mode counts.
     const mode = cfg.mode ?? 'copy';
     let newMode = mode;
@@ -1918,8 +2320,7 @@ $('move-server').addEventListener('submit', async (ev) => {
     // 4. Sync with the new server; with a copy, its head must be the one held here.
     to = { url: reg.origin, registered: true, mode: newMode };
     if (newMode === 'copy') {
-      const meta = await db.get('meta', 'device');
-      took(await syncStore(reg, { core, device, account: meta.account, store, storeId, records }));
+      took(await syncStore(reg, await syncCtx()));
       const there = canonicalString((await reg.call('GET', `/stores/${storeId}`)).head);
       if (there !== store.head()) throw new SyncError('stale');
     }
@@ -1936,9 +2337,9 @@ $('move-server').addEventListener('submit', async (ev) => {
         let at = old?.origin === new URL(cfg.url).origin && old.signedIn ? old : undefined;
         if (!at) {
           at = server(cfg.url);
-          await at.login(JSON.parse(store.head()).account, device);
+          await at.login(JSON.parse(store.head()).account, oldKey);
         }
-        await forgetAt(at, f.password.value);
+        await forgetAt(at, f.password.value, oldKey);
         note = `Moved to ${reg.origin}, and the old server deleted everything it held for this rootpass.`;
       } catch (e) {
         note = `Moved to ${reg.origin}, but the old server could not delete this rootpass: ${e.code ?? e.message}`;
@@ -2004,7 +2405,7 @@ $('enroll-approve').addEventListener('click', async () => {
       const id = Object.keys(devices).find((d) => !before.has(d));
       const cfg = await db.get('meta', 'sync');
       const s = await session(cfg);
-      await s.registerPassword('approver', JSON.parse(head).account, device, unb64(id), unb64(devices[id].auth.split(':')[1]));
+      await s.registerPassword('approver', JSON.parse(head).account, serverKey ?? device, unb64(id), unb64(devices[id].auth.split(':')[1]));
     }
     $('enroll').reset();
     renderDevices();

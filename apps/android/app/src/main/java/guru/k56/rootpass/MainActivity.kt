@@ -501,6 +501,7 @@ private fun OpenScreen(activity: MainActivity) {
     BackHandler(enabled = page != Page.List) { page = Page.List }
     when (val p = page) {
         Page.List -> ItemList(
+            activity = activity,
             onOpen = { page = Page.Edit(it, Vault.items[it]?.optString("type") ?: "login") },
             onNew = { page = Page.Edit(null, it) },
             onSettings = { page = Page.Settings },
@@ -509,6 +510,40 @@ private fun OpenScreen(activity: MainActivity) {
         Page.Codes -> CodesScreen(onOpen = { page = Page.Edit(it, "login") }) { page = Page.List }
         is Page.Edit -> Editor(p.id, p.type) { page = Page.List }
         Page.Settings -> SettingsScreen(activity) { page = Page.List }
+    }
+}
+
+/**
+ * [PW-11]: the master password was changed on another device. This phone keeps opening with its old keys until the
+ * user types the new password here; it can wait.
+ */
+@Composable
+private fun RekeyCard(activity: MainActivity) {
+    val scope = rememberCoroutineScope()
+    var pw by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    SectionCard("The master password was changed") {
+        Text("It was changed on another device. Enter the new master password once to move this phone to it. Until then it keeps working as before.")
+        Field("New master password", pw, { pw = it; error = "" }, secret = true, last = true)
+        Banner(error, Tone.ERROR)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(enabled = pw.isNotEmpty() && !busy, onClick = {
+                val typed = pw
+                pw = ""
+                busy = true
+                scope.launch {
+                    try {
+                        Vault.rekey(activity, typed)
+                    } catch (e: Exception) {
+                        error = friendly(e)
+                    } finally {
+                        busy = false
+                    }
+                }
+            }) { Text("Use the new password") }
+            OutlinedButton(onClick = { Vault.rekeyLater() }) { Text("Later") }
+        }
     }
 }
 
@@ -523,7 +558,7 @@ private fun Avatar(title: String) {
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun ItemList(onOpen: (String) -> Unit, onNew: (String) -> Unit, onSettings: () -> Unit, onCodes: () -> Unit) {
+private fun ItemList(activity: MainActivity, onOpen: (String) -> Unit, onNew: (String) -> Unit, onSettings: () -> Unit, onCodes: () -> Unit) {
     val context = LocalContext.current
     var q by remember { mutableStateOf("") }
     var newType by remember { mutableStateOf(false) }
@@ -646,6 +681,7 @@ private fun ItemList(onOpen: (String) -> Unit, onNew: (String) -> Unit, onSettin
                 }
             }
             Banner(Vault.status, dismiss = { Vault.status = "" })
+            if (Vault.rekeyAsked) RekeyCard(activity)
             LazyColumn(Modifier.fillMaxWidth()) {
                 if (shown.isEmpty()) {
                     item {
@@ -1097,6 +1133,12 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
     val secret = S1.secretName(master)
     var kitBusy by remember { mutableStateOf(false) }
     var newKit by remember { mutableStateOf<Vault.NewKit?>(null) }
+    // [PW-8]: a master password change while its new kit is shown.
+    var pwCurrent by remember { mutableStateOf("") }
+    var pwNext by remember { mutableStateOf("") }
+    var pwAgain by remember { mutableStateOf("") }
+    var pwBusy by remember { mutableStateOf(false) }
+    var pwChange by remember { mutableStateOf<Vault.PasswordChange?>(null) }
     var confirmKey by remember { mutableStateOf(false) }
     var importPlan by remember { mutableStateOf<Vault.ImportPlan?>(null) }
     var newFolder by remember { mutableStateOf("") }
@@ -1172,7 +1214,7 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
             }
         }
     }
-    DisposableEffect(Unit) { onDispose { newKit?.wipe() } }
+    DisposableEffect(Unit) { onDispose { newKit?.wipe(); pwChange?.wipe() } }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
@@ -1587,7 +1629,7 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
         TextButton(onClick = { advanced = !advanced }, modifier = Modifier.fillMaxWidth()) {
             Text(if (advanced) "Hide advanced settings" else "Advanced settings")
         }
-        if (advanced || newKit != null) {
+        if (advanced || newKit != null || pwChange != null) {
             SectionCard("Import") {
                 val plan = importPlan
                 val own = exportPlan
@@ -1655,6 +1697,58 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
                     val ext = if (plainFormat == "bitwarden-csv") "csv" else "json"
                     savePlain.launch("rootpass-unencrypted-${java.time.LocalDate.now()}.$ext")
                 })
+            }
+
+            // SPEC §3.2: only a password identity has a master password to change.
+            val changing = pwChange
+            if (master && changing != null) {
+                KitConfirm(changing, title = "Your new emergency kit", failed = "Could not change the master password", cancel = {
+                    changing.wipe()
+                    pwChange = null
+                    status = "Nothing was changed."
+                }) {
+                    pwChange = null
+                    status = "Changing the master password…"
+                    error = ""
+                    scope.launch {
+                        try {
+                            Vault.changePassword(activity, changing)
+                            status = ""
+                        } catch (e: Exception) {
+                            status = ""
+                            error = "The master password change could not finish now (${friendly(e)}). It continues at the next unlock."
+                        }
+                    }
+                }
+            } else if (master) {
+                SectionCard("Change the master password") {
+                    Text("Your other devices keep working and ask for the new password the next time you open them. You get a new emergency kit; the old kit stops working.")
+                    Field("Current master password", pwCurrent, { pwCurrent = it }, secret = true)
+                    Field("New master password", pwNext, { pwNext = it }, secret = true)
+                    Field("New master password again", pwAgain, { pwAgain = it }, secret = true, last = true)
+                    PrimaryButton(
+                        "Change the master password",
+                        enabled = pwCurrent.isNotEmpty() && pwNext.isNotEmpty() && pwAgain.isNotEmpty(),
+                        busy = pwBusy,
+                        onClick = {
+                            val (c, n, a) = Triple(pwCurrent, pwNext, pwAgain)
+                            pwCurrent = ""
+                            pwNext = ""
+                            pwAgain = ""
+                            pwBusy = true
+                            error = ""
+                            scope.launch {
+                                try {
+                                    pwChange = Vault.preparePasswordChange(c, n, a)
+                                } catch (e: Exception) {
+                                    error = "Could not change the master password: ${friendly(e)}"
+                                } finally {
+                                    pwBusy = false
+                                }
+                            }
+                        },
+                    )
+                }
             }
 
             val shown = newKit

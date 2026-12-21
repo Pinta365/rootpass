@@ -220,6 +220,8 @@ fun friendly(e: Throwable): String = when (val c = e.code()) {
     "unauthorized" -> "The server did not accept the sign-in. Try again."
     "seed_changed" -> "Your rootcard identity holds a different Rootpass key than this phone was set up with."
     "wrong_password" -> "That is not the master password."
+    "strict_new" -> "That password does not open this phone. If you changed the master password on another device, " +
+        "unlock once with the previous one; this phone then moves to the new one."
     "not_allowed" -> "This sync server does not accept identities with a master password."
     "not_empty" -> "The server holds a store this phone does not have. Sync your other devices first."
     "stale" -> "Rootpass is busy with other changes. Try again in a moment."

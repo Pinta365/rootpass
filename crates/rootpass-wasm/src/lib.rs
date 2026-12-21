@@ -120,6 +120,12 @@ impl Device {
         self.0.auth_public.to_vec()
     }
 
+    /// `pin(R)` of the `R` these keys come from, in memory only: compared with a password identity's `seed` ([PW-11]).
+    #[wasm_bindgen(getter, js_name = seedPin)]
+    pub fn seed_pin(&self) -> Vec<u8> {
+        self.0.seed_pin().to_vec()
+    }
+
     /// Sign a server sign-in challenge ([SRV-5]).
     #[wasm_bindgen(js_name = signLogin)]
     pub fn sign_login(&self, account: &str, nonce: &[u8], url: &str) -> Result<Vec<u8>, JsError> {

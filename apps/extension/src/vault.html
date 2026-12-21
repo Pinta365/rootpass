@@ -27,6 +27,15 @@
       <button type="button" id="settings-toggle" class="quiet" aria-pressed="false" aria-controls="settings">Settings</button>
       <button id="lock" class="quiet">Lock</button>
     </div>
+    <div id="rekey" class="warn" hidden>
+      <p><strong>Your master password was changed on another device.</strong> Enter the new one so that this device
+        uses it too. Until then this device keeps working with its old keys.</p>
+      <form id="rekey-form">
+        <label>New master password <input name="password" type="password" autocomplete="current-password" required></label>
+        <button>Use the new password</button>
+        <button type="button" id="rekey-later" class="quiet">Later</button>
+      </form>
+    </div>
     <div id="workspace" class="workspace">
       <div class="list-col">
         <div class="tools-bar">
@@ -214,6 +223,28 @@
         <label><input name="understood" type="checkbox" required> I understand that this file is not protected</label>
         <button class="danger">Download unencrypted file</button>
       </form>
+      <section class="password-only" hidden>
+        <h3>Change the master password</h3>
+        <p class="sub">You get a new emergency kit at the same time: the old kit stops working for everything from now on.
+          Your other devices keep working and ask for the new password the next time you unlock them.</p>
+        <form id="pw-change">
+          <label>Current master password <input name="current" type="password" autocomplete="current-password" required></label>
+          <label>New master password <input name="next" type="password" autocomplete="new-password" minlength="12" required></label>
+          <label>New master password again <input name="again" type="password" autocomplete="new-password" minlength="12" required></label>
+          <button>Continue</button>
+        </form>
+        <div id="pw-change-show" hidden>
+          <p>Your new emergency kit. Write it down or print it before you go on; nothing has changed yet.</p>
+          <p class="warn"><strong>The kit and the master password together open everything.</strong> Keep the kit apart
+            from anything that holds the password, and never write the password on it.</p>
+          <pre id="pw-kit-code"></pre>
+          <form id="pw-change-confirm">
+            <label><input name="saved" type="checkbox" required> I have saved the new kit</label>
+            <button>Change the master password</button>
+            <button type="button" id="pw-change-cancel">Cancel</button>
+          </form>
+        </div>
+      </section>
       <h3>New emergency kit</h3>
       <p class="sub">Make a new kit if yours is lost or someone may have seen it. The store gets a new key and the old kit
         stops working for everything from now on. You need your <span class="secret-name">rootcard password</span>.</p>
