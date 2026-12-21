@@ -346,8 +346,9 @@ function renderDevices() {
 
 // [KIT-4], [ROT-3]: a new kit. R comes from the rootcard vault with the password (checked against this device's pin,
 // [RC-4]); the kit is shown once and two groups retyped ([KIT-2]); then the store key rotates and the new kit is
-// wrapped for the new epoch, so the old kit opens nothing written from now on. Until the server has it, the new kit
-// waits in `kit:<store>` and is applied again on top of a newer head ([CLI-8]).
+// wrapped for the new epoch, so the old kit opens nothing written from now on. Until the server has it, `kit:<store>`
+// marks it as pending and it is carried from this device's head onto a newer head ([CLI-8]); its box is never kept in
+// the clear ([HED-12]).
 let newKit; // { kit box, groups, the two asked group numbers } while the kit is shown
 $('kit-new').addEventListener('submit', async (ev) => {
   ev.preventDefault();
@@ -423,7 +424,6 @@ $('kit-confirm').addEventListener('submit', async (ev) => {
     return;
   }
   try {
-    await db.put('meta', `kit:${storeId}`, b64(box));
     if (auth) await db.put('meta', 'kitauth', { key: auth }); // sent to the server at the next sign-in ([SRV-22])
     await rotateHere([], box);
     hideKit();
@@ -458,7 +458,8 @@ async function rotateHere(revokeIds, kitBox) {
     if (kitBox) store.setKit(kitBox, now(), random);
     const head = store.commit(random);
     records = rotated;
-    await keep(storeId, rotated, head); // the new head with every re-encrypted record, at once (SY5)
+    // The new head with every re-encrypted record, and the pending kit mark, at once (SY5).
+    await keep(storeId, rotated, head, { kit: Boolean(kitBox) });
   } finally {
     syncing = false;
   }
@@ -1240,6 +1241,8 @@ $('unlock').addEventListener('submit', async (ev) => {
     if (heads.length === 0) throw new Error('no store');
     store = core.Store.open(heads[0], device); // [UNL-1] step 4
     storeId = JSON.parse(heads[0]).store;
+    // Earlier versions kept a pending kit's box here in the clear; the mark is enough ([HED-12], #82).
+    if (typeof (await db.get('meta', `kit:${storeId}`)) === 'string') await db.put('meta', `kit:${storeId}`, true);
     for (const r of await db.all('records')) {
       const rec = JSON.parse(r);
       if (rec.store === storeId) records.set(rec.id, r);

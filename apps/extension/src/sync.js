@@ -171,10 +171,10 @@ const listed = (store) => JSON.parse(store.body()).items;
 
 /**
  * Keep a store's new state in one transaction (SY5): `records` (all the head lists, or undefined to leave them as
- * they are), the head, and the meta that goes with it (`base`, `dirty`, `epochs` where given). A page that ends
- * half-way never leaves a head without its records.
+ * they are), the head, and the meta that goes with it (`base`, `dirty`, `epochs` where given; `kit` marks a kit
+ * replaced in this head as pending, [KIT-4]). A page that ends half-way never leaves a head without its records.
  */
-export async function keep(storeId, records, head, { base, dirty, epochs } = {}) {
+export async function keep(storeId, records, head, { base, dirty, epochs, kit } = {}) {
   const ops = [];
   if (records) {
     for (const r of await db.all('records')) {
@@ -186,6 +186,8 @@ export async function keep(storeId, records, head, { base, dirty, epochs } = {})
   if (epochs) ops.push(['put', 'epochs', storeId, epochs]);
   if (base) ops.push(['put', 'meta', `base:${storeId}`, base]);
   if (dirty) ops.push(['put', 'meta', `dirty:${storeId}`, dirty]);
+  // Only a mark: the new kit box is in the head's encrypted body and is never kept in the clear ([HED-12]).
+  if (kit) ops.push(['put', 'meta', `kit:${storeId}`, true]);
   ops.push(['put', 'heads', storeId, head]);
   await db.batch(ops);
 }
@@ -336,7 +338,8 @@ export async function syncStore(api, ctx) {
     const pending = await hasPending(storeId, local);
     if (order === 'newer' && !pending) {
       // Fast-forward: nothing here since the agreed head, so the server's head loses nothing ([HED-3]). The records
-      // are checked with a separate view first: adopting consumes the open store.
+      // are checked with a separate view first, and the open store is freed only once the new view stands: a refused
+      // head leaves it usable.
       const probe = core.Store.open(remoteHead, device);
       let recs;
       try {
@@ -345,7 +348,13 @@ export async function syncStore(api, ctx) {
         probe.free();
       }
       const next = store.adopt(remoteHead, device, epochs);
-      await agreed(core, storeId, remoteHead, remote.epochs, recs);
+      try {
+        await agreed(core, storeId, remoteHead, remote.epochs, recs);
+      } catch (e) {
+        next.free();
+        throw e;
+      }
+      store.free();
       return { store: next, records: recs, outcome: 'pulled' };
     }
     if (order === 'stale') {
@@ -435,13 +444,14 @@ export async function syncStore(api, ctx) {
     // A revocation, a new kit or a new store key made here is made again on top of the server's head ([ROT-1],
     // [KIT-4], [ROT-3]); a rotation there since the agreed head already gave the store a key the old one does not open.
     const revoke = pendingRevoke.filter((d) => JSON.parse(fresh.body()).devices[d]);
-    const kit = await db.get('meta', `kit:${storeId}`);
-    const kitBox = kit && !fresh.hasKit(unb64(kit)) ? unb64(kit) : undefined;
+    // A pending kit is only a mark: its box comes from this device's own encrypted head, never from local storage
+    // ([HED-12]).
+    const kitHere = Boolean(await db.get('meta', `kit:${storeId}`)) && localBody.kit?.box !== freshBody.kit?.box;
     const baseEpoch = JSON.parse(base).epoch;
     const rotatedHere = JSON.parse(local).epoch > baseEpoch && JSON.parse(remoteHead).epoch === baseEpoch;
-    if (revoke.length > 0 || kitBox || rotatedHere) {
+    if (revoke.length > 0 || kitHere || rotatedHere) {
       const rotated = rotateStore(fresh, revoke, recs);
-      if (kitBox) fresh.setKit(kitBox, Math.floor(Date.now() / 1000), random);
+      if (kitHere) fresh.carryKit(store, random);
       recs.clear();
       for (const [id, r] of rotated) recs.set(id, r);
       head = fresh.commit(random);
@@ -497,7 +507,7 @@ export async function acceptPut(ctx, body) {
   // A direct successor ([HED-2] step 1 checked its `prev`) holds everything here; any other newer head may not.
   if (body.head.rev !== JSON.parse(local).rev + 1 && (await hasPending(storeId, local))) throw new SyncError('fork');
   const sent = new Map((body.records ?? []).map((r) => [r.id, canonicalString(r)]));
-  // Check the records with a separate view first: adopting consumes the open store.
+  // Check the records with a separate view first; the open store is freed only once the new view stands.
   const probe = core.Store.open(head, device);
   let recs;
   try {
@@ -506,6 +516,12 @@ export async function acceptPut(ctx, body) {
     probe.free();
   }
   const next = store.adopt(head, device, canonicalString(epochs));
-  await agreed(core, storeId, head, epochs, recs);
+  try {
+    await agreed(core, storeId, head, epochs, recs);
+  } catch (e) {
+    next.free();
+    throw e;
+  }
+  store.free();
   return { store: next, records: recs, reply: { rev: body.head.rev } };
 }

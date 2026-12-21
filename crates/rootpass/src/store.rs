@@ -214,6 +214,12 @@ impl OpenStore {
     /// must still open it; a rotation the device was removed in yields `not_enrolled`. → the codes of
     /// [`Head::verify`] and [`OpenStore::open`]
     pub fn adopt(self, newer: Head, device: &DeviceKeys, epochs: &[crate::head::EpochRecord]) -> Result<Self> {
+        self.adopted(newer, device, epochs)
+    }
+
+    /// [`OpenStore::adopt`] as a separate view: this store is left as it was, also when the newer head is refused, so
+    /// that a client can keep using it ([CLI-8]). → the codes of [`OpenStore::adopt`]
+    pub fn adopted(&self, newer: Head, device: &DeviceKeys, epochs: &[crate::head::EpochRecord]) -> Result<Self> {
         if self.dirty || self.next_epoch.is_some() {
             return Err(Error::Stale);
         }
@@ -397,6 +403,22 @@ impl OpenStore {
             seed: self.body.seed,
         };
         self.add_device(&d, by.as_ref(), info.added, rng)
+    }
+
+    /// Carry the kit over from `from`, the body of another view of this store, as it was set there ([KIT-4], [CLI-8]).
+    /// A merge uses it for a kit replaced on this device since the agreed head: the new kit box is taken from this
+    /// device's own encrypted head, so it is never kept in the clear while it waits ([HED-12]). Returns whether the kit
+    /// changed; `false` if `from` has no kit or the same one. Like [`OpenStore::set_kit`], it is wrapped for the new
+    /// epoch after a rotation.
+    pub fn carry_kit<R: crate::Random>(&mut self, from: &Body, rng: &mut R) -> Result<bool> {
+        let Some((kit_box, added)) = from.kit else {
+            return Ok(false);
+        };
+        if self.body.kit.map(|(b, _)| b) == Some(kit_box) {
+            return Ok(false);
+        }
+        self.set_kit(&kit_box, added, rng)?;
+        Ok(true)
     }
 
     /// Remove a folder. Items in it show without a folder until they are saved again ([FLD-8]). Returns whether it was

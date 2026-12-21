@@ -364,7 +364,9 @@ enrolled.
   from the rootcard vault (the rootcard password), checked against the device's pin ([RC-4]), or in a password
   identity the `R` whose pin is the body's `seed` ([PW-14]), and the kit is confirmed
   as at setup ([KIT-2]). A replacement made offline or overtaken by another device's head is made again on top of the
-  newer head ([CLI-8]).
+  newer head ([CLI-8]). While it waits, the device keeps only a mark that a kit is pending, written with the head that
+  holds the new kit; the new kit box is taken from that head's body when it is made again, so it is never stored
+  outside an encrypted body ([HED-12]).
 
 ---
 
