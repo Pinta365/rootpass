@@ -34,7 +34,7 @@ object Save {
     fun plan(items: Map<String, JSONObject>, c: Captured): SavePlan {
         if (c.origin == null) return SavePlan.New
         val same = items.entries
-            .filter { Items.fillsOrigin(it.value, c.origin) && Items.fields(it.value).optString("username") == c.username }
+            .filter { Items.fillsOrigin(it.value, c.origin, exact = true) && Items.fields(it.value).optString("username") == c.username }
             .sortedWith { a, b -> Items.order.compare(a.value, b.value) }
         same.firstOrNull { Items.fields(it.value).optString("password") == c.password }?.let { return SavePlan.Same(it.key) }
         return same.firstOrNull()?.let { SavePlan.Update(it.key) } ?: SavePlan.New
@@ -52,7 +52,7 @@ object Save {
                 "title" to f.optString("title"),
                 "username" to f.optString("username"),
                 "password" to c.password,
-                "url" to Items.allUrls(f).joinToString("\n"),
+                "url" to Items.addressLines(f).joinToString("\n"),
                 "totp" to f.optString("totp"),
                 "note" to f.optString("note"),
             )

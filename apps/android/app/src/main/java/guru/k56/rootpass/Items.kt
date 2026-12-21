@@ -105,6 +105,46 @@ object Items {
         return (0 until a.length()).mapNotNull { a.optJSONObject(it)?.optString("url")?.takeIf(String::isNotEmpty) }
     }
 
+    /**
+     * Every address of a login as written in the editor ([ITM-4]): its URL, or for a whole-site address (`match:
+     * "site"`, https only) `*.` and the URL without `https://`, as in `*.example.com/`.
+     */
+    fun addressLines(fields: JSONObject): List<String> {
+        val a = fields.optJSONArray("urls") ?: return emptyList()
+        return (0 until a.length()).mapNotNull { i ->
+            val o = a.optJSONObject(i) ?: return@mapNotNull null
+            val url = o.optString("url").takeIf(String::isNotEmpty) ?: return@mapNotNull null
+            if (o.optString("match") == "site" && url.startsWith("https://")) "*." + url.removePrefix("https://") else url
+        }
+    }
+
+    private val ANY_SCHEME = Regex("^[A-Za-z][A-Za-z0-9+.-]*://")
+
+    /**
+     * One address line of the editor ([ITM-4]) as `(url, match)`. A line starting with `*.` (also after `https:`) is a
+     * whole-site address: it fills on every host of its registrable domain, by the Public Suffix List the core ships,
+     * and only over https. One whose host has no registrable domain of its own (an IP address, a public suffix such
+     * as `github.io`) is refused. → [Invalid]
+     */
+    fun parseAddress(line: String, siteOf: (String) -> String? = { guru.k56.rootpass.core.siteOf(it) }): Pair<String, String> {
+        val t = line.trim()
+        val rest = when {
+            t.startsWith("*.") -> t.substring(2)
+            t.startsWith("https://*.", ignoreCase = true) -> "https://" + t.substring("https://*.".length)
+            else -> return checkUrl(t) to "origin"
+        }
+        if (ANY_SCHEME.containsMatchIn(rest) && !rest.startsWith("https://", ignoreCase = true)) {
+            throw Invalid("A whole-site address (*.) must be https.")
+        }
+        val url = checkUrl(rest)
+        if (!url.startsWith("https://")) throw Invalid("A whole-site address (*.) must be https.")
+        val origin = originOf(url) ?: throw Invalid("The address is not a valid URL.")
+        if (siteOf(origin) == null) {
+            throw Invalid("${origin.removePrefix("https://")} is not a site of its own (a public suffix or an IP address); write it without *.")
+        }
+        return url to "site"
+    }
+
     /** Check an address for a login ([ITM-4]): absolute https, or http. Returns the normalized URL. */
     private val SCHEME = Regex("^[A-Za-z][A-Za-z0-9+.-]*:(//|[^0-9])")
 
@@ -209,7 +249,6 @@ object Items {
         val prevFields = previous?.optJSONObject("fields")
         prevFields?.keyList()?.forEach { k -> if (k !in known && k != "conflict") fields.put(k, prevFields.get(k)) }
         fields.put("title", title)
-        val oldUrls = prevFields?.optJSONArray("urls") ?: JSONArray()
         for (f in def.fields) {
             var v = values[f.name] ?: ""
             if (!f.secret && !f.multiline) v = v.trim()
@@ -217,14 +256,13 @@ object Items {
             if (v.isEmpty()) continue
             if (f.pattern != null && !f.pattern.containsMatchIn(v)) throw Invalid("${f.label}: ${f.hint}.")
             if (f.url) {
-                // [ITM-4]: one address per line, in order, each keeping its match rule from the previous item.
+                // [ITM-4]: one address per line, in order; a line starting with `*.` is a whole-site address.
                 val urls = JSONArray()
                 val seen = HashSet<String>()
                 for (line in v.split('\n').map { it.trim() }.filter { it.isNotEmpty() }) {
-                    val url = checkUrl(line)
+                    val (url, match) = parseAddress(line)
                     if (!seen.add(url)) continue
-                    val old = (0 until oldUrls.length()).mapNotNull { oldUrls.optJSONObject(it) }.firstOrNull { it.optString("url") == url }
-                    urls.put(JSONObject().put("url", url).put("match", old?.optString("match", "origin") ?: "origin"))
+                    urls.put(JSONObject().put("url", url).put("match", match))
                 }
                 if (urls.length() > URLS_MAX) throw Invalid("A login holds at most $URLS_MAX addresses.")
                 if (urls.length() > 0) fields.put("urls", urls)
@@ -317,15 +355,25 @@ object Items {
 
     /**
      * Whether a login may fill a page with origin `pageOrigin` ([ITM-4], [CLI-5]). `origin` matches scheme, host and
-     * port exactly. `site` needs the Public Suffix List, which the app does not ship yet, so it is treated as
-     * `origin` (stricter). An http page matches only an http address.
+     * port exactly. `site` also matches any https page with the same registrable domain, by the Public Suffix List the
+     * core ships (`siteOf`); for a host with no registrable domain it is treated as `origin`. With `exact`, every
+     * address is compared as an origin (saving a login looks for the one of that very address). An http page matches
+     * only an http address.
      */
-    fun fillsOrigin(item: JSONObject, pageOrigin: String?): Boolean {
+    fun fillsOrigin(
+        item: JSONObject,
+        pageOrigin: String?,
+        exact: Boolean = false,
+        siteOf: (String) -> String? = { guru.k56.rootpass.core.siteOf(it) },
+    ): Boolean {
         if (pageOrigin == null || item.optString("type") != "login") return false
         val urls = fields(item).optJSONArray("urls") ?: return false
+        val pageSite by lazy { siteOf(pageOrigin) }
         for (i in 0 until urls.length()) {
-            val u = urls.optJSONObject(i)?.optString("url") ?: continue
-            if (originOf(u) == pageOrigin) return true
+            val o = urls.optJSONObject(i) ?: continue
+            val origin = originOf(o.optString("url")) ?: continue
+            if (origin == pageOrigin) return true
+            if (!exact && o.optString("match") == "site" && pageSite != null && siteOf(origin) == pageSite) return true
         }
         return false
     }

@@ -40,6 +40,7 @@ Legend: ✓ done · `#n` missing, tracked in that issue · n/a not relevant, wit
 | Types: login, note, card, identity, SSH key, PKI key; passkeys kept but not shown | [FLD-2] | ✓ | ✓ |
 | Create, edit, delete (delete asks first) | [FLD-1], [FLD-5] | ✓ | ✓ |
 | Several addresses per login (up to 32) | [ITM-4] | ✓ | ✓ |
+| Whole-site addresses (`*.example.com`): fill on every https host of the site, by the core's Public Suffix List | [ITM-4] | ✓ | ✓ |
 | Secret fields hidden until revealed; copy with clipboard clear after 30 s | [FLD-4], [CLI-4] | ✓ | ✓ |
 | Password generator | | ✓ | ✓ |
 | Custom fields: add, edit, mark secret, remove (up to 64) | [FLD-3] | ✓ | ✓ |

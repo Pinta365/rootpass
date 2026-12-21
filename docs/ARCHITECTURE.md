@@ -4,7 +4,7 @@ Draft. Components follow SPEC §13 ([CLI-1]): format and cryptography exist once
 
 | Component | Language | Role |
 |---|---|---|
-| `crates/rootpass` | Rust | Pure core: derivations, wraps, heads, items, padding, export, import from other managers, merge. No I/O |
+| `crates/rootpass` | Rust | Pure core: derivations, wraps, heads, items, padding, export, import from other managers, merge, whole-site matching by the Public Suffix List it embeds (`data/`, MPL-2.0, [ITM-4]). No I/O |
 | `crates/rootpass-wasm` | Rust → WASM | Binding for the extension. Randomness and time from WebCrypto and the page |
 | `crates/rootpass-ffi` | Rust, UniFFI | Binding for Android: the same functions as `rootpass-wasm`, plus the rootcard side (log check, vault fetch signature, unlock, login, seed write, proofs) so the account seed and vault key stay in Rust; the R cache ([UNL-1]) and TOTP ([TOT-1]–[TOT-3]). Random bytes from `getrandom` |
 | `crates/uniffi-bindgen` | Rust | The Kotlin generator, pinned to the binding's UniFFI version (build tool, not shipped) |

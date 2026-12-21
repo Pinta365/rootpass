@@ -12,7 +12,7 @@ import { ASKS, IDLE_MS, answer, ownPage } from './answer.js';
 import { CLIPBOARD_MS } from './clipboard.js';
 import { SAVE_WAIT_MS, savePlan } from './autofill.js';
 import {
-  TYPES, buildItem, inFilter, compare, datesText, customFields, urlLines, isConflict, matches, moveTo, noteIsSecret,
+  TYPES, buildItem, inFilter, compare, datesText, customFields, urlLines, urlLine, isConflict, matches, moveTo, noteIsSecret,
   subtitle, avatarFor, linkFor,
 } from './items.js';
 import { TYPE_ICONS, icon } from './icons.js';
@@ -792,10 +792,12 @@ function fieldRow(f, value) {
   input.value = value ?? '';
   if (f.multiline) input.rows = 3;
   if (f.kind === 'url') {
-    // [ITM-4]: one address per line, e.g. both example.com and www.example.com.
+    // [ITM-4]: one address per line, e.g. both example.com and www.example.com; *.example.com for the whole site.
     input.rows = 2;
     input.spellcheck = false;
     input.placeholder = 'example.com\nwww.example.com';
+    input.title = 'One address per line. Start a line with *. (as in *.example.com) to fill on every page of that site, '
+      + 'its subdomains included, over https.';
   }
   if (f.secret && f.multiline) {
     // [FLD-4]: a hidden key block is masked until shown.
@@ -840,6 +842,11 @@ function fieldRow(f, value) {
   }
   tools.append(button('Copy', () => copy(input.value)));
   label.append(tools);
+  if (f.kind === 'url') {
+    const hint = Object.assign(document.createElement('small'), { className: 'hint' });
+    hint.textContent = 'One per line. *.example.com fills on every page of example.com and its subdomains, over https.';
+    label.append(hint);
+  }
   return label;
 }
 
@@ -928,7 +935,7 @@ function show(id, focus = true) {
   const rows = [];
   for (const f of def?.fields ?? []) {
     if (f.kind === 'url') {
-      const urls = (Array.isArray(item.fields.urls) ? item.fields.urls : []).map((u) => u?.url).filter((u) => typeof u === 'string');
+      const urls = (Array.isArray(item.fields.urls) ? item.fields.urls : []).filter((u) => typeof u?.url === 'string');
       if (urls.length) rows.push(detailUrls(f.label, urls));
     } else if (f.kind === 'totp') {
       if (item.fields.totp) rows.push(detailTotp(item));
@@ -1006,9 +1013,12 @@ function detailUrls(label, urls) {
   const dd = document.createElement('dd');
   const list = document.createElement('span');
   list.className = 'value links';
-  for (const u of urls) {
-    const href = linkFor(u);
+  for (const addr of urls) {
+    // A whole-site address shows as `*.example.com/` ([ITM-4]) and links to its URL.
+    const u = urlLine(addr);
+    const href = linkFor(addr.url);
     const line = document.createElement('span');
+    if (addr.match === 'site' && addr.url.startsWith('https://')) line.title = `Fills on every page of this site (${new URL(addr.url).hostname} and its subdomains, over https)`;
     if (href) {
       const a = Object.assign(document.createElement('a'), { href, textContent: u, target: '_blank', rel: 'noopener noreferrer' });
       a.referrerPolicy = 'no-referrer';
@@ -1020,7 +1030,7 @@ function detailUrls(label, urls) {
   }
   const tools = document.createElement('span');
   tools.className = 'row-tools';
-  tools.append(iconButton('copy', urls.length === 1 ? 'Copy address' : 'Copy addresses', () => copy(urls.join('\n'))));
+  tools.append(iconButton('copy', urls.length === 1 ? 'Copy address' : 'Copy addresses', () => copy(urls.map((a) => a.url).join('\n'))));
   dd.append(list, tools);
   wrap.append(dt, dd);
   return wrap;
@@ -1317,7 +1327,7 @@ $('editor').addEventListener('submit', async (ev) => {
       }
     }
     item = buildItem(editing.type, values, now(), previous, customValues(),
-      { folder: values.folder });
+      { folder: values.folder }, (o) => core.siteOf(o));
   } catch (e) {
     status(e.message);
     return;

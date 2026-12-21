@@ -16,13 +16,20 @@ export function originOf(url) {
 
 /**
  * Whether a login item may fill a page at `pageUrl` ([ITM-4]). `origin` matches scheme, host and port exactly. `site`
- * needs the Public Suffix List, which the extension does not ship yet, so it is treated as `origin` (stricter). An
- * http page matches only an http address, because the scheme is part of the origin.
+ * also matches any https page with the same registrable domain, by `siteOf`, the core's (the Public Suffix List it
+ * ships); without `siteOf`, or for a host with no registrable domain, `site` is treated as `origin` (stricter). An http
+ * page matches only an http address, because the scheme is part of the origin.
  */
-export function itemMatches(item, pageUrl) {
+export function itemMatches(item, pageUrl, siteOf) {
   const page = originOf(pageUrl);
   if (!page || item?.type !== 'login' || !Array.isArray(item.fields?.urls)) return false;
-  return item.fields.urls.some((u) => typeof u?.url === 'string' && originOf(u.url) === page);
+  const pageSite = siteOf ? siteOf(page) : undefined;
+  return item.fields.urls.some((u) => {
+    if (typeof u?.url !== 'string') return false;
+    const o = originOf(u.url);
+    if (o === page) return true;
+    return u.match === 'site' && pageSite !== undefined && o !== undefined && siteOf(o) === pageSite;
+  });
 }
 
 /**

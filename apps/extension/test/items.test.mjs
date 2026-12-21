@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildItem, checkUrl, compare, conflictCopy, isConflict, matches } from '../src/items.js';
 import { inFilter } from '../src/items.js';
-import { CUSTOM_MAX, URLS_MAX, checkCustom, customFields, datesText, urlLines } from '../src/items.js';
+import { CUSTOM_MAX, URLS_MAX, checkCustom, customFields, datesText, parseAddress, urlLines } from '../src/items.js';
 
 test('[FLD-2] a login is built from form values, empty fields omitted', () => {
   const it = buildItem('login', { title: ' Example ', username: 'astra', password: 'p w', url: 'https://example.com', note: '' }, 10);
@@ -47,7 +47,8 @@ test('[FLD-1] [FLD-5] editing keeps unknown fields, created, the folder and furt
 test('[ITM-4] several addresses, one per line: www and the bare domain both saved', () => {
   const prev = { v: 1, type: 'login', created: 1, modified: 1, fields: { title: 'A', urls: [{ url: 'https://example.com/', match: 'site' }] } };
   const it = buildItem('login', { title: 'A', url: 'example.com\n\n www.example.com \nhttps://example.com/' }, 2, prev);
-  assert.deepEqual(it.fields.urls, [{ url: 'https://example.com/', match: 'site' }, { url: 'https://www.example.com/', match: 'origin' }]);
+  // The line decides: written without *. it is an origin, also where it was a whole-site address before.
+  assert.deepEqual(it.fields.urls, [{ url: 'https://example.com/', match: 'origin' }, { url: 'https://www.example.com/', match: 'origin' }]);
   assert.equal(urlLines(it.fields), 'https://example.com/\nhttps://www.example.com/');
   assert.throws(() => buildItem('login', { title: 'A', url: 'example.com\njavascript:alert(1)' }, 2), /https/);
   const many = Array.from({ length: URLS_MAX + 1 }, (_, i) => `a${i}.example`).join('\n');
@@ -209,4 +210,23 @@ test('[ITM-5] the avatar is a letter and a stable hue, drawn locally', () => {
   assert.equal(avatarFor({ fields: { title: '' , urls: [{ url: 'https://github.com' }] } }).letter, 'G');
   assert.equal(avatarFor({ fields: {} }).letter, '?');
   assert.equal(avatarFor({ fields: { title: '😀 x' } }).letter, '😀');
+});
+
+test('[ITM-4] a line starting with *. is a whole-site address, https only, and shows the same way', () => {
+  const siteOf = (o) => ({ 'https://example.com': 'https://example.com', 'https://a.example.co.uk': 'https://example.co.uk' })[o];
+  assert.deepEqual(parseAddress('*.example.com', siteOf), { url: 'https://example.com/', match: 'site' });
+  assert.deepEqual(parseAddress('https://*.a.example.co.uk/login', siteOf), { url: 'https://a.example.co.uk/login', match: 'site' });
+  assert.deepEqual(parseAddress('example.com', siteOf), { url: 'https://example.com/', match: 'origin' });
+  const it = buildItem('login', { title: 'A', url: '*.example.com\nwww.example.com' }, 2, undefined, undefined, undefined, siteOf);
+  assert.deepEqual(it.fields.urls, [{ url: 'https://example.com/', match: 'site' }, { url: 'https://www.example.com/', match: 'origin' }]);
+  assert.equal(urlLines(it.fields), '*.example.com/\nhttps://www.example.com/');
+  // Round trip: the editor's text saves the same addresses again.
+  assert.deepEqual(buildItem('login', { title: 'A', url: urlLines(it.fields) }, 3, it, undefined, undefined, siteOf).fields.urls, it.fields.urls);
+  // Reject: http, a public suffix or IP address (no site of its own), and other schemes.
+  assert.throws(() => parseAddress('*.http://example.com', siteOf), /https/);
+  assert.throws(() => parseAddress('*.github.io', siteOf), /not a site of its own/);
+  assert.throws(() => parseAddress('*.10.0.0.1', siteOf), /not a site of its own/);
+  assert.throws(() => parseAddress('*.javascript:alert(1)', siteOf), /https|valid/);
+  // An http address stored as site is shown and kept as a plain address.
+  assert.equal(urlLines({ urls: [{ url: 'http://example.com/', match: 'site' }] }), 'http://example.com/');
 });

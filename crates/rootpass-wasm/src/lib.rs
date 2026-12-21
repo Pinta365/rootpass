@@ -797,6 +797,19 @@ pub fn breach_count(body: &str, suffix: &str) -> Result<f64, JsError> {
     Ok(rootpass::breach::count(body, suffix).map_err(err)? as f64)
 }
 
+/// The site of an `https` origin for a `site` address ([ITM-4]): `https://` and the registrable domain by the Public
+/// Suffix List the core ships, or `undefined` when it has none (another scheme, an IP address, a public suffix).
+#[wasm_bindgen(js_name = siteOf)]
+pub fn site_of(origin: &str) -> Option<String> {
+    rootpass::site::site_of(origin)
+}
+
+/// The version line of the Public Suffix List the core ships.
+#[wasm_bindgen(js_name = pslVersion)]
+pub fn psl_version() -> String {
+    rootpass::site::list_version().to_string()
+}
+
 /// Parse a TOTP URI or bare base32 secret ([TOT-1]). Returns `{uri, issuer, label, algorithm, digits, period}` as
 /// canonical JSON, `uri` normalized for the login's `totp` field. → `bad_totp`
 #[wasm_bindgen(js_name = totpParse)]

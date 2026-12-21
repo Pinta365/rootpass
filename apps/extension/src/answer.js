@@ -21,19 +21,21 @@ const now = () => Math.floor(Date.now() / 1000);
 
 /** The answer to `msg`, or undefined when there is none. `items` maps item ids to decrypted items. */
 export async function answer({ core, items, msg }) {
+  // [ITM-4]: whole-site addresses match by the core's Public Suffix List.
+  const siteOf = core?.siteOf ? (o) => core.siteOf(o) : undefined;
   if (msg?.kind === 'matches' && originOf(msg.url)) {
-    return [...items].filter(([, it]) => itemMatches(it, msg.url)).sort(([, a], [, b]) => compare(a, b))
+    return [...items].filter(([, it]) => itemMatches(it, msg.url, siteOf)).sort(([, a], [, b]) => compare(a, b))
       .map(([id, it]) => ({ id, title: it.fields.title, username: it.fields.username ?? '', totp: !!it.fields.totp }));
   }
   if (msg?.kind === 'secret') {
     const it = items.get(msg.id);
-    if (!it || !itemMatches(it, msg.url)) return undefined;
+    if (!it || !itemMatches(it, msg.url, siteOf)) return undefined;
     return { username: it.fields.username ?? '', password: it.fields.password ?? '' };
   }
   if (msg?.kind === 'code') {
     // [TOT-2]: a code only for a login that matches the page.
     const it = items.get(msg.id);
-    if (!it?.fields.totp || !itemMatches(it, msg.url)) return undefined;
+    if (!it?.fields.totp || !itemMatches(it, msg.url, siteOf)) return undefined;
     return { code: (await totpCode(core, it.fields.totp, now())).code };
   }
   if (msg?.kind === 'others' && originOf(msg.url)?.startsWith('https:')) {
