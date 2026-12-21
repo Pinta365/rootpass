@@ -448,7 +448,7 @@ try {
       }
 
       // [UNL-4], [KIT-5], [SRV-21]: with every device lost, the kit and the master password register a new one.
-      const recoverWith = async (pw) => {
+      const recoverWith = async (pw, withKit = kit) => {
         const c = launch();
         browsers.push(c);
         const { id: idC } = await c.send('Extensions.loadUnpacked', { path: ext });
@@ -456,7 +456,7 @@ try {
         await c.authenticator(tabC);
         await c.evaluate(tabC, `(() => { const f = document.getElementById('signin');
           f.querySelector('input[value=password]').click(); f.querySelector('input[value=recover]').click();
-          f.account.value = ${JSON.stringify(account)}; f.master.value = ${JSON.stringify(pw)}; f.kit.value = ${JSON.stringify(kit)};
+          f.account.value = ${JSON.stringify(account)}; f.master.value = ${JSON.stringify(pw)}; f.kit.value = ${JSON.stringify(withKit)};
           f.label.value = 'Recovered'; f.server.value = ${JSON.stringify(pwServer)}; f.requestSubmit(); })()`);
         return c.waitFor(tabC, "/Recovered|failed/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 60000);
       };
@@ -499,6 +499,69 @@ try {
       check('sync is turned on again from nothing', /uploaded/.test(fresh ?? ''), fresh);
       const other = await turnOn(second.b, second.tabB);
       check('the other browser only has to turn sync on', /current|pulled|pushed|merged/.test(other ?? ''), other);
+
+      // [PW-8]–[PW-14]: the master password is changed in this browser. The other browser keeps opening its store and
+      // moves to the new password when it is next unlocked; the old kit and the old password stop working.
+      {
+        const newMaster = 'a brand new master passphrase';
+        const { b, tabB } = second;
+        await sleep((61 - (Math.floor(Date.now() / 1000) % 60)) * 1000);
+        await a.evaluate(tabA, `(() => { document.getElementById('status').textContent = '';
+          if (document.getElementById('settings').hidden) document.getElementById('settings-toggle').click();
+          const f = document.getElementById('pw-change'); f.current.value = 'not the master password';
+          f.next.value = ${JSON.stringify(newMaster)}; f.again.value = ${JSON.stringify(newMaster)}; f.requestSubmit(); })()`);
+        const wrongCurrent = await a.waitFor(tabA, "/Could not change/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 30000);
+        check('a change needs the current master password', /not the master password/.test(wrongCurrent ?? ''), wrongCurrent);
+        await a.evaluate(tabA, `(() => { document.getElementById('status').textContent = ''; const f = document.getElementById('pw-change');
+          f.current.value = ${JSON.stringify(master)}; f.next.value = ${JSON.stringify(newMaster)}; f.again.value = ${JSON.stringify(newMaster)};
+          f.requestSubmit(); })()`);
+        const sheet = await a.waitFor(tabA, "!document.getElementById('pw-change-show').hidden && document.getElementById('pw-kit-code').textContent", 60000);
+        const newKit = (sheet ?? '').split('\n')[0];
+        check('a change shows a new kit with the account id before anything changes', /^RP1-/.test(newKit) && newKit !== kit && sheet.includes(account), sheet ? 'RP1-…' : await text(a, tabA));
+        await a.evaluate(tabA, "(() => { const f = document.getElementById('pw-change-confirm'); f.saved.checked = true; f.requestSubmit(); })()");
+        const changed = await a.waitFor(tabA, "/was changed|could not/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 60000);
+        const rec = await a.evaluate(tabA, "import('./db.js').then((d) => d.get('meta', 'change')).then((c) => !!c)");
+        check('the master password is changed and synced', /was changed/.test(changed ?? ''), `${changed} record=${rec}`);
+        // This browser unlocks with its passkey and, when due, with the new password only.
+        await a.evaluate(tabA, "document.getElementById('lock').click()");
+        await a.evaluate(tabA, "import('./db.js').then((d) => d.put('meta', 'rootcard', { at: 0 }))");
+        await a.evaluate(tabA, `(() => { const f = document.getElementById('unlock'); f.password.value = ${JSON.stringify(master)}; f.requestSubmit(); })()`);
+        await a.waitFor(tabA, "/Unlock failed|Enter your/.test(document.getElementById('status').textContent) && 'y'", 30000);
+        await a.evaluate(tabA, `(() => { const f = document.getElementById('unlock'); f.password.value = ${JSON.stringify(master)}; f.requestSubmit(); })()`);
+        const oldRefused = await a.waitFor(tabA, "/Unlock failed/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 30000);
+        check('the old master password no longer unlocks the changed browser', /not the master password/.test(oldRefused ?? ''), oldRefused);
+        await a.evaluate(tabA, `(() => { const f = document.getElementById('unlock'); f.password.value = ${JSON.stringify(newMaster)}; f.requestSubmit(); })()`);
+        const newOpens = await a.waitFor(tabA, "!document.getElementById('open').hidden && 'open'", 30000);
+        check('the new master password unlocks it', newOpens === 'open', await text(a, tabA));
+
+        // The other browser still opens, then asks for the new password; the old one does not move it.
+        await b.evaluate(tabB, "document.getElementById('lock').click()");
+        await b.evaluate(tabB, "document.getElementById('unlock').requestSubmit()");
+        await b.waitFor(tabB, "!document.getElementById('open').hidden && 'open'", 30000);
+        await b.evaluate(tabB, "document.getElementById('sync-now').click()");
+        const asked = await b.waitFor(tabB, "!document.getElementById('rekey').hidden && 'asked'", 60000);
+        const readable = await b.evaluate(tabB, "[...document.querySelectorAll('#items li button.link')].map((x) => x.textContent).join(',')");
+        check('the other browser is not locked out and asks for the new password', asked === 'asked' && readable === 'Example', `${asked} ${readable} ${await text(b, tabB)}`);
+        await b.evaluate(tabB, `(() => { const f = document.getElementById('rekey-form'); f.password.value = ${JSON.stringify(master)}; f.requestSubmit(); })()`);
+        const oldNo = await b.waitFor(tabB, "/not the master password/.test(document.getElementById('status').textContent) && 'y'", 30000);
+        check('the old password does not move the other browser', oldNo === 'y', await text(b, tabB));
+        await b.evaluate(tabB, `(() => { const f = document.getElementById('rekey-form'); f.password.value = ${JSON.stringify(newMaster)}; f.requestSubmit(); })()`);
+        const moved = await b.waitFor(tabB, "/now uses the new master password/.test(document.getElementById('status').textContent) && document.getElementById('rekey').hidden && 'y'", 60000);
+        check('the other browser moves to the new password', moved === 'y', await text(b, tabB));
+        await b.evaluate(tabB, "document.getElementById('lock').click()");
+        await b.evaluate(tabB, "document.getElementById('unlock').requestSubmit()");
+        const bItems = await b.waitFor(tabB, "!document.getElementById('open').hidden && [...document.querySelectorAll('#items li button.link')].map((x) => x.textContent).join(',')", 30000);
+        await b.evaluate(tabB, "document.getElementById('sync-now').click()");
+        const bSync = await b.waitFor(tabB, "/current|pulled|pushed|merged|failed/.test(document.getElementById('sync-state').textContent) && document.getElementById('sync-state').textContent", 60000);
+        check('the other browser opens and syncs with its new keys', bItems === 'Example' && /current|pulled|pushed|merged/.test(bSync ?? '') && await b.evaluate(tabB, "document.getElementById('rekey').hidden"), `${bItems} ${bSync}`);
+
+        // [KIT-4], [PW-14]: recovery needs the new kit with the new password; the old ones open nothing at the server.
+        await sleep((61 - (Math.floor(Date.now() / 1000) % 60)) * 1000);
+        const oldKitBack = await recoverWith(master);
+        check('the old kit and the old password recover nothing after a change', !/^Recovered 1 store/.test(oldKitBack ?? ''), oldKitBack);
+        const newKitBack = await recoverWith(newMaster, newKit);
+        check('the new kit and the new password recover the store', /^Recovered 1 store/.test(newKitBack ?? ''), newKitBack);
+      }
       // The server counts sign-ins per address and minute ([SRV-10]) and every browser here has one address: let the
       // window pass before the next part signs in to the same server.
       if (process.env.ROOTPASS_TEST_SERVER) await sleep((61 - (Math.floor(Date.now() / 1000) % 60)) * 1000);

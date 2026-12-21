@@ -22,7 +22,7 @@ Legend: ✓ done · `#n` missing, tracked in that issue · n/a not relevant, wit
 | A master password instead of a rootcard identity: chosen when the first store is created, typed twice as the first step (no kit groups retyped), kit states the account id | [S1-1], [PW-1]–[PW-6], [KIT-2] | ✓ | ✓ |
 | Join, recover, unlock, strict mode and re-entry in a password identity; the app names the right secret for the identity's kind and shows the account id for a new device | [S1-2], [PW-4], [PW-5], [SRV-21], [SRV-22] | ✓ | ✓ |
 | Sync, new kit and unencrypted export in a password identity (no rootcard password asked) | [SRV-21], [SRV-22], [KIT-5], [EXP-3] | ✓ | ✓ |
-| Change the master password | [PW-6] | #57 (not in this version) | #57 |
+| Change the master password: new kit shown first, other devices keep opening and move after the new password is typed there | [PW-8]–[PW-14] | ✓ | #57 |
 | Join as a further device: code and QR code shown, approved on another device | [ENR-1]–[ENR-3] | ✓ | ✓ |
 | Recover with the kit, from the server or from an export file | [UNL-4], [EXP-1] | ✓ | ✓ |
 | Everyday unlock with the device's own authenticator | [UNL-1], [DEV-4] | ✓ passkey (WebAuthn PRF) | ✓ biometrics or screen lock (Keystore) |
