@@ -43,6 +43,7 @@ import guru.k56.rootpass.core.passwordCheck
 import guru.k56.rootpass.core.seedCacheOpen
 import guru.k56.rootpass.core.seedCheckPin
 import guru.k56.rootpass.core.seedFromPassword
+import guru.k56.rootpass.core.chainEpochs
 import guru.k56.rootpass.core.seedPin
 import guru.k56.rootpass.core.seedToValue
 import guru.k56.rootpass.core.seedFromValue
@@ -1038,8 +1039,10 @@ object Vault {
                 // [CLI-15] 4: from every store that lists the device. Every store is marked first, so a removal that
                 // ends half-way is made in the rest at the next unlock or sync ([catchUp]).
                 val sids = openIds().filter { JSONObject(opened(it).store.body()).getJSONObject("devices").has(deviceId) }
-                // A store that did not open here is marked too, and loses the device when it opens ([CLI-15] 1).
-                for (sid in sids + unopened) sync.addRevocation(sid, deviceId)
+                // Every store this phone holds is marked, also one that does not list the device yet (an approval still
+                // waiting to be carried there is then not carried) or did not open here (it loses the device when it
+                // opens) ([CLI-15] 1, 4).
+                for (sid in openIds() + unopened) sync.addRevocation(sid, deviceId)
                 for (sid in sids) rotateHere(sid, listOf(deviceId), null)
             }
         }
@@ -1059,6 +1062,8 @@ object Vault {
      * kit also has an auth key for the server ([KIT-5]). Nothing changes until [replaceKit].
      */
     suspend fun newKit(password: String): NewKit = withContext(Dispatchers.IO) {
+        // [CLI-15] 4: the old kit would still open a store that did not open here, so a new kit waits for it.
+        if (unopened.isNotEmpty()) throw IllegalStateException("A store did not open on this phone. A new kit waits until every store opens.")
         val account = account() ?: throw IllegalStateException("not_set_up")
         val r = secretR(password)
         try {
@@ -1252,6 +1257,9 @@ object Vault {
         }
         seedOf(s) ?: return "none" // not a password identity
         val c = change
+        // [CLI-15] 4: a store still at the old password that the device which made the change did not change (one made
+        // meanwhile on a device that had not learned of it) is brought to the new one here.
+        if (c != null && (c.done > 0 || c.kitBox == null) && bringStores()) return "sync"
         // [CLI-15] 4: over every open store.
         val steps = openIds().map { sid -> opened(sid).store.let { Change.nextStep(seedOf(it), keysIn(it).seedPin(), c?.pins()) } }
         val step = Change.storesStep(steps)
@@ -1306,6 +1314,71 @@ object Vault {
     }
 
     /**
+     * [CLI-15] 4: whether store `s`, at the change's old password with this phone's old keys, can be brought to the new
+     * one here ([bringChange]): this phone holds both halves and an open store is at the new password already.
+     */
+    private fun bringable(s: Store): Boolean {
+        val c = change ?: return false
+        val oldKeys = keysOf(c.old) ?: return false
+        keysOf(c.new) ?: return false
+        val seed = seedOf(s) ?: return false
+        return Change.equal(seed, c.pins().old) && lists(s, oldKeys) && atNew() != null
+    }
+
+    /** An open store at the change's new password that has a kit, to take the kit from. */
+    private fun atNew(): Store? {
+        val pin = change?.pins()?.new ?: return null
+        return openIds().map { opened(it).store }.firstOrNull { st ->
+            seedOf(st)?.let { Change.equal(it, pin) } == true && JSONObject(st.body()).optJSONObject("kit") != null
+        }
+    }
+
+    /**
+     * [PW-10], [CLI-15] 4: move store `s` from the change's old password to the new one, as the device that made the
+     * change does: this phone's new keys, the kit of a store already at the new password, the new `seed` and a new store
+     * key. For a store the device that made the change never held (made elsewhere meanwhile, or found later). Returns
+     * the re-encrypted records.
+     */
+    private fun bringChange(s: Store, records: Map<String, String>): MutableMap<String, String> {
+        val c = change ?: throw IllegalStateException("not_enrolled")
+        val from = atNew() ?: throw IllegalStateException("not_enrolled")
+        val box = unb64(JSONObject(from.body()).getJSONObject("kit").getString("box").substringAfter(':'))
+        try {
+            val all = JSONArray()
+            for (id in JSONObject(s.body()).getJSONObject("items").keyList()) all.put(JSONObject(records[id] ?: throw SyncError("incomplete")))
+            val oldKeys = keysOf(c.old) ?: throw IllegalStateException("not_enrolled")
+            val newKeys = keysOf(c.new) ?: throw IllegalStateException("not_enrolled")
+            val out = JSONArray(s.changePassword(oldKeys, newKeys, box, now(), canon(all)))
+            val recs = mutableMapOf<String, String>()
+            for (i in 0 until out.length()) recs[out.getJSONObject(i).getString("id")] = canon(out.getJSONObject(i))
+            return recs
+        } finally {
+            box.wipe()
+        }
+    }
+
+    /**
+     * [CLI-15] 4: bring every open store that is [bringable] to the new password. With a server copy only once the
+     * server agrees on the store's head, so that this does not race the device that made the change. Holds [mutex].
+     * Returns whether a head was written.
+     */
+    private fun bringStores(): Boolean {
+        val cfg = syncConfig()
+        val copy = cfg?.optBoolean("registered") == true && cfg.optString("mode", "copy") != "direct"
+        var wrote = false
+        for (sid in openIds()) {
+            val o = opened(sid)
+            if (!bringable(o.store)) continue
+            if (copy && db.get("meta", "base:$sid") != o.store.head()) continue
+            val recs = bringChange(o.store, o.records)
+            sync.keep(sid, recs, o.store.commit() ?: o.store.head(), kit = true) // the new head with every record, at once (SY5)
+            o.records = recs
+            wrote = true
+        }
+        return wrote
+    }
+
+    /**
      * [PW-10], [CLI-15] 4: in every store still at the old password, rotate the store key with this phone's new keys,
      * the new kit and the new `seed`. Each store is kept on its own, so a change that ends half-way goes on with the
      * rest. Holds [mutex].
@@ -1355,6 +1428,7 @@ object Vault {
     private fun finishChange(): Boolean {
         val c = change ?: return false
         requireOpen()
+        if (unopened.isNotEmpty()) return false // [PW-12], [CLI-15] 1: complete only once every store lists the new keys
         val cfg = syncConfig()
         val registered = cfg?.optBoolean("registered") == true
         // [CLI-15] 4: once the server agrees on every store's head.
@@ -1703,6 +1777,14 @@ object Vault {
                         }
                     }
                     if (refused.isNotEmpty()) failed = failed ?: quotaNote(refused.size)
+                    // A store refused over its quota did not upload its rotation, but a device removed from it is removed
+                    // at the server now; its mark stays until the rotation is uploaded ([CLI-15] 1, [SRV-4]).
+                    for (sid in refused) {
+                        runCatching {
+                            val a = session(cfg, false)
+                            sync.finishRevocations(a, sid, serverKey ?: d, account, a.origin, keepMarks = true)
+                        }
+                    }
                     // [CLI-15] 5: a store the server holds and this phone does not is offered, never kept unasked.
                     try {
                         val listed = serverApi(cfg).call("GET", "/stores").getJSONArray("stores")
@@ -1775,6 +1857,20 @@ object Vault {
     private fun offer(gen: Long, remote: JSONObject, d: Device, account: String) {
         val c = checkCopy(remote, Keys(d, others), account) ?: return
         if (epoch.get() != gen || !wanted(c.store)) return
+        // [CLI-15] 5: a password identity's store at another master password is offered only when this phone can bring
+        // it to the current one ([bringable]); otherwise it waits until the devices agree on the password.
+        val sel = store ?: return
+        val current = seedOf(sel)
+        if (current != null) {
+            val s = Keys(d, others).open(c.head).first
+            try {
+                val seed = seedOf(s)
+                if (!(seed != null && Change.equal(seed, current)) && !bringable(s)) return
+            } finally {
+                s.erase()
+                s.destroy()
+            }
+        }
         offered[c.store] = c
     }
 
@@ -1787,14 +1883,38 @@ object Vault {
                 val c = offered.remove(sid) ?: throw IllegalStateException("The store is no longer offered.")
                 if (open.size >= MAX_STORES) throw IllegalStateException("An identity holds at most $MAX_STORES stores.")
                 val s = Keys(d, others).open(c.head).first // either half during a change ([PW-9]), as checkCopy
+                var recs = c.records.toMutableMap()
                 try {
-                    keepCopy(db, c)
+                    // [CLI-15] 5: in line with the open stores before it is kept. A store at the old password of a
+                    // change this phone holds is brought to the new one first ([PW-10]); then the devices and the kit
+                    // follow the open stores. What changes here is uploaded at the next sync.
+                    val sel = requireOpen().first
+                    var kit = false
+                    val current = seedOf(sel)
+                    val seed = seedOf(s)
+                    if (current != null && !(seed != null && Change.equal(seed, current))) {
+                        if (!bringable(s)) throw IllegalStateException("It is at another master password. It is offered again once the devices agree.")
+                        recs = bringChange(s, recs)
+                        s.commit()
+                        kit = true
+                    }
+                    sync.align(s, recs, sel, sharedDevices())?.let {
+                        recs = it.records
+                        kit = kit || it.kit
+                    }
+                    val head = s.commit() ?: s.head()
+                    if (head == c.head) {
+                        keepCopy(db, c)
+                    } else {
+                        // The server's head is the base of the next sync, with the epoch records that chain to it ([ROT-5]).
+                        sync.keep(sid, recs, head, base = c.head, dirty = "{}", epochs = chainEpochs(c.head, c.epochs), kit = kit)
+                    }
                 } catch (e: Exception) {
                     s.erase()
                     s.destroy()
                     throw e
                 }
-                keepOpen(gen, sid, Open(s, c.records.toMutableMap()))
+                keepOpen(gen, sid, Open(s, recs))
                 c.name
             }
         }
@@ -1832,9 +1952,25 @@ object Vault {
     suspend fun addStore(name: String) {
         val n = name.trim()
         if (n.isEmpty() || n.length > Items.FOLDER_NAME_MAX) throw Items.Invalid("A store name has 1–${Items.FOLDER_NAME_MAX} characters.")
+        // [CLI-15] 3: a new store starts from the identity's current devices and kit. It waits for a password change and
+        // for a store that did not open; a sync comes first, then the device changes this phone still owes its stores.
+        if (change?.let { it.done == 0L } == true) throw IllegalStateException("A master password change is still being finished. Sync and try again.")
+        if (unopened.isNotEmpty()) throw IllegalStateException("A store did not open on this phone. Unlock again once it opens.")
+        runSync()
         withContext(Dispatchers.IO) {
             mutex.withLock {
                 val gen = epoch.get()
+                requireOpen()
+                for (sid in openIds()) catchUp(sid)
+                if (sync.pendingMarks(openIds())) {
+                    throw IllegalStateException("A device change has not reached every store yet. Try again after Sync now.")
+                }
+                val cfg = syncConfig()
+                if (cfg?.optBoolean("registered") == true && cfg.optString("mode", "copy") != "direct" &&
+                    openIds().any { db.get("meta", "base:$it") != opened(it).store.head() }
+                ) {
+                    throw IllegalStateException("The server does not hold every store as this phone does yet. Try again after Sync now.")
+                }
                 val (s, d, _) = requireOpen()
                 if (open.size >= MAX_STORES) throw IllegalStateException("An identity holds at most $MAX_STORES stores.")
                 val account = account() ?: throw IllegalStateException("not_set_up")

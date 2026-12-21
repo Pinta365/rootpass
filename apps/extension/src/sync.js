@@ -142,7 +142,7 @@ export function rotateStore(store, revoke, records) {
  * Tell the server to forget revoked devices once the rotation is uploaded ([SRV-4]); clears the pending list. Each
  * removal is signed by this device over a fresh challenge ([SRV-23]): `signer` is `{ account, device, origin }`.
  */
-export async function finishRevocations(api, storeId, { account, device, origin }) {
+export async function finishRevocations(api, storeId, { account, device, origin }, { keepMarks = false } = {}) {
   const key = `revoke:${storeId}`;
   for (const d of (await db.get('meta', key)) ?? []) {
     const { challenge } = await api.call('POST', '/challenge', { account });
@@ -151,7 +151,9 @@ export async function finishRevocations(api, storeId, { account, device, origin 
       if (e.code !== 'not_found') throw e;
     });
   }
-  await db.put('meta', key, []);
+  // `keepMarks`: the store's rotation did not reach the server (refused over its quota), so the device is removed at
+  // the server now, and the mark stays until the rotation is uploaded ([CLI-15] 1).
+  if (!keepMarks) await db.put('meta', key, []);
 }
 
 /** Forget a pending new kit once a sync agreed on a head that holds it ([KIT-4]). */
@@ -218,6 +220,45 @@ export async function catchUp({ store, storeId, records }, stores, now) {
     kit: kitHere, ops: kitHere ? [['del', 'meta', `kitfrom:${storeId}`]] : [],
   });
   return rotated;
+}
+
+/**
+ * [CLI-15] 3: whether a device change for every store still waits in `carry:` or `kitfrom:` for one of `storeIds`
+ * (after [`catchUp`]): a new store made now would miss that device or that kit.
+ */
+export async function pendingMarks(storeIds) {
+  for (const sid of storeIds) {
+    if (Object.keys((await db.get('meta', `carry:${sid}`)) ?? {}).length > 0) return true;
+    if ((await db.get('meta', `kitfrom:${sid}`)) !== undefined) return true;
+  }
+  return false;
+}
+
+/**
+ * [CLI-15] 5: bring a store found at the server or a peer in line with the open stores before it is kept. The devices
+ * that every open store lists (`shared`) are carried in from `ref`, the selected store; any other device is removed
+ * with a rotation (a store made on a device that had not yet learned of a removal, or a store accepted by mistake,
+ * AR-P7); and an older kit is replaced by the kit of `ref`, also with a rotation ([KIT-4]). A newer kit there is left
+ * as it is: an accepted store never passes anything on to the others. Returns `{ records, kit }`, the store's records
+ * after the change and whether its kit was replaced, or undefined when nothing changed.
+ */
+export function align(store, records, ref, shared) {
+  const body = JSON.parse(store.body());
+  const refKit = JSON.parse(ref.body()).kit;
+  let carried = false;
+  for (const id of shared) {
+    if (body.devices[id]) continue;
+    store.carryDevice(ref, id, random);
+    carried = true;
+  }
+  const extra = Object.keys(body.devices).filter((id) => !shared.includes(id));
+  const kit = body.kit;
+  const olderKit = Boolean(refKit) && refKit.box !== kit?.box && (!kit || kit.added <= refKit.added);
+  if (extra.length === 0 && !olderKit) return carried ? { records, kit: false } : undefined;
+  if (carried) store.commit(random); // a rotation starts from a committed body
+  const rotated = rotateStore(store, extra, records);
+  if (olderKit) store.carryKit(ref, random);
+  return { records: rotated, kit: olderKit };
 }
 
 /**

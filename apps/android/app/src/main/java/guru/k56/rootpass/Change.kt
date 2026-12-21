@@ -41,6 +41,8 @@ object Change {
             if (equal(seed, rec.new)) return if (equal(mine, rec.new)) "finish" else "rekey"
             return "lost"
         }
+        // [CLI-15] 4: a store brought to the new password after this change completed lists the old keys: rekey, not ask.
+        if (rec != null && equal(seed, rec.new) && !equal(mine, rec.new)) return "rekey"
         return if (equal(mine, seed)) "none" else "ask"
     }
 

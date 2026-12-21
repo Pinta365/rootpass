@@ -27,6 +27,8 @@ export function nextStep({ seed, mine, rec }) {
     if (equal(seed, rec.new)) return equal(mine, rec.new) ? 'finish' : 'rekey';
     return 'lost';
   }
+  // [CLI-15] 4: a store brought to the new password after this change completed still lists this device's old keys.
+  if (rec && equal(seed, rec.new) && !equal(mine, rec.new)) return 'rekey';
   return equal(mine, seed) ? 'none' : 'ask';
 }
 

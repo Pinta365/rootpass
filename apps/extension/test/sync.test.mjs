@@ -53,7 +53,7 @@ await init({ module_or_path: readFileSync(new URL('../src/wasm/rootpass_wasm_bg.
 const db = await import('../src/db.js');
 const {
   SyncError, syncStore, markDirty, acceptPut, keep, knownEpochs, rotateStore, hasPending, carryOps, catchUp, eachStore,
-  kitFromOps,
+  kitFromOps, align, pendingMarks, finishRevocations,
 } = await import('../src/sync.js');
 const { canonicalString } = await import('../src/vendor/rootcard/src/index.js');
 
@@ -584,4 +584,93 @@ test('[CLI-15] a store the server refuses over its quota does not stop the other
     after.push(sid);
   }), (e) => e.code === 'busy');
   assert.deepEqual(after, []);
+});
+
+/** A store that `first`'s devices open, made on another device with its own view of them. */
+function madeElsewhere(account, device, devices, kitBox) {
+  const w = rp.Store.create(account, 'Made elsewhere', device, 'Laptop', false, kitBox ?? new Uint8Array(), now, random);
+  for (const [id, from] of devices) w.carryDevice(from, id, random);
+  w.commit(random);
+  return w;
+}
+
+test('[CLI-15] 5: an accepted store loses a device the open stores do not all list, with a rotation', async () => {
+  const { account, device, phone, first, ctx, phoneId } = await twoStores();
+  // `first` lists the phone, the open `ctx` store does not: the phone is not the identity's for this device.
+  const w = madeElsewhere(account, device, [[phoneId, first]]);
+  const recs = new Map();
+  const shared = devicesOf(ctx.store).filter((id) => devicesOf(first).includes(id));
+  const out = align(w, recs, ctx.store, shared);
+  assert.ok(out);
+  assert.equal(out.kit, false);
+  assert.deepEqual(devicesOf(w), shared);
+  const head = w.commit(random);
+  assert.equal(JSON.parse(head).epoch, 2, 'removed with a new store key');
+  assert.throws(() => rp.Store.open(head, phone), 'the removed device opens nothing written after');
+});
+
+test('[CLI-15] 5: an accepted store gets a device every open store lists, without a rotation', async () => {
+  const { account, device, phone, first, phoneId } = await twoStores();
+  const w = madeElsewhere(account, device, []);
+  const out = align(w, new Map(), first, devicesOf(first));
+  assert.ok(out);
+  assert.ok(devicesOf(w).includes(phoneId));
+  const head = w.commit(random);
+  assert.equal(JSON.parse(head).epoch, 1);
+  rp.Store.open(head, phone).free();
+  // Accept: a store already in line is left as it is.
+  assert.equal(align(w, new Map(), first, devicesOf(first)), undefined);
+});
+
+test('[CLI-15] 5, [KIT-4]: an accepted store with an older kit gets the open store\'s kit; a newer one is kept', async () => {
+  const { account, r, device, first } = await twoStores();
+  const oldKit = rp.kitGenerate(random);
+  const w = madeElsewhere(account, device, [], rp.kitBox(oldKit, r, account));
+  const newKit = rp.kitGenerate(random);
+  first.setKit(rp.kitBox(newKit, r, account), now + 60, random);
+  first.commit(random);
+  const shared = devicesOf(w);
+  const out = align(w, new Map(), first, shared);
+  assert.equal(out?.kit, true);
+  const head = w.commit(random);
+  rp.Store.openWithKit(head, newKit, r, account).free();
+  assert.throws(() => rp.Store.openWithKit(head, oldKit, r, account), 'the old kit opens nothing written after');
+  // Reject: a store whose kit is newer than the open store's keeps it, and passes nothing back.
+  const newer = rp.kitGenerate(random);
+  const v = madeElsewhere(account, device, [], rp.kitBox(newer, r, account));
+  v.setKit(rp.kitBox(newer, r, account), now + 600, random);
+  v.commit(random);
+  assert.equal(align(v, new Map(), first, devicesOf(v)), undefined);
+  rp.Store.openWithKit(v.head(), newer, r, account).free();
+});
+
+test('[CLI-15] 3: a new store waits for an approval or a kit not yet carried into every store', async () => {
+  const { first, ctx, phoneId } = await twoStores();
+  assert.equal(await pendingMarks([ctx.storeId]), false);
+  await db.batch(await carryOps([ctx.storeId], phoneId, JSON.parse(first.head()).store));
+  assert.equal(await pendingMarks([ctx.storeId]), true);
+  await db.del('meta', `carry:${ctx.storeId}`);
+  await db.batch(kitFromOps([ctx.storeId], 'elsewhere'));
+  assert.equal(await pendingMarks([ctx.storeId]), true);
+  await db.del('meta', `kitfrom:${ctx.storeId}`);
+  assert.equal(await pendingMarks([ctx.storeId]), false);
+});
+
+test('[CLI-15] 1, [SRV-4]: a removal in a store refused over its quota reaches the server and keeps its mark', async () => {
+  const { account, device, ctx, phoneId } = await twoStores();
+  await db.put('meta', `revoke:${ctx.storeId}`, [phoneId]);
+  const removed = [];
+  const api = {
+    async call(method, path) {
+      if (path === '/challenge') return { challenge: b64(rand(32)) };
+      removed.push(path);
+      return {};
+    },
+  };
+  const auth = { account, device, origin: 'https://example.test' };
+  await finishRevocations(api, ctx.storeId, auth, { keepMarks: true });
+  assert.deepEqual(removed, [`/devices/${phoneId}/remove`]);
+  assert.deepEqual(await db.get('meta', `revoke:${ctx.storeId}`), [phoneId], 'kept until the rotation is uploaded');
+  await finishRevocations(api, ctx.storeId, auth);
+  assert.deepEqual(await db.get('meta', `revoke:${ctx.storeId}`), []);
 });
