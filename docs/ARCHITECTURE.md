@@ -38,7 +38,9 @@ in FEATURES.md.
 
 The core depends on the `rootcard` crate for canonical JSON, encodings, log, vault and proof handling, and on the same
 audited crates rootcard uses (`ed25519-dalek`, `x25519-dalek`, `sha2`, `hkdf`, `aes-gcm`, `getrandom` only in bindings,
-`zeroize`). Anything else needs a reason in the PR and must pass `cargo deny`.
+`zeroize`), plus `unicode-normalization` for master passwords and `miniz_oxide` (pure Rust, no unsafe code) to
+inflate the 1Password 1PUX export, a ZIP archive ([EXP-4]). Anything else needs a reason in the PR and must pass
+`cargo deny`.
 
 `crates/rootpass-wasm` adds `wasm-bindgen` (pinned exactly, because the `wasm-bindgen` CLI must match it) and
 `js-sys` (only for the caller's randomness callback).

@@ -1,0 +1,120 @@
+# Investigation: importing from 1Password
+
+*Exploration on the fork's `import-1password` branch, not proposed upstream yet. If it goes upstream it becomes a
+labelled issue first, as AGENTS.md rule 7 says, and this file is dropped.*
+
+## What 1Password exports
+
+| Source | Format | What it holds |
+|---|---|---|
+| 1Password 8 (Mac, Windows, Linux) | **1PUX**: a ZIP archive, `<account uuid>.1pux` | `export.attributes` (version, `createdAt`), `export.data` (JSON, every item of every vault of the account), `files/` (documents, attachments, custom icons, each named `<documentId>___<file name>`) |
+| 1Password 8 | **CSV** | Logins and passwords only: title, website, username, password, one-time password, favourite, archived, tags, notes. No custom fields, no other types |
+| 1Password 7 | 1PIF, CSV, tab-separated text | 1PIF is the older interchange format (one JSON object per item between separator lines) |
+| 1Password 4 | 1PIF, CSV | |
+| 1Password on iOS and Android | none | Only Credential Exchange (FIDO CXP/CXF) to another app, no file |
+
+Every export is unencrypted ("stored in plaintext", 1Password's own export page). Sources:
+[1PUX format](https://support.1password.com/1pux-format/), [exporting](https://support.1password.com/export/), and
+for the exact field names that 1Password's page leaves out (category codes, value keys), the types and test data of
+Bitwarden's open-source importer (`bitwarden/clients`, `libs/importer/src/importers/onepassword/`). No code was taken
+from it.
+
+### `export.data`
+
+```
+{ "accounts": [ { "attrs": { "accountName", "name", "email", "uuid", "domain", ... },
+                  "vaults": [ { "attrs": { "uuid", "name", "desc", "type": "P" | "E" | "U", ... },
+                                "items": [ Item, ... ] } ] } ] }
+
+Item { "uuid", "favIndex", "createdAt", "updatedAt" (seconds), "state": "active" | "archived",
+       "categoryUuid": "001" ...,
+       "overview": { "title", "subtitle", "url", "urls": [ { "label", "url" } ], "tags": [ ... ], "ps", "pbe", ... },
+       "details":  { "loginFields": [ { "value", "id", "name", "fieldType", "designation"?: "username" | "password" } ],
+                     "notesPlain", "password"? (category 005),
+                     "sections": [ { "title", "name", "fields": [ { "title", "id", "value": { <type>: ... },
+                                                                     "guarded", "multiline", ... } ] } ],
+                     "passwordHistory": [ { "value", "time" } ], "documentAttributes"? } }
+```
+
+Value types: `string`, `concealed`, `totp` (an `otpauth://` URI or a bare seed), `email` (`{ email_address,
+provider }`), `phone`, `url`, `date` (seconds), `monthYear` (`YYYYMM` as a number), `address` (`{ street, city, zip,
+state, country }`), `creditCardType`, `creditCardNumber`, `menu`, `gender`, `reference`, `sshKey` (`{ privateKey
+(PKCS#8 PEM), metadata: { publicKey, fingerprint, keyType } }`).
+
+Categories: 001 Login, 002 Credit card, 003 Secure note, 004 Identity, 005 Password, 006 Document, 100 Software licence,
+101 Bank account, 102 Database, 103 Driver's licence, 104 Outdoor licence, 105 Membership, 106 Passport, 107 Rewards
+programme, 108 Social security number, 109 Wireless router, 110 Server, 111 Email account, 112 API credential, 113
+Medical record, 114 SSH key.
+
+`pbe` is a float; rootcard's lenient JSON parser (`parse_response_json`) drops floats and `null`, so nothing has to be
+done about them. The nesting is about 16 levels, under its 32.
+
+## What the prototype does
+
+In the core importer (`crates/rootpass/src/import/onepassword.rs`, `zip.rs`), so both clients get it unchanged:
+
+- **1PUX:** a file that starts with `PK\x03\x04` is read as a ZIP archive and only `export.data` is taken out, stored or
+  deflated. ZIP64, encryption, multi-disk archives and an entry that does not inflate to its stated size are refused
+  (`bad_import`). The user can also pick `export.data` on its own: JSON with a top-level `accounts` is 1PUX.
+- **CSV:** a header with `title, url, username, password, otpauth` is 1Password 8's CSV.
+- **Mapping** ([EXP-5] as it is, plus):
+
+| 1Password | rootpass |
+|---|---|
+| 001 Login, 005 Password | `login`: designated username and password fields, every `overview.urls` entry (else `overview.url`), the first TOTP |
+| 002 Credit card | `card`: `cardholder`, `ccnum`, `cvv`, `expiry` (`monthYear` → `MM/YY`), `pin` |
+| 003 Secure note | `note` |
+| 004 Identity | `identity`: first name, initial and last name joined, `birthdate`, the first `address`, `email`, `defphone` |
+| 114 SSH key | `ssh_key`: private key (PKCS#8 PEM, which `ssh_key` takes as a PEM block), public key, fingerprint |
+| 100–113 (bank account, passport, server, ...) | `note`, every field a custom field, secret where 1Password conceals it |
+| 006 Document | left out and counted: rootpass has no attachments (#33) |
+| Every other field (other login form fields, other section fields) | a custom field named by its title, secret when `concealed`, a card number, a TOTP, or `guarded` |
+| Vault name | `Folder` custom field, as Proton Pass's vault |
+| Tags | `Tags` custom field, comma-separated |
+| `state: "archived"` | kept, with a custom field `1Password: Archived` (rootpass has no archive) |
+| `createdAt`, `updatedAt` | `created`, `modified` |
+| `favIndex` | dropped ([FLD-8]) |
+| `passwordHistory` | dropped |
+
+The clients only learned the format names (`1password-1pux`, `1password-csv` → "1Password") and the extension's file
+picker accepts `.1pux`.
+
+**Checks:** `cargo fmt`, `clippy -D warnings`, `cargo test --workspace` (111), extension `npm test` (90), Android
+`testDebugUnitTest lintDebug assembleDebug`. New tests: a 1PUX `export.data` with one item of each mapped kind, the
+same inside stored and deflated ZIPs, 1Password CSV, rejections (no `export.data`, encrypted entry, truncations, wrong
+size, ZIP64, not 1PUX), and a mutation run over the JSON and the ZIP. The fuzz target `parsers` already calls
+`import::parse`, so it covers the ZIP reader. A 1PUX written by Python's `zipfile` imports through the WASM build.
+
+## Decisions it needs (owner)
+
+1. **A new dependency in the core: `miniz_oxide`** (inflate; MIT OR Zlib OR Apache-2.0, `forbid(unsafe_code)`, pulls in
+   `adler2`). Rule 8 wants a reason: 1PUX is a ZIP archive and 1Password 8 offers nothing else with every item type.
+   Alternatives:
+   - **Clients unzip:** `DecompressionStream('deflate-raw')` in the extension and `java.util.zip` on Android, passing
+     `export.data` to the core. No new crate, but two ZIP readers of untrusted input outside the fuzzed core.
+   - **The user unzips** (rename to `.zip`, extract, pick `export.data`), which already works without `zip.rs`. No
+     new code, poor for the people the importer is for.
+   The prototype keeps the ZIP reader in the core, since that is the one place that is pure and fuzzed.
+2. **Categories without a type:** kept as notes with custom fields (the prototype) or left out and counted, as
+   [EXP-5] does with Proton Pass's other types. Leaving them out loses passports and bank details without a trace
+   beyond a count, so the prototype keeps them.
+3. **Archived items:** kept and marked (the prototype), or left out like trash.
+4. **Password history:** dropped (the prototype), or the old passwords kept as secret custom fields, which Bitwarden
+   does.
+5. **Bare TOTP seeds** (not `otpauth://`) stay a secret custom field as [EXP-5] says; they could be wrapped into an
+   `otpauth://totp/<title>?secret=<seed>` URI instead.
+6. **Size:** the 64 MiB import limit applies to the whole archive, and `files/` holds every document and attachment,
+   so a large account's 1PUX can be refused (`too_large`) though `export.data` is small. The limit could apply to
+   `export.data` instead, with a larger one for the archive (the clients check 64 MiB as well).
+
+## Not done
+
+- **A real 1PUX file.** Everything is from 1Password's page and Bitwarden's test data. Before this goes anywhere, an
+  export from a real 1Password 8 account (with a test vault) should be imported, which also settles whether 1Password
+  writes deflated entries, data descriptors, or `fieldType` versus `type` in login fields (its page uses both).
+- **1Password 7:** 1PIF and its CSV variants (Windows `UUID, TITLE, …`, Mac `title(title)`), which Bitwarden reads.
+  1Password 7 has been unsupported for a while; probably not worth it.
+- **Credential Exchange** (FIDO CXF) on the phones: 1Password's only mobile export. Android has a Credential Exchange
+  API in development; a separate investigation.
+- No changes to docs/ITEMS.md were needed; THREAT_MODEL.md is unaffected beyond the parser being untrusted input
+  that is fuzzed, as every importer is.

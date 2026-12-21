@@ -3292,6 +3292,7 @@ function clearImport() {
 const FORMATS = {
   'bitwarden-json': 'Bitwarden', 'bitwarden-csv': 'Bitwarden', 'proton-json': 'Proton Pass', 'proton-csv': 'Proton Pass',
   'keepassxc-csv': 'KeePassXC', 'keepass2-csv': 'KeePass', 'chrome-csv': 'Chrome or Edge', 'firefox-csv': 'Firefox',
+  '1password-1pux': '1Password', '1password-csv': '1Password',
 };
 const IMPORT_ERRORS = {
   bad_import: 'This is not an export Rootpass can read, or it is encrypted. Export again without a password.',

@@ -1267,6 +1267,7 @@ private fun TotpLive(uri: String) {
 private val IMPORT_FORMATS = mapOf(
     "bitwarden-json" to "Bitwarden", "bitwarden-csv" to "Bitwarden", "proton-json" to "Proton Pass", "proton-csv" to "Proton Pass",
     "keepassxc-csv" to "KeePassXC", "keepass2-csv" to "KeePass", "chrome-csv" to "Chrome or Edge", "firefox-csv" to "Firefox",
+    "1password-1pux" to "1Password", "1password-csv" to "1Password",
 )
 
 /** [BRE-1]–[BRE-3]: the breach check, started here only, with what leaves the phone said next to it. */

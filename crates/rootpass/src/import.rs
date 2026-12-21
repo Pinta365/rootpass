@@ -39,6 +39,10 @@ pub enum Format {
     ChromeCsv,
     /// Firefox CSV export.
     FirefoxCsv,
+    /// 1Password 8, 1PUX export (a ZIP archive) or its `export.data`.
+    OnePasswordPux,
+    /// 1Password 8, CSV export.
+    OnePasswordCsv,
 }
 
 impl Format {
@@ -53,6 +57,8 @@ impl Format {
             Format::Keepass2Csv => "keepass2-csv",
             Format::ChromeCsv => "chrome-csv",
             Format::FirefoxCsv => "firefox-csv",
+            Format::OnePasswordPux => "1password-1pux",
+            Format::OnePasswordCsv => "1password-csv",
         }
     }
 }
@@ -78,6 +84,13 @@ pub fn parse(bytes: &[u8], now: i64) -> Result<Imported> {
     if bytes.len() > IMPORT_LIMIT {
         return Err(Error::Rootcard(rootcard::Error::TooLarge));
     }
+    let unzipped;
+    let bytes = if zip::is_zip(bytes) {
+        unzipped = zip::entry(bytes, "export.data")?;
+        &unzipped[..]
+    } else {
+        bytes
+    };
     let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
     let text = core::str::from_utf8(bytes).map_err(|_| bad())?;
     let mut out = Out {
@@ -101,6 +114,9 @@ pub fn parse(bytes: &[u8], now: i64) -> Result<Imported> {
         } else if m.get("items").is_some() {
             bitwarden_json(m, &mut out)?;
             Format::BitwardenJson
+        } else if m.get("accounts").is_some() {
+            onepassword::pux_json(m, &mut out)?;
+            Format::OnePasswordPux
         } else {
             return Err(bad());
         }
@@ -120,6 +136,7 @@ pub fn parse(bytes: &[u8], now: i64) -> Result<Imported> {
                 Format::KeepassXcCsv => keepassxc_csv(&row, &mut out),
                 Format::Keepass2Csv => keepass2_csv(&row, &mut out),
                 Format::ChromeCsv => chrome_csv(&row, &mut out),
+                Format::OnePasswordCsv => onepassword::csv_row(&row, &mut out),
                 _ => firefox_csv(&row, &mut out),
             }
             out.limit()?;
@@ -545,6 +562,8 @@ impl Table {
                 Format::KeepassXcCsv
             } else if self.has(&["account", "login name", "password", "web site"]) {
                 Format::Keepass2Csv
+            } else if self.has(&["title", "url", "username", "password", "otpauth"]) {
+                Format::OnePasswordCsv
             } else if self.has(&["url", "username", "password", "httprealm"]) {
                 Format::FirefoxCsv
             } else if self.has(&["name", "url", "username", "password"]) {
@@ -971,6 +990,9 @@ fn proton_json(top: &Map, out: &mut Out) -> Result<()> {
     }
     Ok(())
 }
+
+mod onepassword;
+mod zip;
 
 #[cfg(test)]
 mod tests;

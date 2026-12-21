@@ -17,6 +17,8 @@ license.workspace = true
 rootcard = { version = "0.3.6", default-features = false, features = ["vault"] }
 # NFC for master passwords ([PW-2]), the crate and version rootcard normalizes its passwords with.
 unicode-normalization = "0.1.26"
+# Inflate for the 1Password 1PUX export, a ZIP archive ([EXP-4]); pure Rust, forbids unsafe code, no I/O.
+miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
 zeroize = { version = "1.9.1", default-features = false, features = ["alloc"] }
 
 [lints]
