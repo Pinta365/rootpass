@@ -260,6 +260,9 @@ it still lacks `D` (G-P1).
   whoever knows it (it is on the kit and in every head) can register it first (T-P27). They get no store and no key,
   and no device of the owner signs in or uploads there, because its sign-in is refused; the owner sees that sync
   cannot be turned on and uses another server. A rootcard identity cannot be claimed without the rootcard proof.
+  A move to another server ([CLI-14]) leaves the old server's registration and copy in place unless the device that
+  moves last deletes them; until every device has moved, devices on the two servers sync separately and their edits
+  meet as each device moves (later edit wins, conflict copies, [CLI-8]).
 - **AR-P26: The extension's key is public.** [CLI-12] puts the Chrome Web Store listing's public key in the build for
   Load unpacked, so that it has the store's ID; the key is in every store download anyway. Anyone can therefore build
   an extension with rootpass's ID. Chrome runs one extension per ID in a profile, so such a build replaces rootpass only

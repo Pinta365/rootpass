@@ -1334,6 +1334,62 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
                     },
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                // [CLI-14]: nothing changes on this phone until the new server holds the same stores.
+                var moving by remember { mutableStateOf(false) }
+                var moveTo by remember { mutableStateOf("") }
+                var moveLast by remember { mutableStateOf(false) }
+                if (!moving) {
+                    TextButton(onClick = { moving = true }) { Text("Move to another server") }
+                } else {
+                    Text("Move to another server", fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 12.dp))
+                    Text(
+                        "This phone moves its sync to the new server and keeps the choice above. Each of your other devices " +
+                            "moves by itself, the same way.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Field("New server", moveTo, { moveTo = it }, keyboard = KeyboardType.Uri)
+                    if (!master) {
+                        Field(
+                            "rootcard password", password, { password = it }, secret = true, last = true,
+                            hint = "Only if the new server does not know this phone yet, or to delete on the old server",
+                        )
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).toggleable(moveLast) { moveLast = it },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(moveLast, null)
+                        Text("This is my last device: delete everything on the old server")
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Button(enabled = !busy && moveTo.isNotBlank(), onClick = {
+                            val pw = password
+                            password = ""
+                            busy = true
+                            status = "Moving to another server…"
+                            error = ""
+                            scope.launch {
+                                try {
+                                    status = Vault.moveServer(hostUrl(moveTo), pw, moveLast)
+                                    moving = false
+                                    moveTo = ""
+                                    moveLast = false
+                                } catch (e: Exception) {
+                                    status = ""
+                                    error = "Could not move: " + when (e.code()) {
+                                        "same_server" -> "that is the server this phone already syncs with."
+                                        "stale" -> "the servers do not hold the same stores yet. Sync now and try again."
+                                        else -> friendly(e)
+                                    } + " Sync stays with $host."
+                                }
+                                cfg = Vault.syncConfig()
+                                backup = Vault.backupState()
+                                busy = false
+                            }
+                        }) { Text("Move") }
+                        TextButton(onClick = { moving = false; moveLast = false }) { Text("Cancel") }
+                    }
+                }
             } else if (registered) {
                 Text("Turn sync off on this phone", fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 12.dp))
                 for ((f, title, more) in listOf(
