@@ -167,12 +167,13 @@ it still lacks `D` (G-P1).
   head the server or file offers, which may be old. Devices that remain enrolled detect the rollback when they sync.
 - **AR-P7: Store injection by a revoked device.** See T-P11. A revoked device that learned box keys can still wrap a
   store to them; the user must confirm every new store. A store accepted by mistake is contained: before it is kept
-  it loses every device that not every open store lists, with a rotation, and gets the current kit and password
-  ([CLI-15] 5); a new store gets only the devices that every open store lists, and a device approval is carried only
-  from the store it was made in ([CLI-15] 3, 4), so its devices do not spread into the user's other stores. What
-  remains is the store's content itself (phishing entries) and its name. The same alignment repairs an honest store
-  made on a device that had not yet learned of a removal, a new kit or a new master password; the device that made it
-  keeps the stale entries in its own copy until it syncs that store with a device that accepted it.
+  it always gets a new key, loses every device that not every open store lists with the same keys, and gets the current
+  kit and password; one with a newer kit than the open stores is refused ([CLI-15] 5). So whoever made it cannot read
+  what the user then saves in it. A new store gets only the devices that every open store lists, and a device approval
+  is carried only from the store it was made in ([CLI-15] 3, 4), so its devices do not spread into the user's other
+  stores. What remains is the store's content itself (phishing entries) and its name. The same alignment repairs an
+  honest store made on a device that had not yet learned of a removal, a new kit or a new master password; the device
+  that made it keeps the stale entries in its own copy until it syncs that store with a device that accepted it.
 - **AR-P8: Distribution channels.** A compromised developer or store account can ship a malicious update. Reproducible
   builds let others detect it, not prevent it.
 - **AR-P9: Online availability of strict mode.** Strict mode needs the home (or a local copy of the rootcard vault) at

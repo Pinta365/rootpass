@@ -385,32 +385,33 @@ class Sync(private val db: Kv) {
     class Aligned(val records: MutableMap<String, String>, val kit: Boolean)
 
     /**
-     * [CLI-15] 5: bring a store found at the server or a peer in line with the open stores before it is kept. The
-     * devices that every open store lists (`shared`) are carried in from `ref`, the selected store; any other device is
-     * removed with a rotation (a store made on a device that had not yet learned of a removal, or a store accepted by
-     * mistake, AR-P7); and an older kit is replaced by the kit of `ref`, also with a rotation ([KIT-4]). A newer kit
-     * there is left as it is: an accepted store never passes anything on to the others. Returns null when nothing
-     * changed. As the extension's sync.js.
+     * [CLI-15] 5: bring a store found at the server or a peer in line with the open stores before it is kept. `ref` is
+     * the selected store and `shared` the devices that every open store lists. Any device that is not in `shared`, or
+     * that the store lists with other keys than `ref` does, is removed; the devices it lacks are carried in from `ref`;
+     * an older kit is replaced by the kit of `ref` ([KIT-4]). The store always gets a new key, unless it just got one
+     * here (`rekeyed`): whoever made it knows the old one, whatever devices it lists (AR-P7). → `newer_kit`, before
+     * anything changes, when the store has a kit that is not older than, and not the same as, the one of `ref`, or `ref`
+     * has none. As the extension's sync.js.
      */
-    fun align(store: Store, records: Map<String, String>, ref: Store, shared: List<String>): Aligned? {
+    fun align(store: Store, records: Map<String, String>, ref: Store, shared: List<String>, rekeyed: Boolean = false): Aligned {
         val body = JSONObject(store.body())
         val devices = body.getJSONObject("devices")
-        var carried = false
-        for (id in shared) {
-            if (devices.has(id)) continue
-            store.carryDevice(ref, id)
-            carried = true
-        }
-        val extra = JSONObject(store.body()).getJSONObject("devices").keyList().filter { it !in shared }
+        val refBody = JSONObject(ref.body())
+        val refDevices = refBody.getJSONObject("devices")
         val kit = body.optJSONObject("kit")
-        val refKit = JSONObject(ref.body()).optJSONObject("kit")
-        val olderKit = refKit != null && refKit.optString("box") != kit?.optString("box") &&
-            (kit == null || kit.optLong("added") <= refKit.optLong("added"))
-        if (extra.isEmpty() && !olderKit) return if (carried) Aligned(records.toMutableMap(), false) else null
-        if (carried) store.commit() // a rotation starts from a committed body
-        val rotated = rotate(store, extra, records)
-        if (olderKit) store.carryKit(ref)
-        return Aligned(rotated, olderKit)
+        val refKit = refBody.optJSONObject("kit")
+        val otherKit = kit?.optString("box") != refKit?.optString("box")
+        if (kit != null && otherKit && !(refKit != null && kit.optLong("added") <= refKit.optLong("added"))) throw SyncError("newer_kit")
+        fun same(id: String): Boolean {
+            val there = devices.getJSONObject(id)
+            val here = refDevices.optJSONObject(id) ?: return false
+            return listOf("box", "auth").all { there.getString(it) == here.getString(it) }
+        }
+        val gone = devices.keyList().filter { it !in shared || !same(it) }
+        val out = if (!rekeyed || gone.isNotEmpty() || otherKit) rotate(store, gone, records) else records.toMutableMap()
+        for (id in shared) if (!devices.has(id) || id in gone) store.carryDevice(ref, id)
+        if (otherKit) store.carryKit(ref)
+        return Aligned(out, otherKit)
     }
 
     /**

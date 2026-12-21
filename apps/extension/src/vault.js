@@ -2535,11 +2535,9 @@ async function acceptOffer(sid) {
       o.store.commit(random);
       kit = true;
     }
-    const aligned = align(o.store, recs, store, sharedDevices());
-    if (aligned) {
-      kit ||= aligned.kit;
-      recs = aligned.records;
-    }
+    const aligned = align(o.store, recs, store, sharedDevices(), { rekeyed: kit });
+    kit ||= aligned.kit;
+    recs = aligned.records;
     const head = o.store.commit(random) ?? o.store.head();
     // As when joining at enrollment: the server's head is the base of the next sync, with only the epoch records that
     // verify as a chain back from it ([ROT-5]).
@@ -2556,7 +2554,8 @@ async function acceptOffer(sid) {
     status(`${o.name} was added. Choose it in the store list at the top.`);
   } catch (e) {
     o.store.free();
-    status(`Could not add the store: ${e.message}`);
+    status(`Could not add the store: ${e.message === 'newer_kit'
+      ? 'it has another emergency kit than your open stores; it is offered again after the next sync' : e.message}`);
   }
 }
 

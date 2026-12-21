@@ -1898,17 +1898,17 @@ object Vault {
                         s.commit()
                         kit = true
                     }
-                    sync.align(s, recs, sel, sharedDevices())?.let {
-                        recs = it.records
-                        kit = kit || it.kit
+                    val aligned = try {
+                        sync.align(s, recs, sel, sharedDevices(), rekeyed = kit)
+                    } catch (e: SyncError) {
+                        if (e.message != "newer_kit") throw e
+                        throw IllegalStateException("It has another emergency kit than your open stores. It is offered again after the next sync.")
                     }
+                    recs = aligned.records
+                    kit = kit || aligned.kit
                     val head = s.commit() ?: s.head()
-                    if (head == c.head) {
-                        keepCopy(db, c)
-                    } else {
-                        // The server's head is the base of the next sync, with the epoch records that chain to it ([ROT-5]).
-                        sync.keep(sid, recs, head, base = c.head, dirty = "{}", epochs = chainEpochs(c.head, c.epochs), kit = kit)
-                    }
+                    // The server's head is the base of the next sync, with the epoch records that chain to it ([ROT-5]).
+                    sync.keep(sid, recs, head, base = c.head, dirty = "{}", epochs = chainEpochs(c.head, c.epochs), kit = kit)
                 } catch (e: Exception) {
                     s.erase()
                     s.destroy()
