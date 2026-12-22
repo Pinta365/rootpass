@@ -102,6 +102,8 @@ class StoreScreenshotsTest {
         waitFor("Start a new Rootpass")
         field("Master password").performScrollTo().performTextReplacement(MASTER)
         field("Master password again").performScrollTo().performTextReplacement(MASTER)
+        button("More options").press()
+        field("Name of this device").performScrollTo().performTextReplacement("Astra's phone")
         button("Create Rootpass").press()
         pin()
         waitFor("RP1-")
