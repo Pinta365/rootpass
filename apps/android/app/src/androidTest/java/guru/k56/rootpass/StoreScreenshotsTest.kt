@@ -113,24 +113,24 @@ class StoreScreenshotsTest {
 
         val items = inst.context.assets.open("items.json").use { it.readBytes() }
         runBlocking { Vault.importItems(Vault.parseImport(items)) }
-        waitFor("Web mail")
+        waitFor("Bank")
 
         // What the switch under Advanced settings does; it is off by default.
         inst.runOnMainSync { Screenshots.set(rule.activity, true) }
 
-        waitFor("Web mail")
+        waitFor("Bank")
         picture("play-1-vault")
-        rule.onAllNodes(hasText("Web mail") and hasClickAction()).onFirst().press()
+        rule.onAllNodes(hasText("Bank") and hasClickAction()).onFirst().press()
         waitFor("Username")
         picture("play-2-login")
         device.pressBack()
-        waitFor("Travel card")
+        waitFor("Alarm instructions")
         button("OTP").press()
-        waitFor("Code hosting")
+        waitFor("Done")
         picture("play-3-codes")
         button("Done").press()
         menu("Filter", "Password health")
-        waitFor("Train tickets")
+        waitFor("Search in Password health")
         picture("play-4-health")
         menu("Menu", "Settings")
         waitFor("Only on this phone")
