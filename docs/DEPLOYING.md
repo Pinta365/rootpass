@@ -28,9 +28,10 @@ Environment=ROOTPASSD_URL=https://pass.example.org
 Environment=ROOTPASSD_PORT=8788
 Environment=ROOTPASSD_DATA=/var/lib/rootpassd/
 Environment=ROOTPASSD_TRUST_PROXY=1
-# Quotas per identity ([SRV-10]); these are the defaults.
-# Allow identities with a master password instead of rootcard ([SRV-20]). Off by default.
+# Allow identities with a master password instead of rootcard ([SRV-20]). Off by default; the clients preselect a master
+# password at setup, and those users are refused until this is on.
 #Environment=ROOTPASSD_PASSWORD_ACCOUNTS=1
+# Quotas per identity ([SRV-10]); these are the defaults.
 #Environment=ROOTPASSD_MAX_STORES=16
 #Environment=ROOTPASSD_MAX_MIB=64
 # Limits for the whole server ([SRV-10]), none by default. At the first, new identities are refused; at the second, new

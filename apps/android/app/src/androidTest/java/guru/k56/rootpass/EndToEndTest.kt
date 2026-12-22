@@ -159,6 +159,7 @@ class EndToEndTest {
 
         // Setup: a new Rootpass with the kit shown and two groups retyped ([KIT-2]).
         waitFor("Start a new Rootpass")
+        rule.onNodeWithText("rootcard").performScrollTo().performClick() // a master password is the first choice
         field("Handle").performTextReplacement(handle!!)
         field("rootcard password").performTextReplacement(password!!)
         field("rootcard host").performTextReplacement(host!!)

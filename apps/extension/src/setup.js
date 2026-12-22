@@ -27,9 +27,11 @@ function arrange() {
   // [CLI-13]: a new rootpass stays on this device unless the user chooses a server.
   const sync = mode === 'new' && el.where.value === 'sync';
   $('where').hidden = mode !== 'new';
-  $('server-row').hidden = mode === 'new' && !sync;
+  // Joining goes through the server; recovery through it or an export file, which takes its place once chosen.
+  const file = mode === 'recover' && el.file.files.length > 0;
+  $('server-row').hidden = (mode === 'new' && !sync) || file;
   $('server-hint').hidden = sync;
-  el.server.required = sync || mode === 'join' || (mode === 'recover' && el.file.files.length === 0);
+  el.server.required = sync || mode === 'join' || (mode === 'recover' && !file);
   $('kit-row').hidden = mode !== 'recover';
   $('file-row').hidden = mode !== 'recover';
   el.kit.required = mode === 'recover';

@@ -153,7 +153,8 @@ format, and an export file is a third (§12). The head chain (`rev`, `prev`) and
   of a rootcard identity (this section), or a master password (§3.1). The source is chosen once, when the identity's
   first store is created, and never changes: there is no conversion in place, since the account id is part of every key
   derivation, wrap and signature. A user who wants the other source sets up a new identity and moves the items with an
-  export and an import (§12). Every client knows both sources, whichever it can create.
+  export and an import (§12). Every client knows both sources, whichever it can create. A client that can create both
+  preselects the master password and asks for the rootcard host, handle and password only once the user picks rootcard.
 - **[S1-2]** **The account id tells the source.** A rootcard identity's account id is 52 characters of rootcard's base32
   (rootcard [ID-3]); a password identity's is `U` followed by 26 ([PW-1]). `U` is not in that alphabet and the lengths
   differ, so no id is both. A client or server decides the source from the id and from nothing else, and applies only
@@ -1040,11 +1041,11 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   that server may have forgotten the identity.
 
   **At setup:** the setup of an identity's first device asks the same choice, with *Only on this device* chosen until
-  the user picks Sync and gives an address. With Sync, the device registers before the kit is shown ([KIT-2]), with
-  the rootcard session or the new password identity's own key, so that a refusal ends the setup while nothing exists;
-  the store is uploaded at the first sync. Where the server already holds a store of the identity, or in `direct`
-  mode another device, the client removes its registration ([SRV-23]), creates nothing and tells the user to add the
-  device instead: a second first store would share nothing with the one in use.
+  the user picks Sync; the client asks for an address only then. With Sync, the device registers before the kit is shown
+  ([KIT-2]), with the rootcard session or the new password identity's own key, so that a refusal ends the setup while
+  nothing exists; the store is uploaded at the first sync. Where the server already holds a store of the identity, or in
+  `direct` mode another device, the client removes its registration ([SRV-23]), creates nothing and tells the user to
+  add the device instead: a second first store would share nothing with the one in use.
 
   **Turning sync off** asks which of two things the user means, and does nothing before the answer:
   - *Keep it for my other devices:* the device stops syncing and changes nothing at the server; its registration
