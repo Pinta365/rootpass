@@ -1,9 +1,9 @@
 <!doctype html>
 <meta charset="utf-8">
-<title>rootpass</title>
+<title>Rootpass</title>
 <link rel="stylesheet" href="style.css">
 <main>
-  <header class="brand"><img src="../icons/icon-48.png" alt=""><h1>rootpass</h1></header>
+  <header class="brand"><img src="../icons/icon-48.png" alt=""><h1>Rootpass</h1></header>
   <section id="locked">
     <form id="unlock">
       <p class="sub">Your stores are locked. Unlock with the passkey of this browser.</p>
@@ -12,7 +12,7 @@
       <p id="last-lock" class="sub" hidden></p>
     </form>
     <div id="seed-missing" class="warn" hidden>
-      <p>Your rootcard identity no longer holds the rootpass key. This happens after a new rootcard instance that did not
+      <p>Your rootcard identity no longer holds the Rootpass key. This happens after a new rootcard instance that did not
         carry its private data over. This device still has the key and can write it back.</p>
       <p>Only do this if you made the new instance yourself, with your recovery card. If you did not, your identity may
         have been taken over: choose Not now and check it at your rootcard home.</p>
@@ -183,7 +183,7 @@
         <button type="button" id="sync-now">Sync now</button>
         <form id="mode">
           <label><input type="checkbox" name="copy"> Keep an encrypted copy of the stores on the server</label>
-          <p class="sub">This applies to every device of this rootpass.</p>
+          <p class="sub">This applies to every device of this Rootpass.</p>
           <p id="mode-note" class="sub" hidden>Without a copy, your devices sync directly with each other, only while
             both are unlocked, and the server cannot restore your stores. If you lose every device, an export file is
             your only way back, so export regularly.</p>
@@ -212,7 +212,7 @@
         <p class="sub">This browser stops syncing. Nothing changes on the server, and your other devices sync as
           before. Turning sync on again needs no password.</p>
         <label><input type="radio" name="what" value="forget"> Delete everything on the server</label>
-        <p class="sub">The server deletes this rootpass: its copy of your stores, if it keeps one, and the list of your
+        <p class="sub">The server deletes this Rootpass: its copy of your stores, if it keeps one, and the list of your
           devices. Sync ends on every device. Each device keeps its own stores, so export a file first.</p>
         <div id="forget-more" hidden>
           <label class="rootcard-only">rootcard password
@@ -223,11 +223,11 @@
       </form>
       <form id="enroll" hidden>
         <h3>Add a device</h3>
-        <p class="password-only sub" hidden>The new device first asks for this rootpass's account id:
+        <p class="password-only sub" hidden>The new device first asks for this Rootpass's account id:
           <code id="account-id"></code></p>
         <label>Code shown on the new device <input name="code" required autocomplete="off" spellcheck="false"></label>
         <button>Find</button>
-        <p id="enroll-ask" hidden>Add <strong id="enroll-label"></strong> to this rootpass? Only approve a device you are
+        <p id="enroll-ask" hidden>Add <strong id="enroll-label"></strong> to this Rootpass? Only approve a device you are
           setting up yourself right now. <button type="button" id="enroll-approve">Approve</button></p>
       </form>
     </details>
@@ -236,7 +236,7 @@
       <h3>Import from another password manager</h3>
       <p class="sub">Bitwarden (JSON or CSV), Proton Pass (data.json or CSV), KeePassXC or KeePass (CSV), Chrome, Edge or
         Firefox (CSV). Use an unencrypted export; KeePass .kdbx files cannot be read, export CSV instead. Imported items
-        are added as new items. A rootpass export file updates this device if it is newer, or brings back items deleted
+        are added as new items. A Rootpass export file updates this device if it is newer, or brings back items deleted
         since it was made.</p>
       <label>Export file <input id="import-file" type="file" accept=".json,.csv,application/json,text/csv"></label>
       <p id="import-ask" hidden><span id="import-summary"></span> <button type="button" id="import-go">Add them</button></p>
@@ -299,7 +299,7 @@
         Every enrolled device and your kit keep working.</p>
       <button type="button" id="rotate" class="danger">New store key</button>
     </details>
-    <p class="sub">rootpass is not externally reviewed, and there is no guarantee that everything works. Keep a separate
+    <p class="sub">Rootpass is not externally reviewed, and there is no guarantee that everything works. Keep a separate
       backup of your passwords.</p>
     <p class="sub"><a href="https://rootpass.56k.guru/privacy/" target="_blank" rel="noopener noreferrer">Privacy policy</a>
       · <a href="licenses.txt" target="_blank">Licenses</a></p>

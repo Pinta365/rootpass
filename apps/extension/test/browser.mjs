@@ -236,7 +236,7 @@ try {
     const groups = await a.evaluate(tabA, "[...document.querySelectorAll('.kit-group')].every((l) => l.hidden)");
     check('no kit groups are retyped in a password identity', groups === true, String(groups));
     await a.evaluate(tabA, "document.getElementById('kit-confirm').requestSubmit()");
-    const made = await a.waitFor(tabA, "document.getElementById('status').textContent.startsWith('rootpass is set up') && 'yes'");
+    const made = await a.waitFor(tabA, "document.getElementById('status').textContent.startsWith('Rootpass is set up') && 'yes'");
     check('password setup creates the store', made === 'yes', await text(a, tabA));
     // [PW-4]: nothing on the device tests a guess of the password without the passkey.
     const meta = await a.evaluate(tabA, "import('./db.js').then((d) => d.get('meta', 'device'))");
@@ -713,7 +713,7 @@ try {
       await evaluate(tab, `(() => { const g = ${JSON.stringify(kit)}.split('-'); const f = document.getElementById('kit-confirm');
         f.a.value = g[+document.getElementById('g1').textContent - 1]; f.b.value = g[+document.getElementById('g2').textContent - 1];
         f.requestSubmit(); })()`);
-      const done = await waitFor(tab, "document.getElementById('status').textContent.startsWith('rootpass is set up') && 'yes'");
+      const done = await waitFor(tab, "document.getElementById('status').textContent.startsWith('Rootpass is set up') && 'yes'");
       check('setup creates the store', done === 'yes', await evaluate(tab, "document.getElementById('status').textContent"));
 
       await send('Page.navigate', { url: `chrome-extension://${id}/src/vault.html` }, tab);
@@ -997,7 +997,7 @@ try {
           f.password.value = ${JSON.stringify(password)}; f.querySelector('input[value=sync]').click();
           f.server.value = ${JSON.stringify(syncUrl)}; f.requestSubmit(); })()`);
         const taken = await d.waitFor(tabD, "/failed/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 60000);
-        check('a new rootpass is not started where the identity has one', /already has a rootpass/.test(taken ?? '')
+        check('a new rootpass is not started where the identity has one', /already has a Rootpass/.test(taken ?? '')
           && await d.evaluate(tabD, "document.getElementById('kit').hidden"), taken);
         await d.evaluate(tabD, "document.getElementById('status').textContent = ''");
         const wrongKit = kit.slice(0, -1) + (kit.endsWith('0') ? '1' : '0');

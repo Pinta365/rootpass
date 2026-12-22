@@ -45,7 +45,7 @@ function arrange() {
   $('account-row').hidden = mode === 'new';
   el.account.required = password && mode !== 'new';
   $('strict-name').textContent = password ? 'master password' : 'rootcard password';
-  $('s1-legend').textContent = mode === 'new' ? 'What opens it, together with this browser?' : 'What opens that rootpass?';
+  $('s1-legend').textContent = mode === 'new' ? 'What opens it, together with this browser?' : 'What opens that Rootpass?';
   $('s1-fixed').hidden = mode !== 'new';
 }
 for (const r of document.querySelectorAll('input[name=mode], input[name=s1], input[name=where]')) r.addEventListener('change', arrange);
@@ -66,7 +66,7 @@ if ((await db.all('heads')).length > 0) {
   $('already').hidden = false;
 }
 async function startOver() {
-  if ((await db.all('heads')).length > 0) throw new Error('rootpass is already set up in this browser.');
+  if ((await db.all('heads')).length > 0) throw new Error('Rootpass is already set up in this browser.');
   await db.batch((await Promise.all(['meta', 'records', 'epochs'].map(async (t) => (await db.keys(t)).map((k) => ['del', t, k])))).flat());
 }
 
@@ -271,11 +271,11 @@ function showKit(core, { account, kit, kitBox, device, label, text, check, sync 
     device.free();
     $('kit-code').textContent = '';
     $('kit').hidden = true;
-    finished('rootpass is set up.', { local: !sync, sync });
+    finished('Rootpass is set up.', { local: !sync, sync });
   }, { once: false });
 }
 
-const confirmPasskey = () => status('Passkey created. Confirm with it once more, so that rootpass can read this device\'s key from it…');
+const confirmPasskey = () => status('Passkey created. Confirm with it once more, so that Rootpass can read this device\'s key from it…');
 
 /**
  * Set up with a master password instead of rootcard (SPEC §3.1). A new identity confirms the password first
@@ -347,7 +347,7 @@ async function setUpWithPassword(core, form, f) {
       const n = await join(core, api, device, account, meta.label, true);
       await api.logout();
       device.free();
-      finished(`rootpass is set up with ${n} store${n === 1 ? '' : 's'}.`);
+      finished(`Rootpass is set up with ${n} store${n === 1 ? '' : 's'}.`);
       return;
     }
 
@@ -396,7 +396,7 @@ $('signin').addEventListener('submit', async (ev) => {
     const value = session.seedValue();
     if (value === undefined && f.get('mode') !== 'new') {
       // Joining or recovering needs the R the stores were made with; never write a new one here ([RC-3]).
-      throw new Error('This rootcard identity has no rootpass data yet. Choose Start a new rootpass.');
+      throw new Error('This rootcard identity has no Rootpass data yet. Choose Start a new Rootpass.');
     }
     if (value === undefined) {
       r = core.seedGenerate(random);
@@ -457,7 +457,7 @@ $('signin').addEventListener('submit', async (ev) => {
       const n = await join(core, api, device, meta.account, meta.label);
       await api.logout();
       device.free();
-      finished(`rootpass is set up with ${n} store${n === 1 ? '' : 's'}.`);
+      finished(`Rootpass is set up with ${n} store${n === 1 ? '' : 's'}.`);
       return;
     }
 

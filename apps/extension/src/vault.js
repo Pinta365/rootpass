@@ -503,11 +503,11 @@ $('kit-new').addEventListener('submit', async (ev) => {
     } else {
       s = await signIn({ base: identity.home, handle: identity.handle, password: f.password.value });
       const value = s.seedValue();
-      if (value === undefined) throw new Error('your rootcard identity holds no rootpass key; unlock again to restore it');
+      if (value === undefined) throw new Error('your rootcard identity holds no Rootpass key; unlock again to restore it');
       r = core.seedFromValue(JSON.stringify(value));
       core.seedCheckPin(r, unb64(meta.pin));
     }
-    if (locks !== gen) throw new Error('rootpass was locked meanwhile'); // the code would show on the locked page
+    if (locks !== gen) throw new Error('Rootpass was locked meanwhile'); // the code would show on the locked page
     let kit = core.kitGenerate(random);
     let auth;
     // [KIT-5]: a password identity's kit also has an auth key for the server; an unusable one means another kit.
@@ -646,7 +646,7 @@ async function inTurn(busy, fn) {
   const gen = locks;
   for (let i = 0; busy() && i < 350; i++) await new Promise((r) => setTimeout(r, 100));
   if (busy()) throw turnError('busy', 'a sync is still running; try again in a moment');
-  if (locks !== gen || !store) throw turnError('locked', 'rootpass was locked meanwhile');
+  if (locks !== gen || !store) throw turnError('locked', 'Rootpass was locked meanwhile');
   syncing = true;
   try {
     return await fn();
@@ -1979,11 +1979,11 @@ $('unlock').addEventListener('submit', async (ev) => {
       strictNew = undefined;
     }
     status(e.message === 'not_set_up'
-      ? 'rootpass is not set up in this browser yet, or its setup was not finished. Choose Set up in the toolbar button.'
+      ? 'Rootpass is not set up in this browser yet, or its setup was not finished. Choose Set up in the toolbar button.'
       : e.message === 'locked_meanwhile'
       ? 'The screen locked during the unlock. Unlock again.'
       : e.message === 'seed_missing_here'
-      ? 'Your rootcard identity no longer holds the rootpass key (a new rootcard instance). Unlock on a device that is not in strict mode to write it back.'
+      ? 'Your rootcard identity no longer holds the Rootpass key (a new rootcard instance). Unlock on a device that is not in strict mode to write it back.'
       : e.message === 'strict_new'
         ? 'That password does not open this device. If you changed the master password on another device, unlock once with the previous one; this device then moves to the new one.'
         : `Unlock failed: ${wrong ? S1_ERRORS.wrong_password : S1_ERRORS[e.message] ?? e.message}`);
@@ -2349,7 +2349,7 @@ function tookSince(gen, r, sid) {
   } catch {
     // The lock freed it already.
   }
-  throw turnError('locked', 'rootpass was locked meanwhile');
+  throw turnError('locked', 'Rootpass was locked meanwhile');
 }
 
 /** [CLI-15] 4: make a device change for every store that did not reach store `sid` (sync.js `catchUp`). */
@@ -2891,7 +2891,7 @@ $('connect').addEventListener('submit', async (ev) => {
     await runSync();
   } catch (e) {
     syncState(pw && e.code === 'unauthorized'
-      ? 'this rootpass already syncs with that server from another device: add this browser from that device, or set it up again with the emergency kit'
+      ? 'this Rootpass already syncs with that server from another device: add this browser from that device, or set it up again with the emergency kit'
       : `could not connect: ${S1_ERRORS[e.code] ?? e.code ?? e.message}`);
   } finally {
     f.password.value = '';
@@ -2924,7 +2924,7 @@ $('sync-off').addEventListener('submit', async (ev) => {
     await showSync();
     await showBackup();
     status(forget
-      ? 'Sync is off and the server has deleted everything it held for this rootpass. Your other devices keep their stores and will say that sync is off.'
+      ? 'Sync is off and the server has deleted everything it held for this Rootpass. Your other devices keep their stores and will say that sync is off.'
       : 'Sync is off in this browser. Nothing changed on the server.');
   } catch (e) {
     const code = e.code ?? e.message;
@@ -3009,9 +3009,9 @@ $('move-server').addEventListener('submit', async (ev) => {
           await at.login(JSON.parse(store.head()).account, oldKey);
         }
         await forgetAt(at, f.password.value, oldKey);
-        note = `Moved to ${reg.origin}, and the old server deleted everything it held for this rootpass.`;
+        note = `Moved to ${reg.origin}, and the old server deleted everything it held for this Rootpass.`;
       } catch (e) {
-        note = `Moved to ${reg.origin}, but the old server could not delete this rootpass: ${e.code ?? e.message}`;
+        note = `Moved to ${reg.origin}, but the old server could not delete this Rootpass: ${e.code ?? e.message}`;
       }
     } else {
       await old?.logout().catch(() => {});
@@ -3177,7 +3177,7 @@ $('plain-export').addEventListener('submit', async (ev) => {
     } else {
       s = await signIn({ base: identity.home, handle: identity.handle, password: f.password.value });
       const value = s.seedValue();
-      if (value === undefined) throw new Error('your rootcard identity holds no rootpass key; unlock again to restore it');
+      if (value === undefined) throw new Error('your rootcard identity holds no Rootpass key; unlock again to restore it');
       r = core.seedFromValue(JSON.stringify(value));
       core.seedCheckPin(r, unb64(meta.pin));
     }
@@ -3225,7 +3225,7 @@ const FORMATS = {
   'keepassxc-csv': 'KeePassXC', 'keepass2-csv': 'KeePass', 'chrome-csv': 'Chrome or Edge', 'firefox-csv': 'Firefox',
 };
 const IMPORT_ERRORS = {
-  bad_import: 'This is not an export rootpass can read, or it is encrypted. Export again without a password.',
+  bad_import: 'This is not an export Rootpass can read, or it is encrypted. Export again without a password.',
   too_large: 'The file is too large, or has more items than a store holds.',
 };
 

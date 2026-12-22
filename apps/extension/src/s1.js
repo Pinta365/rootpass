@@ -34,5 +34,5 @@ export const S1_ERRORS = {
   // [SRV-20]: the operator can turn off either kind.
   not_allowed: 'This sync server does not accept this kind of identity: its operator has turned off either master passwords or rootcard.',
   quota: 'The sync server is full, or keeps no more for this identity.',
-  seed_changed: 'The master password typed on the new device is not this rootpass\'s. Start again on the new device.',
+  seed_changed: 'The master password typed on the new device is not this Rootpass\'s. Start again on the new device.',
 };

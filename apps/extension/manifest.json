@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "rootpass",
+  "name": "Rootpass",
   "version": "0.6.3",
   "description": "End-to-end encrypted password manager. Works offline, with optional sync to a server you choose. Not externally reviewed.",
   "icons": {
@@ -38,7 +38,7 @@
         "default": "Ctrl+Shift+L",
         "mac": "Command+Shift+L"
       },
-      "description": "Open rootpass to fill this page"
+      "description": "Open Rootpass to fill this page"
     }
   }
 }

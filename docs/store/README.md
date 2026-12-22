@@ -12,7 +12,7 @@ Both descriptions say that rootpass is not externally reviewed and recommend a s
 
 | Field | Value |
 |---|---|
-| Name | rootpass |
+| Name | Rootpass. The Web Store takes it from the extension's manifest, which says `rootpass` up to 0.6.3 |
 | Website | https://rootpass.56k.guru |
 | Support | https://github.com/rootcard/rootpass/issues |
 | Privacy policy | https://rootpass.56k.guru/privacy/ |
@@ -28,7 +28,7 @@ Both descriptions say that rootpass is not externally reviewed and recommend a s
 ### Description
 
 ```text
-rootpass is an end-to-end encrypted password manager. Your vault is encrypted on your device and works offline.
+Rootpass is an end-to-end encrypted password manager. Your vault is encrypted on your device and works offline.
 
 It opens only with two halves together: something you know (a master password, or a rootcard identity) and a device you hold (a passkey in this browser). Neither half opens anything on its own.
 
@@ -42,10 +42,10 @@ What it does
 • Exports an encrypted backup file, or an unencrypted one if you want to move away
 
 Sync is your choice
-rootpass starts with your vault only on this device. If you want it on several devices, you choose a sync server, or run your own. The server stores encrypted data it cannot read, or keeps no copy at all while your devices sync directly with each other.
+Rootpass starts with your vault only on this device. If you want it on several devices, you choose a sync server, or run your own. The server stores encrypted data it cannot read, or keeps no copy at all while your devices sync directly with each other.
 
 Before you start
-• You need a passkey that supports the PRF extension, for example Windows Hello, a passkey manager or a security key. rootpass can check this for you.
+• You need a passkey that supports the PRF extension, for example Windows Hello, a passkey manager or a security key. Rootpass can check this for you.
 • You get an emergency kit to write down. If you lose your devices, the kit and your master password open a backup file or the server's copy. Keep the two apart. Nobody can reset a forgotten master password.
 
 No ads, no analytics, no tracking. Open source: https://github.com/rootcard/rootpass
@@ -59,16 +59,16 @@ Not externally reviewed: nobody outside the project has reviewed the design or t
 **Single purpose**
 
 ```text
-rootpass is a password manager: it stores the user's logins and other secrets encrypted, and fills them into the page the user is on when the user asks.
+Rootpass is a password manager: it stores the user's logins and other secrets encrypted, and fills them into the page the user is on when the user asks.
 ```
 
 **Permissions**
 
 | Permission | Justification |
 |---|---|
-| `activeTab` | Gives access to the current tab only after the user opens rootpass there. rootpass reads the tab's address to find matching logins and to fill only on the site a login belongs to. It has no host permissions and no content scripts. |
+| `activeTab` | Gives access to the current tab only after the user opens Rootpass there. Rootpass reads the tab's address to find matching logins and to fill only on the site a login belongs to. It has no host permissions and no content scripts. |
 | `scripting` | Runs a packaged function in the current tab when the user picks an item to fill, or chooses to save the login typed on the page. |
-| `storage` | Holds a login the user chose to save, in session storage (memory), for at most five minutes until the user confirms it in rootpass. |
+| `storage` | Holds a login the user chose to save, in session storage (memory), for at most five minutes until the user confirms it in Rootpass. |
 | `clipboardWrite` | Copies a password, username or code when the user presses copy, and clears the clipboard 30 seconds later. |
 | `offscreen` | Keeps the vault unlocked for filling after its page is closed, until it locks, and clears the clipboard. A service worker cannot write to the clipboard and may stop at any time. |
 | `idle` | Locks the vault when the computer's screen locks. |
@@ -92,11 +92,11 @@ anything but the single purpose, and none is used to decide creditworthiness or 
 ```text
 No account or test login is needed.
 1. Use a browser with a passkey provider that supports PRF (Windows Hello, or a security key). The popup's link "Check passkey support (PRF)" tests this.
-2. Open rootpass from the toolbar and choose Set up. Leave the first choices as they are: a new rootpass, a master password, only on this device.
+2. Open Rootpass from the toolbar and choose Set up. Leave the first choices as they are: a new Rootpass, a master password, only on this device.
 3. Type any master password of at least 12 characters twice, and confirm with the passkey.
 4. Confirm that you saved the emergency kit, open the vault and unlock it with the passkey.
 5. Choose New, add a login with the address of any sign-in page, and save.
-6. Open that page, open rootpass from the toolbar and pick the login: the fields are filled.
+6. Open that page, open Rootpass from the toolbar and pick the login: the fields are filled.
 Sync is optional and needs a server of the user's own; it is not needed to review the extension.
 ```
 
@@ -105,13 +105,13 @@ Sync is optional and needs a server of the user's own; it is not needed to revie
 | File | Use |
 |---|---|
 | `images/chrome-1-vault.png` … `chrome-5-setup.png` | Screenshots, 1280 × 800, in this order |
-| `images/chrome-promo-440x280.png` | Small promo tile |
-| `images/chrome-marquee-1400x560.png` | Marquee tile (optional) |
+| `images/chrome-promo-440x280.png` | Small promo tile (the owner's artwork) |
+| `images/chrome-marquee-1400x560.png` | Marquee tile, optional (the owner's artwork) |
 | `apps/extension/icons/icon-128.png` | Store icon |
 
 ## Google Play
 
-- **App name** (30): `rootpass`. **Category:** Tools. **Ads:** no. **Free.**
+- **App name** (30): `Rootpass`. **Category:** Tools. **Ads:** no. **Free.**
 - **Short description** (80):
 
 ```text
@@ -121,7 +121,7 @@ End-to-end encrypted password manager. Works offline; sync is your choice.
 ### Full description
 
 ```text
-rootpass is an end-to-end encrypted password manager. Your vault is encrypted on your phone and works offline.
+Rootpass is an end-to-end encrypted password manager. Your vault is encrypted on your phone and works offline.
 
 It opens only with two halves together: something you know (a master password, or a rootcard identity) and a device you hold (this phone, with your fingerprint, face or screen lock). Neither half opens anything on its own.
 
@@ -135,7 +135,7 @@ What it does
 • Exports an encrypted backup file, or an unencrypted one if you want to move away
 
 Sync is your choice
-rootpass starts with your vault only on this phone. If you want it on several devices, you choose a sync server, or run your own. The server stores encrypted data it cannot read, or keeps no copy at all while your devices sync directly with each other.
+Rootpass starts with your vault only on this phone. If you want it on several devices, you choose a sync server, or run your own. The server stores encrypted data it cannot read, or keeps no copy at all while your devices sync directly with each other.
 
 Before you start
 • Your phone needs a screen lock.
@@ -164,10 +164,10 @@ not; the ids next to it are.
 | Data type | Collected | Shared | Required or optional | Purpose |
 |---|---|---|---|---|
 | Personal info → User IDs (account id; the handle of a rootcard identity) | Yes, not only in memory | No: it goes where the user chose to send it | Optional: only with sync or a rootcard identity | App functionality, account management |
-| Device or other IDs (rootpass's own random id for each device; no advertising id) | Yes, not only in memory | No, as above | Optional: only with sync | App functionality, fraud prevention and security |
+| Device or other IDs (Rootpass's own random id for each device; no advertising id) | Yes, not only in memory | No, as above | Optional: only with sync | App functionality, fraud prevention and security |
 
 Every other type: not collected. The breach check sends five characters of a hash only when the user starts it, which
-identifies neither the user nor the password. rootpass sends no list of installed apps.
+identifies neither the user nor the password. Rootpass sends no list of installed apps.
 
 ### App content
 
@@ -196,7 +196,7 @@ Sync is optional and needs a server of the user's own; it is not needed to revie
 it trusts and apps with a launcher icon.
 
 ```text
-rootpass is an autofill service. When the user fills a login in an app, rootpass must know that the app really belongs to the login's website. It reads the app's signing certificate and its asset statements and compares them with the site's Digital Asset Links. For browsers it checks the signature before it trusts the web address they report. The comparison is made on the phone. The only request is for the site's public assetlinks.json file, and no list of apps is stored or sent.
+Rootpass is an autofill service. When the user fills a login in an app, Rootpass must know that the app really belongs to the login's website. It reads the app's signing certificate and its asset statements and compares them with the site's Digital Asset Links. For browsers it checks the signature before it trusts the web address they report. The comparison is made on the phone. The only request is for the site's public assetlinks.json file, and no list of apps is stored or sent.
 ```
 
 ### Images
@@ -204,7 +204,7 @@ rootpass is an autofill service. When the user fills a login in an app, rootpass
 | File | Use | Alt text |
 |---|---|---|
 | `images/play-icon-512.png` | App icon | |
-| `images/play-feature-1024x500.png` | Feature graphic | The rootpass key icon and name |
+| `images/play-feature-1024x500.png` | Feature graphic (the owner's artwork) | The Rootpass name and icon beside a safe with two locks and two keys |
 | `images/play-1-vault.png` | Phone screenshot | List of saved logins, cards and notes with copy buttons |
 | `images/play-2-login.png` | Phone screenshot | A login open for viewing and editing |
 | `images/play-3-codes.png` | Phone screenshot | One-time codes for three logins with the time left |
@@ -213,10 +213,12 @@ rootpass is an autofill service. When the user fills a login in an app, rootpass
 
 ## Making the images again
 
-The pictures show the real clients with the invented items in `demo/items.json`. No real site, person or account is in
+The screenshots show the real clients with the invented items in `demo/items.json`. No real site, person or account is in
 them. Make them again when the look changes.
 
-- **Extension and graphics:** `node apps/extension/scripts/store-images.mjs [path to chrome]`, after
+- **Extension and Play icon:** `node apps/extension/scripts/store-images.mjs [path to chrome]`, after
   `scripts/build-wasm.sh` and `scripts/vendor-rootcard.sh`. The popup is drawn over an invented sign-in page.
 - **Android:** run the workflow [Store screenshots](../../.github/workflows/store-screenshots.yml) and put its artifact
   `play-screenshots` in `images/`. It runs `StoreScreenshotsTest` on an emulator.
+- **Promo tiles and feature graphic:** not made by a script. The owner made them with an image generator (2026-12-22);
+  a new version replaces the file, in the same size.

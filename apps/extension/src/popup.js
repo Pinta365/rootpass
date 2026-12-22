@@ -30,7 +30,7 @@ try {
     status.textContent = 'Not set up yet.';
     addButton('Set up', () => openPage('setup.html'), 'primary');
   } else {
-    addButton('Open rootpass', () => openVault().then(() => window.close()), 'primary');
+    addButton('Open Rootpass', () => openVault().then(() => window.close()), 'primary');
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     const origin = originOf(tab?.url ?? '');
     const found = origin ? await ask({ kind: 'matches', url: tab.url }) : undefined;
@@ -76,13 +76,13 @@ try {
       return li;
     };
     if (found === undefined) {
-      status.textContent = origin ? 'Locked. Open rootpass and unlock it to fill this page.' : 'Locked.';
+      status.textContent = origin ? 'Locked. Open Rootpass and unlock it to fill this page.' : 'Locked.';
     } else {
       status.textContent = found.length === 0 ? `No login for ${origin}.` : `Fill on ${origin}:`;
       for (const m of found) {
         const li = entry(list, m.title, m.username, async () => {
           const secret = await ask({ kind: 'secret', id: m.id, url: tab.url });
-          if (!secret) { status.textContent = 'rootpass is locked, or the page changed.'; return; }
+          if (!secret) { status.textContent = 'Rootpass is locked, or the page changed.'; return; }
           const r = await run(fillPage, [origin, secret.username, secret.password]);
           if (r === 'ok') window.close();
           else status.textContent = r === 'no_field' ? 'No password field on this page.' : 'The page changed. Try again.';
@@ -94,7 +94,7 @@ try {
           c.title = 'Fill the one-time code (TOTP)';
           c.addEventListener('click', async () => {
             const got = await ask({ kind: 'code', id: m.id, url: tab.url });
-            if (!got) { status.textContent = 'rootpass is locked, or the page changed.'; return; }
+            if (!got) { status.textContent = 'Rootpass is locked, or the page changed.'; return; }
             const r = await run(fillCode, [origin, got.code]);
             if (r === 'ok') window.close();
             // No field found: show the code to type, nothing is copied.
@@ -110,7 +110,7 @@ try {
         for (const o of rest) {
           entry(others, o.title, o.type === 'card' ? 'card' : 'identity', async () => {
             const values = await ask({ kind: 'fields', id: o.id, url: tab.url });
-            if (!values) { status.textContent = 'rootpass is locked.'; return; }
+            if (!values) { status.textContent = 'Rootpass is locked.'; return; }
             const r = await run(fillFields, [origin, values], { topOnly: true });
             if (typeof r === 'number' && r > 0) window.close();
             else status.textContent = r === 'origin' ? 'The page changed. Try again.' : 'No matching fields on this page. Payment forms in a frame of another site cannot be filled.';

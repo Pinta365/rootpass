@@ -1,6 +1,7 @@
-// Makes the extension's store screenshots and both stores' graphics in docs/store/images, from the real pages and the
-// invented items in docs/store/demo/items.json. Usage: node scripts/store-images.mjs [path to chrome]. Needs
-// scripts/build-wasm.sh and scripts/vendor-rootcard.sh first. The Android screenshots come from CI (docs/store/README.md).
+// Makes the extension's store screenshots and the Play icon in docs/store/images, from the real pages and the invented
+// items in docs/store/demo/items.json. It leaves the promo tiles and the feature graphic alone: they are the owner's
+// artwork. Usage: node scripts/store-images.mjs [path to chrome]. Needs scripts/build-wasm.sh and
+// scripts/vendor-rootcard.sh first. The Android screenshots come from CI (docs/store/README.md).
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { launch, sleep } from '../test/chrome.mjs';
@@ -49,7 +50,7 @@ try {
     f.master.value = f.confirm.value = ${JSON.stringify(master)}; f.requestSubmit(); })()`);
   await must(s, "!document.getElementById('kit').hidden", 60000);
   await b.evaluate(s, "document.getElementById('kit-confirm').requestSubmit()");
-  await must(s, "document.getElementById('status').textContent.startsWith('rootpass is set up')");
+  await must(s, "document.getElementById('status').textContent.startsWith('Rootpass is set up')");
 
   // The vault with the invented items, imported as a user would.
   await b.send('Page.navigate', { url: url('vault.html') }, s);
@@ -110,14 +111,9 @@ try {
     <img src="data:image/png;base64,${popup}">`, 1280, 800);
   await save(page, 'chrome-2-fill');
 
-  // Graphics: the icon and the name on the icon's navy. No claims, no badges.
-  const graphic = async (name, width, height, iconSize, text) => save(await draw(`<!doctype html><style>
-    body { margin: 0; height: 100vh; display: flex; align-items: center; justify-content: center; gap: ${iconSize * 0.2}px; background: #1f3a5f; color: #fff; font: 600 ${iconSize * 0.45}px system-ui, sans-serif }
-    svg { width: ${iconSize}px; height: ${iconSize}px }</style>${icon.replace('fill="#1F3A5F"', text ? 'fill="#2f5486"' : 'fill="#1F3A5F"').replace('rx="24"', text ? 'rx="24"' : 'rx="0"')}${text}`, width, height), name);
-  await graphic('chrome-promo-440x280', 440, 280, 110, 'rootpass');
-  await graphic('chrome-marquee-1400x560', 1400, 560, 280, 'rootpass');
-  await graphic('play-feature-1024x500', 1024, 500, 230, 'rootpass');
-  await graphic('play-icon-512', 512, 512, 512, '');
+  // The Play icon: the project's icon without rounded corners, which Play adds.
+  await save(await draw(`<!doctype html><style>body { margin: 0 } svg { display: block; width: 512px; height: 512px }</style>
+    ${icon.replace('rx="24"', 'rx="0"')}`, 512, 512), 'play-icon-512');
 } finally {
   await b.close();
 }

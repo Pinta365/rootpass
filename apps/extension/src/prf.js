@@ -4,7 +4,7 @@
 /**
  * What the user can do when the passkey they chose gives no PRF output (`prf_unsupported`). Shown by setup and unlock.
  */
-export const PRF_HELP = 'The passkey you chose cannot give rootpass a device key (it lacks the WebAuthn PRF extension). ' +
+export const PRF_HELP = 'The passkey you chose cannot give Rootpass a device key (it lacks the WebAuthn PRF extension). ' +
   'Try again and pick one of these: Windows Hello on this computer ("This Windows device", Windows 11 with the ' +
   'February 2026 update or later), a security key such as a YubiKey 5, or a phone with Google Password Manager or ' +
   'iCloud Keychain ("Use a phone or tablet"). Passkeys saved in the browser\'s own profile or in Microsoft Password ' +
@@ -37,7 +37,7 @@ const prfOutput = (cred) => {
 export async function createDeviceCredential(accountLabel, input) {
   const cred = await navigator.credentials.create({
     publicKey: {
-      rp: { name: 'rootpass' },
+      rp: { name: 'Rootpass' },
       user: { id: crypto.getRandomValues(new Uint8Array(16)), name: accountLabel, displayName: accountLabel },
       challenge: crypto.getRandomValues(new Uint8Array(32)),
       pubKeyCredParams: [{ type: 'public-key', alg: -8 }, { type: 'public-key', alg: -7 }],

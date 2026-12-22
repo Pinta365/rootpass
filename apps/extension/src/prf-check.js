@@ -8,7 +8,7 @@ document.getElementById('run').addEventListener('click', async () => {
   log(`User agent: ${navigator.userAgent}`);
   try {
     const input = crypto.getRandomValues(new Uint8Array(32));
-    const cred = await createDeviceCredential('rootpass PRF check', input);
+    const cred = await createDeviceCredential('Rootpass PRF check', input);
     log(`Passkey created, transports: ${cred.transports?.join(', ') ?? 'not reported'}`);
     log(`PRF output at creation: ${cred.d ? 'yes' : 'no (setup asks for the passkey twice)'}`);
     const { d: d1 } = await deviceHalf(cred, input);

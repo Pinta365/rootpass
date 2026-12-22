@@ -25,6 +25,7 @@ Settled design decisions. The roadmap and open work are the [GitHub issues](http
 | License | `MIT OR Apache-2.0` |
 | Roadmap | GitHub issues with labels and milestones (`v1`, `v1.1`, `v2`), triaged as TRIAGE.md says (owner, 2026-12-19) |
 | Review and guarantees | An external review (#4) is not a condition for a release, a store listing or real use. Clients, listings and documents say that none has been done, that nothing is guaranteed to work, and that the user should keep a separate backup (owner, 2026-12-22, #131) |
+| Name shown to users | "Rootpass", with a capital, in both clients and both stores (owner, 2026-12-22). The project, the repository, packages, file names and every technical identifier stay `rootpass` |
 | Sharing and the desktop client | Sharing between identities (#31) belongs to v1 and the native desktop client (#52) to v1.1 (owner, 2026-12-22) |
 | Unlock default | Everyday mode; strict mode is the user's choice (SPEC §17 question 1, 2026-12-19) |
 | Re-entry interval | 30 days by default and at most; the user may only shorten it ([UNL-3], 2026-12-19) |

@@ -828,7 +828,7 @@ test('a server that holds the identity\'s stores is not claimed for a new one', 
     assert.ok(!free.calls.includes(removal));
   }
   for (const taken of [at([{}], 'copy', [{}]), at([], 'direct', [{}, {}])]) {
-    await assert.rejects(taken.run(), /already has a rootpass/);
+    await assert.rejects(taken.run(), /already has a Rootpass/);
     assert.ok(taken.calls.includes(removal));
   }
 });

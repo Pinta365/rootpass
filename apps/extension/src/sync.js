@@ -182,7 +182,7 @@ export async function claimServer(api, { account, device }) {
   } catch {
     // The registration of a key that no longer exists opens nothing.
   }
-  throw new Error('This server already has a rootpass for this identity. Choose to add this device to it, or Only on this device.');
+  throw new Error('This server already has a Rootpass for this identity. Choose to add this device to it, or Only on this device.');
 }
 
 /**

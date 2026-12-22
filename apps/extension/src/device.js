@@ -25,7 +25,7 @@ const credentialOf = (meta) => ({ id: unb64(meta.credentialId), transports: meta
 export async function setUpDevice({ account, r, label, strict, onConfirm }) {
   const core = await loadCore();
   let id = crypto.getRandomValues(new Uint8Array(16));
-  const credential = await createDeviceCredential(`rootpass ${label}`, core.prfInput(account, id));
+  const credential = await createDeviceCredential(`Rootpass ${label}`, core.prfInput(account, id));
   let { d } = credential;
   for (let attempt = 0; attempt < 8; attempt++) {
     if (!d) {
