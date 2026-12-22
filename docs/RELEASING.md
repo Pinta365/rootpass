@@ -7,7 +7,8 @@ code); the first real release of each must be a higher version.
 1. **Prepare (agent):** write `docs/releases/vX.Y.Z.md`, bump `version` in the root `Cargo.toml` and the `rootpass` dependency of `rootpass-server`,
    bump `packages/rootpass/package.json`, `version` in `apps/extension/manifest.json` and `versionName` in
    `apps/android/app/build.gradle.kts`, update `Cargo.lock`, refresh the Public Suffix List
-   (`scripts/update-psl.py`, [ITM-4]) and review its diff, record changes, run every command
+   (`scripts/update-psl.py`, [ITM-4]) and review its diff, run `scripts/licenses.py` if a dependency
+   was added or removed, record changes, run every command
    in AGENTS.md, and commit.
 2. **Tag (owner):** push the tag `vX.Y.Z` from the remote crossbox. The tag must equal the workspace version.
 3. **GitHub release (CI):** `.github/workflows/github-release.yml` runs on the same tag. It waits for CI of the tagged

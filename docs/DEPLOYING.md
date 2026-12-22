@@ -33,7 +33,12 @@ Environment=ROOTPASSD_TRUST_PROXY=1
 #Environment=ROOTPASSD_PASSWORD_ACCOUNTS=1
 #Environment=ROOTPASSD_MAX_STORES=16
 #Environment=ROOTPASSD_MAX_MIB=64
-# Sign-in requests per client address and minute ([SRV-10]); the default.
+# Limits for the whole server ([SRV-10]), none by default. At the first, new identities are refused; at the second, new
+# identities and new stores, while the stores the server holds go on syncing. Set both on a server open to anyone.
+#Environment=ROOTPASSD_MAX_IDENTITIES=500
+#Environment=ROOTPASSD_MAX_TOTAL_MIB=2048
+# Sign-in requests per client address (IPv6: per /64 network) and minute ([SRV-10]); the default. An
+# address can make a third as many password identities an hour (10).
 #Environment=ROOTPASSD_RATE_LIMIT=30
 # Optional, for direct sync between networks ([SRV-18]): STUN and TURN servers as a JSON array.
 #Environment=ROOTPASSD_ICE=[{"urls":"stun:turn.example.com:3478"},{"urls":"turn:turn.example.com:3478","username":"rootpass","credential":"…"}]
@@ -59,6 +64,11 @@ item or store is gone from it at once (SPEC §17 question 5), so users restore m
 device, not from the server.
 It holds rootcard logs, device public keys and ciphertext, no secrets. Sessions live in memory: a restart signs devices out, and they sign
 in again with their device key on the next sync.
+
+**A server open to anyone** (with password identities on, anybody can make identities): set both limits for the whole
+server above. rootpassd holds everything in memory as well as on disk, so keep `ROOTPASSD_MAX_TOTAL_MIB` well below the
+machine's memory. Stores it already holds may grow past it, up to each identity's quota, so set an alarm on the disk and
+the process's memory too. Take the backup somewhere else than the same disk, and try a restore.
 
 ## TLS proxy (Caddy)
 

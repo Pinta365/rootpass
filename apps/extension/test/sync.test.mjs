@@ -740,3 +740,31 @@ test('[UNL-4] recovery takes every store that can be recovered and counts the ot
   const gone = { call: async () => { throw new SyncError('timeout'); } };
   await assert.rejects(recover(rp, gone, [good, last], how, random), (e) => e.code === 'timeout');
 });
+
+// [CLI-13]: a new rootpass starts only where the identity has none, and a refused start takes its registration back.
+test('a server that holds the identity\'s stores is not claimed for a new one', async () => {
+  const { claimServer } = await import('../src/sync.js');
+  const account = 'MSWAQRX4DSKWMQ503P8J2NYWB34Q9BT7VJDDPN9NMX72A2NWJ36G';
+  const device = rp.Device.create(rand(32), rand(32), account, random);
+  const at = (stores, mode, devices) => {
+    const calls = [];
+    const api = {
+      origin: 'https://sync.example',
+      call: async (method, path) => {
+        calls.push(`${method} ${path}`);
+        if (path === '/challenge') return { challenge: b64(rand(32)) };
+        return { stores, mode, devices };
+      },
+    };
+    return { calls, run: () => claimServer(api, { account, device }) };
+  };
+  const removal = `POST /devices/${b64(device.id)}/remove`;
+  for (const free of [at([], 'copy', [{}, {}]), at([], 'direct', [{}])]) {
+    await free.run();
+    assert.ok(!free.calls.includes(removal));
+  }
+  for (const taken of [at([{}], 'copy', [{}]), at([], 'direct', [{}, {}])]) {
+    await assert.rejects(taken.run(), /already has a rootpass/);
+    assert.ok(taken.calls.includes(removal));
+  }
+});

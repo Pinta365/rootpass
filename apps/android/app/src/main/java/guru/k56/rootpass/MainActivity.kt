@@ -68,6 +68,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -149,6 +151,8 @@ private fun SetupScreen(activity: MainActivity, done: () -> Unit) {
     var more by remember { mutableStateOf(false) }
     var code by remember { mutableStateOf<String?>(null) }
     var kitStep by remember { mutableStateOf<KitStep?>(null) }
+    // [CLI-13]: a new Rootpass stays on this phone unless the user chooses a server.
+    var wantSync by remember { mutableStateOf(false) }
     var finished by remember { mutableStateOf<String?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) file = activity.contentResolver.openInputStream(uri)?.use { it.readBytes() }
@@ -203,7 +207,9 @@ private fun SetupScreen(activity: MainActivity, done: () -> Unit) {
             k != null -> KitConfirm(k) {
                 Setup(Vault.db).finish(k)
                 kitStep = null
-                finished = "Rootpass is set up. Your passwords are only on this phone for now: to use them on another device, turn on sync under Settings → Sync."
+                finished = if (k.sync) "Rootpass is set up and sync is on: your stores are sent to the server, encrypted, when you open Rootpass. " +
+                    "To use them on another device, set Rootpass up there with the same server and choose to add it."
+                else "Rootpass is set up. Your passwords are only on this phone for now: to use them on another device, turn on sync under Settings → Sync."
             }
             else -> {
                 SectionCard("What do you want to do?") {
@@ -271,6 +277,29 @@ private fun SetupScreen(activity: MainActivity, done: () -> Unit) {
                             hint = "Where your rootcard account lives")
                     }
                 }
+                if (mode == SetupMode.NEW) {
+                    SectionCard("Where should your passwords be kept?") {
+                        for ((on, title, sub) in listOf(
+                            Triple(false, "Only on this phone", "You can turn on sync later, under Settings."),
+                            Triple(true, "Sync with a server", "To use them on several devices. The server gets an encrypted copy it cannot open."),
+                        )) {
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).selectable(wantSync == on) { wantSync = on; error = "" }
+                                    .padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                RadioButton(wantSync == on, { wantSync = on; error = "" })
+                                Column {
+                                    Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                                    Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                        if (wantSync) {
+                            Field("Sync server", server, { server = it; error = "" }, keyboard = KeyboardType.Uri, placeholder = "https://", last = true)
+                        }
+                    }
+                }
                 if (mode == SetupMode.RECOVER) {
                     SectionCard("Emergency kit") {
                         // A password keyboard type (shown in the clear) so the keyboard neither suggests nor learns it (review A9).
@@ -308,11 +337,13 @@ private fun SetupScreen(activity: MainActivity, done: () -> Unit) {
                         (if (master) (mode == SetupMode.NEW && confirm.isNotEmpty()) || (mode != SetupMode.NEW && accountId.isNotBlank())
                         else base.isNotBlank() && handle.isNotBlank()) &&
                         (mode != SetupMode.RECOVER || (kit.isNotBlank() && (file != null || server.isNotBlank()))) &&
-                        (mode != SetupMode.JOIN || server.isNotBlank()),
+                        (mode != SetupMode.JOIN || server.isNotBlank()) &&
+                        (mode != SetupMode.NEW || !wantSync || server.isNotBlank()),
                     onClick = {
                         busy = true
                         error = ""
-                        val form = SetupForm(hostUrl(base), handle, password, label, mode, strict, hostUrl(server), kit, file, master, confirm, accountId)
+                        val at = if (mode == SetupMode.NEW && !wantSync) "" else hostUrl(server)
+                        val form = SetupForm(hostUrl(base), handle, password, label, mode, strict, at, kit, file, master, confirm, accountId)
                         scope.launch {
                             try {
                                 when (val r = Setup(Vault.db).run(activity, form, { status = it }, { code = it })) {
@@ -346,6 +377,24 @@ private fun PrivacyLink(activity: MainActivity) {
         // A phone without a browser has nothing to open it with.
         runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://rootpass.56k.guru/privacy/"))) }
     }, modifier = Modifier.fillMaxWidth()) { Text("Privacy policy") }
+}
+
+/** The licenses of the app and of what it contains, from the package itself (scripts/licenses.py). */
+@Composable
+private fun LicensesLink(activity: MainActivity) {
+    var shown by remember { mutableStateOf(false) }
+    TextButton(onClick = { shown = true }, modifier = Modifier.fillMaxWidth()) { Text("Licenses") }
+    if (!shown) return
+    // By paragraph, so that only what is on screen is laid out.
+    val parts = remember { activity.assets.open("licenses.txt").bufferedReader().use { it.readText() }.split("\n\n") }
+    Dialog(onDismissRequest = { shown = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize()) {
+            Column(Modifier.safeDrawingPadding().padding(16.dp)) {
+                TextButton(onClick = { shown = false }) { Text("Close") }
+                LazyColumn { items(parts) { Text(it, Modifier.padding(bottom = 12.dp), style = MaterialTheme.typography.bodySmall) } }
+            }
+        }
+    }
 }
 
 @Composable
@@ -1990,6 +2039,7 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
 
         Spacer(Modifier.height(24.dp))
         PrivacyLink(activity)
+        LicensesLink(activity)
         Text("Rootpass ${BuildConfig.VERSION_NAME} · test build", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
     }

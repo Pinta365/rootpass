@@ -43,6 +43,7 @@ data class SetupForm(
     val label: String,
     val mode: SetupMode,
     val strict: Boolean,
+    /** The sync server; for a new rootpass, empty when it stays only on this device ([CLI-13]). */
     val server: String,
     val kit: String,
     val file: ByteArray?,
@@ -90,6 +91,8 @@ class KitStep(
     internal val owner: String,
     internal val label: String,
     password: Boolean = false,
+    /** Whether this device already registered at a sync server ([CLI-13]). */
+    val sync: Boolean = false,
 ) : KitCode(kit, if (password) owner else null)
 
 /**
@@ -183,10 +186,11 @@ class Setup(private val db: Kv) {
                     return "Rootpass is set up with $n store${if (n == 1) "" else "s"}."
                 }
                 SetupMode.NEW -> {
+                    val sync = startSync(f, device, account, progress) { it.register(rcs, device) } // [SRV-3]
                     // [KIT-2]: show the kit once and have two groups retyped before the store exists.
                     val kit = kitGenerate()
                     val box = kitBox(kit, seed, account)
-                    return KitStep(kit, device, box, account, f.label.trim())
+                    return KitStep(kit, device, box, account, f.label.trim(), sync = sync)
                 }
             }
         } finally {
@@ -280,7 +284,8 @@ class Setup(private val db: Kv) {
                         }
                     }
                     db.put("meta", "kitauth", JSONObject().put("key", auth).toString())
-                    return KitStep(kit, device, kitBox(kit, seed, account), account, label, true)
+                    val sync = startSync(f, device, account, progress) { it.registerPassword("device", account, device) } // [SRV-21]
+                    return KitStep(kit, device, kitBox(kit, seed, account), account, label, true, sync)
                 }
             }
         } catch (e: HttpError) {
@@ -299,6 +304,46 @@ class Setup(private val db: Kv) {
     internal fun startOver() {
         check(db.all("heads").isEmpty()) { "Rootpass is already set up on this phone." }
         for (table in listOf("meta", "records", "epochs")) for (key in db.all(table).keys) db.del(table, key)
+    }
+
+    /**
+     * [CLI-13]: a new rootpass that syncs from the start registers this device before the kit is shown, so that a
+     * wrong address or a refusal ends the setup while nothing exists yet. The first unlock sends the store. `register`
+     * signs the device in at the server for the first time.
+     */
+    private suspend fun startSync(
+        f: SetupForm, device: Device, account: String, progress: (String) -> Unit, register: (SyncServer) -> Unit,
+    ): Boolean {
+        if (f.server.isBlank()) return false
+        progress("Connecting to the sync server…")
+        withContext(Dispatchers.IO) {
+            val a = SyncServer(f.server.trim())
+            register(a)
+            claimServer(a, a.origin, account, device)
+            db.put("meta", "sync", JSONObject().put("url", a.origin).put("registered", true).toString())
+            a.logout()
+        }
+        return true
+    }
+
+    /**
+     * [CLI-13]: a new rootpass starts at a server only where the identity has none yet; a second one beside it would
+     * share nothing with it. Otherwise this device's registration is taken back ([SRV-23]) and the user is told what to
+     * choose. As the extension's sync.js.
+     */
+    internal fun claimServer(api: StoreApi, origin: String, account: String, device: Device) {
+        // [SRV-16]: in direct mode the server keeps no copy, so other devices are the only sign of a rootpass in use.
+        val taken = api.call("GET", "/stores").getJSONArray("stores").length() > 0 ||
+            (api.call("GET", "/settings").optString("mode") == "direct" && api.call("GET", "/devices").getJSONArray("devices").length() > 1)
+        if (!taken) return
+        try {
+            val challenge = api.call("POST", "/challenge", JSONObject().put("account", account).toString()).getString("challenge")
+            val sig = device.signRemove(account, device.id(), unb64(challenge), origin)
+            api.call("POST", "/devices/${b64(device.id())}/remove", JSONObject().put("nonce", challenge).put("sig", b64(sig)).toString())
+        } catch (_: Exception) {
+            // The registration of a key that no longer exists opens nothing.
+        }
+        throw IllegalStateException("This server already has a Rootpass for this identity. Choose Add this phone, or Only on this phone.")
     }
 
     /** Create the first store once the kit is confirmed ([HED-2]). */

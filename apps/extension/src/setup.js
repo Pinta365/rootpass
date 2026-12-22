@@ -5,7 +5,7 @@ import { setUpDevice } from './device.js';
 import { PRF_HELP } from './prf.js';
 import * as db from './db.js';
 import { b64, unb64 } from './device.js';
-import { SyncError, server } from './sync.js';
+import { SyncError, claimServer, server } from './sync.js';
 import { peers } from './peer.js';
 import { S1_ERRORS, kitSheet } from './s1.js';
 import { canonicalString } from './vendor/rootcard/src/index.js';
@@ -24,8 +24,12 @@ function arrange() {
   const el = $('signin').elements;
   const mode = el.mode.value;
   const password = el.s1.value === 'password';
-  $('server-row').hidden = mode === 'new';
-  el.server.required = mode === 'join' || (mode === 'recover' && el.file.files.length === 0);
+  // [CLI-13]: a new rootpass stays on this device unless the user chooses a server.
+  const sync = mode === 'new' && el.where.value === 'sync';
+  $('where').hidden = mode !== 'new';
+  $('server-row').hidden = mode === 'new' && !sync;
+  $('server-hint').hidden = sync;
+  el.server.required = sync || mode === 'join' || (mode === 'recover' && el.file.files.length === 0);
   $('kit-row').hidden = mode !== 'recover';
   $('file-row').hidden = mode !== 'recover';
   el.kit.required = mode === 'recover';
@@ -42,7 +46,7 @@ function arrange() {
   $('s1-legend').textContent = mode === 'new' ? 'What opens it, together with this browser?' : 'What opens that rootpass?';
   $('s1-fixed').hidden = mode !== 'new';
 }
-for (const r of document.querySelectorAll('input[name=mode], input[name=s1]')) r.addEventListener('change', arrange);
+for (const r of document.querySelectorAll('input[name=mode], input[name=s1], input[name=where]')) r.addEventListener('change', arrange);
 $('signin').elements.file.addEventListener('change', arrange); // a chosen export file replaces the server
 arrange();
 
@@ -65,9 +69,10 @@ async function startOver() {
 }
 
 /** The last step of every way through: the message, and the vault one click away. */
-function finished(message, local = false) {
+function finished(message, { local = false, sync = false } = {}) {
   $('signin').hidden = true;
   $('done-local').hidden = !local;
+  $('done-sync').hidden = !sync;
   $('done').hidden = false;
   status(message);
 }
@@ -213,8 +218,24 @@ async function adopt(core, device, account, copies) {
   return joined;
 }
 
+/**
+ * [CLI-13]: a new rootpass that syncs from the start registers this device before the kit is shown, so that a wrong
+ * address or a refusal ends the setup while nothing exists yet. The first unlock sends the store. `register` signs the
+ * device in at the server for the first time ([SRV-3], [SRV-21]).
+ */
+async function startSync(f, device, account, register) {
+  if (f.get('where') !== 'sync') return false;
+  status('Connecting to the sync server…');
+  const api = server(f.get('server').trim());
+  await register(api);
+  await claimServer(api, { account, device });
+  await db.put('meta', 'sync', { url: api.origin, registered: true });
+  await api.logout();
+  return true;
+}
+
 /** Show a new kit and create the first store once the user confirms it ([KIT-2]). */
-function showKit(core, { account, kit, kitBox, device, label, text, check }) {
+function showKit(core, { account, kit, kitBox, device, label, text, check, sync }) {
   // Groups are numbered as the kit is written, `RP1` being group 1, so the two asked are never the prefix.
   const groups = kit.split('-');
   const pick = () => crypto.getRandomValues(new Uint8Array(1))[0];
@@ -248,7 +269,7 @@ function showKit(core, { account, kit, kitBox, device, label, text, check }) {
     device.free();
     $('kit-code').textContent = '';
     $('kit').hidden = true;
-    finished('rootpass is set up.', true);
+    finished('rootpass is set up.', { local: !sync, sync });
   }, { once: false });
 }
 
@@ -340,9 +361,10 @@ async function setUpWithPassword(core, form, f) {
       }
     }
     await db.put('meta', 'kitauth', { key: auth });
+    const sync = await startSync(f, device, account, (api) => api.registerPassword('device', account, device)); // [SRV-21]
     showKit(core, {
       account, kit, kitBox: core.kitBox(kit, r, account), device, label: meta.label,
-      text: kitSheet(kit, account), check: false,
+      text: kitSheet(kit, account), check: false, sync,
     });
   } catch (e) {
     const code = e.code ?? e.message;
@@ -437,11 +459,12 @@ $('signin').addEventListener('submit', async (ev) => {
       return;
     }
 
+    const sync = await startSync(f, device, session.account, (api) => api.register(session, device)); // [SRV-3]
     // [KIT-2]: show the kit once and have two groups retyped before the store exists.
     const kit = core.kitGenerate(random);
-    showKit(core, { account: session.account, kit, kitBox: core.kitBox(kit, r, session.account), device, label: meta.label, check: true });
+    showKit(core, { account: session.account, kit, kitBox: core.kitBox(kit, r, session.account), device, label: meta.label, check: true, sync });
   } catch (e) {
-    status(e.message === 'prf_unsupported' ? PRF_HELP : `Setup failed: ${e.message || e.code}`);
+    status(e.message === 'prf_unsupported' ? PRF_HELP : `Setup failed: ${S1_ERRORS[e.code] ?? (e.message || e.code)}`);
   } finally {
     r?.fill(0);
     await session?.close().catch(() => {});
