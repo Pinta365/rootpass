@@ -1010,7 +1010,10 @@ fn a_full_store_is_edited_and_rotated_but_does_not_grow() {
         let more = s.put_item(None, &item("More"), &mut t.rng).unwrap();
         s.commit(&mut t.rng).unwrap();
         t.server.take_refused();
-        assert_eq!(put_store(&mut t, &token, &s, std::slice::from_ref(&more)), (507, "quota".into()));
+        assert_eq!(
+            put_store(&mut t, &token, &s, std::slice::from_ref(&more)),
+            (507, "quota".into())
+        );
         let expected = if whole { Limit::TotalBytes } else { Limit::Bytes };
         assert_eq!(t.server.take_refused(), Some(expected));
         let path = format!("/v0/stores/{}", base64url_encode(&s.head().store));
