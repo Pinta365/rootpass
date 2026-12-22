@@ -1,6 +1,7 @@
 // Loads the unpacked extension into headless Chrome over the DevTools pipe (no dependencies) and checks that
 // (1) the popup loads the core under the extension's CSP and (2) WebAuthn PRF works from an extension page with a
 // virtual authenticator ([DEV-2]). Usage: node test/browser.mjs [path to chrome]. Needs scripts/build-wasm.sh first.
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
