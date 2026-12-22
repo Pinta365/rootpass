@@ -2,8 +2,8 @@
 
 # rootpass
 
-End-to-end encrypted password manager unlocked with your [rootcard](https://github.com/rootcard/rootcard) identity, or with a master
-password instead. Chrome/Edge extension, Android app, Rust core and an optional sync server that only sees ciphertext.
+End-to-end encrypted password manager unlocked with a master password or your
+[rootcard](https://github.com/rootcard/rootcard) identity, together with a device you hold. Chrome/Edge extension, Android app, Rust core and an optional sync server that only sees ciphertext.
 
 > **Not externally reviewed.** rootpass works end to end, but nobody outside the project has reviewed the design or the
 > code. Internal reviews, for example by Claude Fable, are made continuously ([docs/reviews](docs/reviews/)). Do not store passwords
@@ -33,7 +33,7 @@ Builds come from CI: open the newest successful run on `main` under
 
 **Extension (Chrome or Edge).** Download `rootpass-extension` and unzip it. Open `chrome://extensions` (or
 `edge://extensions`), turn on Developer mode, choose *Load unpacked* and pick the folder. Then open rootpass from the
-toolbar and set it up with your rootcard identity or a master password. The build has the extension ID of the Chrome Web Store listing
+toolbar and set it up with a master password or your rootcard identity. The build has the extension ID of the Chrome Web Store listing
 (`acopaaadbgidpgfkfaneiiplmgnmlbnb`), so later builds and the store version update it in place. A build from before
 0.3.0 had another ID: remove it and join again as a device (after an export or with the kit at hand).
 

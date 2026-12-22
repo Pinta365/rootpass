@@ -272,6 +272,15 @@ try {
     const tabA = await a.page(`chrome-extension://${idA}/src/setup.html`);
     await a.authenticator(tabA);
     const text = (b, t, el = 'status') => b.evaluate(t, `document.getElementById('${el}').textContent`);
+    // The first choices ([S1-1], [CLI-13]): a master password, only on this device; a server is asked for only with the
+    // choice that needs it.
+    const shownFor = await a.evaluate(tabA, `(() => { const f = document.getElementById('signin');
+      const see = () => ['s1-password', 's1-rootcard', 'server-row'].filter((x) => !document.getElementById(x).hidden).join('+');
+      const out = [see()];
+      for (const v of ['rootcard', 'sync', 'password', 'local', 'join', 'new']) { f.querySelector('input[value=' + v + ']').click(); out.push(see()); }
+      return out.join(' '); })()`);
+    check('setup starts with a master password and shows a server only where it is needed', shownFor
+      === 's1-password s1-rootcard s1-rootcard+server-row s1-password+server-row s1-password s1-password+server-row s1-password', shownFor);
     await a.evaluate(tabA, `(() => { const f = document.getElementById('signin');
       f.querySelector('input[value=password]').click(); f.master.value = ${JSON.stringify(master)};
       f.confirm.value = 'another password 123'; f.requestSubmit(); })()`);
@@ -759,7 +768,7 @@ try {
     const named = await evaluate(tab, "document.getElementById('signin').label.value");
     check('the device name defaults to the browser and its system', / on /.test(named ?? ''), named);
     await evaluate(tab, `(() => { const f = document.getElementById('signin'); f.label.value = 'Browser';
-      f.base.value = ${JSON.stringify(host)}; f.handle.value = ${JSON.stringify(handle)};
+      f.querySelector('input[value=rootcard]').click(); f.base.value = ${JSON.stringify(host)}; f.handle.value = ${JSON.stringify(handle)};
       f.password.value = ${JSON.stringify(password)}; f.requestSubmit(); })()`);
     const kit = await waitFor(tab, "document.getElementById('kit').hidden ? '' : document.getElementById('kit-code').textContent", 60000);
     check('setup shows the kit', /^RP1-/.test(kit ?? ''), kit ? 'RP1-…' : await evaluate(tab, "document.getElementById('status').textContent"));
@@ -903,7 +912,7 @@ try {
         const tabB = await b.page(`chrome-extension://${idB}/src/setup.html`);
         await b.authenticator(tabB);
         await b.evaluate(tabB, `(() => { const f = document.getElementById('signin');
-          f.base.value = ${JSON.stringify(host)}; f.handle.value = ${JSON.stringify(handle)};
+          f.querySelector('input[value=rootcard]').click(); f.base.value = ${JSON.stringify(host)}; f.handle.value = ${JSON.stringify(handle)};
           f.password.value = ${JSON.stringify(password)}; f.label.value = 'Second';
           f.querySelector('input[value=join]').click(); f.server.value = ${JSON.stringify(syncUrl)}; f.requestSubmit(); })()`);
         const code = await b.waitFor(tabB, "!document.getElementById('join').hidden && document.getElementById('join-code').textContent", 60000);
@@ -981,7 +990,7 @@ try {
         const tabC = await c.page(`chrome-extension://${idC}/src/setup.html`);
         await c.authenticator(tabC);
         await c.evaluate(tabC, `(() => { const f = document.getElementById('signin');
-          f.base.value = ${JSON.stringify(host)}; f.handle.value = ${JSON.stringify(handle)};
+          f.querySelector('input[value=rootcard]').click(); f.base.value = ${JSON.stringify(host)}; f.handle.value = ${JSON.stringify(handle)};
           f.password.value = ${JSON.stringify(password)}; f.label.value = 'Recovered';
           f.querySelector('input[value=recover]').click(); f.server.value = ${JSON.stringify(syncUrl)};
           f.kit.value = ${JSON.stringify(kit.toLowerCase())}; f.requestSubmit(); })()`);
@@ -1047,7 +1056,7 @@ try {
         // [CLI-13]: a second new rootpass beside the one the server holds is refused before a kit is shown.
         await sleep((61 - (Math.floor(Date.now() / 1000) % 60)) * 1000); // a fresh sign-in window ([SRV-10])
         await d.evaluate(tabD, `(() => { const f = document.getElementById('signin');
-          f.base.value = ${JSON.stringify(host)}; f.handle.value = ${JSON.stringify(handle)};
+          f.querySelector('input[value=rootcard]').click(); f.base.value = ${JSON.stringify(host)}; f.handle.value = ${JSON.stringify(handle)};
           f.password.value = ${JSON.stringify(password)}; f.querySelector('input[value=sync]').click();
           f.server.value = ${JSON.stringify(syncUrl)}; f.requestSubmit(); })()`);
         const taken = await d.waitFor(tabD, "/failed/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 60000);
@@ -1056,7 +1065,7 @@ try {
         await d.evaluate(tabD, "document.getElementById('status').textContent = ''");
         const wrongKit = kit.slice(0, -1) + (kit.endsWith('0') ? '1' : '0');
         await d.evaluate(tabD, `(() => { const f = document.getElementById('signin');
-          f.base.value = ${JSON.stringify(host)}; f.handle.value = ${JSON.stringify(handle)};
+          f.querySelector('input[value=rootcard]').click(); f.base.value = ${JSON.stringify(host)}; f.handle.value = ${JSON.stringify(handle)};
           f.password.value = ${JSON.stringify(password)}; f.querySelector('input[value=recover]').click();
           f.server.value = ${JSON.stringify(syncUrl)}; f.kit.value = ${JSON.stringify(wrongKit)}; f.requestSubmit(); })()`);
         const bad = await d.waitFor(tabD, "/failed/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 60000);

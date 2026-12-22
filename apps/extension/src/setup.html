@@ -15,8 +15,10 @@
     </fieldset>
     <fieldset>
       <legend id="s1-legend">What opens it, together with this browser?</legend>
-      <label><input name="s1" type="radio" value="rootcard" checked> My rootcard identity (recommended)</label>
-      <label><input name="s1" type="radio" value="password"> A master password, without rootcard</label>
+      <label><input name="s1" type="radio" value="password" checked> A master password
+        <span class="sub">(only you know it; no account is needed)</span></label>
+      <label><input name="s1" type="radio" value="rootcard"> My rootcard identity
+        <span class="sub">(your rootcard account holds the first half of the key)</span></label>
       <p id="s1-fixed" class="sub">This is chosen once, for a new rootpass, and cannot be switched later. Further devices
         use what the first one chose.</p>
     </fieldset>
@@ -27,14 +29,14 @@
       <label><input name="where" type="radio" value="sync"> Sync with a server
         <span class="sub">(to use them on several devices; the server gets an encrypted copy it cannot open)</span></label>
     </fieldset>
-    <div id="s1-rootcard">
+    <div id="s1-rootcard" hidden>
       <p>Sign in with your rootcard identity. The password is used here only, to read rootpass's half of the key
         from your rootcard vault.</p>
       <label>Handle <input name="handle" required placeholder="Name#ABCD" autocomplete="username" spellcheck="false"></label>
       <label>rootcard password <input name="password" type="password" required autocomplete="current-password"></label>
       <label>rootcard host (where your rootcard account lives) <input name="base" type="url" required value="https://rootcard.org"></label>
     </div>
-    <div id="s1-password" hidden>
+    <div id="s1-password">
       <p class="warn">Nobody can reset a master password. You can change it while you still know it. If you forget it and lose
         your devices, your stores are gone, emergency kit or not. Use a passphrase of several words. The master password
         and the emergency kit together open everything, so they must never be kept in the same place.</p>

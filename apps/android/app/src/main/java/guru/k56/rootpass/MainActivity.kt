@@ -136,7 +136,7 @@ private fun SetupScreen(activity: MainActivity, done: () -> Unit) {
     var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     // [S1-1]: where the first half comes from; chosen when a Rootpass is made and fixed after that.
-    var master by remember { mutableStateOf(false) }
+    var master by remember { mutableStateOf(true) }
     var confirm by remember { mutableStateOf("") }
     var accountId by remember { mutableStateOf("") }
     var label by remember { mutableStateOf(android.os.Build.MODEL ?: "Phone") }
@@ -164,7 +164,7 @@ private fun SetupScreen(activity: MainActivity, done: () -> Unit) {
             Spacer(Modifier.height(12.dp))
             Text("Rootpass", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
             Text(
-                "Your passwords, opened by your rootcard and this phone together.",
+                "Your passwords, opened by you and this phone together.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -232,8 +232,8 @@ private fun SetupScreen(activity: MainActivity, done: () -> Unit) {
                 }
                 SectionCard(if (mode == SetupMode.NEW) "What opens it, together with this phone?" else "What opens that Rootpass?") {
                     for ((m, title, sub) in listOf(
-                        Triple(false, "rootcard", "Your rootcard identity holds the first half of the key."),
-                        Triple(true, "Master password", "A password only you know. No rootcard account is needed."),
+                        Triple(true, "Master password", "A password only you know. No account is needed."),
+                        Triple(false, "rootcard", "Your rootcard account holds the first half of the key."),
                     )) {
                         Row(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).selectable(master == m) { master = m; password = ""; error = "" }
@@ -304,8 +304,14 @@ private fun SetupScreen(activity: MainActivity, done: () -> Unit) {
                     SectionCard("Emergency kit") {
                         // A password keyboard type (shown in the clear) so the keyboard neither suggests nor learns it (review A9).
                         Field("Kit code", kit, { kit = it }, keyboard = KeyboardType.Password, placeholder = "RP1-…")
-                        OutlinedButton(onClick = { pick.launch(arrayOf("application/json", "*/*")) }, modifier = Modifier.fillMaxWidth()) {
-                            Text(if (file == null) "Use an export file instead of the server" else "Export file chosen (${file!!.size} bytes)")
+                        // The copy comes from the server or from an export file: only the chosen one is asked for.
+                        if (file == null) {
+                            OutlinedButton(onClick = { pick.launch(arrayOf("application/json", "*/*")) }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Use an export file instead of the server")
+                            }
+                        } else {
+                            Text("Export file chosen (${file!!.size} bytes)")
+                            OutlinedButton(onClick = { file = null }, modifier = Modifier.fillMaxWidth()) { Text("Use the server instead") }
                         }
                     }
                 }
@@ -313,7 +319,7 @@ private fun SetupScreen(activity: MainActivity, done: () -> Unit) {
                 if (more || mode != SetupMode.NEW) {
                     SectionCard("Options") {
                         Field("Name of this device", label, { label = it })
-                        if (mode != SetupMode.NEW) Field("Sync server", server, { server = it }, keyboard = KeyboardType.Uri, placeholder = "https://", hint = "The one your other devices use")
+                        if (mode == SetupMode.JOIN || (mode == SetupMode.RECOVER && file == null)) Field("Sync server", server, { server = it }, keyboard = KeyboardType.Uri, placeholder = "https://", hint = "The one your other devices use")
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text("Strict mode")

@@ -23,6 +23,12 @@ class SetupScreenTest {
     fun freshInstallShowsSetup() {
         rule.onNodeWithText("Start a new Rootpass").assertIsDisplayed()
         rule.onNodeWithText("Create Rootpass").assertExists()
+        // [S1-1]: a master password first; the rootcard host is asked for only with rootcard.
+        rule.onNodeWithText("Master password again").assertExists()
+        rule.onNodeWithText("rootcard host").assertDoesNotExist()
+        rule.onNodeWithText("rootcard").performScrollTo().performClick()
+        rule.onNodeWithText("rootcard host").assertExists()
+        rule.onNodeWithText("Master password again").assertDoesNotExist()
         // [CLI-13]: only on this phone unless the user chooses a server, whose address is not filled in.
         rule.onNodeWithText("Sync server").assertDoesNotExist()
         rule.onNodeWithText("Sync with a server").performScrollTo().performClick()
