@@ -222,7 +222,9 @@ fun friendly(e: Throwable): String = when (val c = e.code()) {
     "wrong_password" -> "That is not the master password."
     "strict_new" -> "That password does not open this phone. If you changed the master password on another device, " +
         "unlock once with the previous one; this phone then moves to the new one."
-    "not_allowed" -> "This sync server does not accept identities with a master password."
+    // [SRV-20]: the operator can turn off either kind.
+    "not_allowed" -> "This sync server does not accept this kind of identity: its operator has turned off either " +
+        "master passwords or rootcard."
     "quota" -> "The sync server is full, or keeps no more for this identity."
     "not_empty" -> "The server holds a store this phone does not have. Sync your other devices first."
     "stale" -> "Rootpass is busy with other changes. Try again in a moment."

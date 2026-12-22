@@ -7,6 +7,8 @@
 //! - `ROOTPASSD_DATA`: where the state is kept; without it the state lives in memory only. A directory (an existing one,
 //!   or a path ending in `/`) holds one file per identity, `<account id>.json`, and a change rewrites only the identity it
 //!   touched ([SRV-19]); any other path is a single state file, rewritten on every change (for small and test servers)
+//! - `ROOTPASSD_PASSWORD_ACCOUNTS`, `ROOTPASSD_ROOTCARD_ACCOUNTS`: whether identities with a master password and rootcard
+//!   identities are served, `1` or `0` (both default `1`; at least one must stay on) ([SRV-20])
 //! - `ROOTPASSD_REALMS`: accepted rootcard realms, comma separated (default `global`)
 //! - `ROOTPASSD_ICE`: STUN and TURN servers for direct sync, a JSON array of WebRTC `RTCIceServer` objects such as
 //!   `[{"urls":"stun:turn.example.com:3478"},{"urls":"turn:turn.example.com:3478","username":"u","credential":"p"}]`
@@ -251,6 +253,17 @@ fn limit(name: &str) -> Option<usize> {
     }
 }
 
+/// A switch from the environment: `1` or `0`, on if not set. Anything else is refused rather than guessed at, so that a
+/// typo never leaves on what the operator meant to turn off.
+fn switch(name: &str) -> bool {
+    match std::env::var_os(name) {
+        None => true,
+        Some(v) if v == "1" => true,
+        Some(v) if v == "0" => false,
+        Some(_) => fail(&format!("{name} must be 1 or 0")),
+    }
+}
+
 fn parse_ice(text: &str) -> Option<Vec<rootcard::json::Value>> {
     let v = rootcard::json::parse_json(text.as_bytes()).ok()?;
     let list = v.as_array()?;
@@ -315,7 +328,11 @@ fn main() {
         n.checked_mul(1024 * 1024)
             .unwrap_or_else(|| fail("ROOTPASSD_MAX_TOTAL_MIB is too large"))
     });
-    config.password_accounts = std::env::var("ROOTPASSD_PASSWORD_ACCOUNTS").is_ok_and(|v| v == "1");
+    config.password_accounts = switch("ROOTPASSD_PASSWORD_ACCOUNTS");
+    config.rootcard_accounts = switch("ROOTPASSD_ROOTCARD_ACCOUNTS");
+    if !config.password_accounts && !config.rootcard_accounts {
+        fail("ROOTPASSD_PASSWORD_ACCOUNTS and ROOTPASSD_ROOTCARD_ACCOUNTS cannot both be 0: nobody could sign in");
+    }
     let trust_proxy = std::env::var("ROOTPASSD_TRUST_PROXY").is_ok_and(|v| v == "1");
     let data = std::env::var_os("ROOTPASSD_DATA").map(|p| Store::open(PathBuf::from(p)));
     let state = data.as_ref().map(Store::load).unwrap_or_default();

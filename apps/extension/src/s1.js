@@ -31,7 +31,8 @@ export const KIT_NOTE = 'This kit and your master password together open everyth
 export const S1_ERRORS = {
   wrong_password: 'That is not the master password.',
   weak_password: 'The master password needs at least 12 characters.',
-  not_allowed: 'This sync server does not accept identities with a master password.',
+  // [SRV-20]: the operator can turn off either kind.
+  not_allowed: 'This sync server does not accept this kind of identity: its operator has turned off either master passwords or rootcard.',
   quota: 'The sync server is full, or keeps no more for this identity.',
   seed_changed: 'The master password typed on the new device is not this rootpass\'s. Start again on the new device.',
 };

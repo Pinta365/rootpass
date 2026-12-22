@@ -1707,6 +1707,7 @@ object Vault {
     private fun syncFailed(code: String) = when (code) {
         "fetch_failed" -> "Could not reach the server. Will try again later."
         "busy" -> "The server was busy. Will try again later."
+        "not_allowed" -> friendly(SyncError(code))
         else -> "Sync failed ($code). Will try again later."
     }
 
