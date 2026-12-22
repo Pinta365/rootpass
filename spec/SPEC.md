@@ -1455,13 +1455,36 @@ re-encrypted under the target store's keys.
 - **[SHR-21]** **A head that verifies but does not open.** The server cannot see a body, so a member can upload a head
   that keeps `epoch`, `key`, `rotated`, `keys` and `roster` but whose body does not decrypt or does not match the roster
   (`bad_body`, `bad_roster`), or whose body lists an item at another `rev` than its record has. In a shared store a
-  device checks, as part of [HED-11], that every listed `rev` equals its record's → `bad_item`. When the server's head
-  of a shared store verifies ([HED-2]) and keeps those fields of the device's last good head byte for byte, but its body
-  or a listed item fails, the device does not stop: it makes its last good state again on top of that head (`rev` + 1,
-  `prev` = its hash, its own changes re-applied as [CLI-8] does), uploads it, and tells the user which store was
-  repaired. When the body opens, the items it lists that pass their checks are kept as they are, and only the others
-  come from the last good state, so a device that was offline for long does not undo the edits others made since. The owner then decides whether to remove the member who wrote it ([SHR-16]); a store that keeps being broken
-  this way is recovered into a new shared store (AR-P35).
+  device checks, as part of [HED-11], that every listed `rev` equals its record's → `bad_item`. The server can also
+  cause an item to fail, by damaging or withholding its record (`bad_item`, `incomplete`). When the server's head of a
+  shared store verifies ([HED-2]) but its body or a listed item fails, the device **repairs** the store if 1 and 2 allow
+  it for everything that fails, and otherwise waits (3).
+  1. **What a repair is.** The device makes a head on top of the server's (`rev` + 1, `prev` = its hash), re-applies its
+     own changes as [CLI-8] does, uploads it, and tells the user which store was repaired. When the body opens, its
+     folders and every listed item that passes its checks are kept, and only the failed items are replaced; `devices`,
+     `kit`, `members` and `name` come from the last good state if they do not match the roster. When the body does not
+     open, everything comes from the last good state. A body that does not open or does not match the roster is repaired
+     only by a device whose last good head has the same `epoch`, `key`, `rotated`, `keys` and `roster`, byte for byte,
+     since that roster signs the same `devices`, `kit`, `members` and `name`. A record the server holds unchanged stays
+     as it is; any other the repair restores is encrypted again as a changed item ([SHR-13]).
+  2. **When a device repairs by itself.** Only when that cannot undo a change it has not seen:
+     - a failed item whose listed `rev` and `hash` are those of the record the device holds is restored from that record;
+     - a body that does not open, and an item whose record has the listed `hash` but fails otherwise, are the work of
+       whoever wrote the head, since the head's signature covers them. They are replaced from the last good state if the
+       head's `prev` is the hash of the device's last good head; an item that is not in that state is left out;
+     - a body that opens and whose items all pass, but that does not match the roster, needs no item from the last good
+       state and is always repaired.
+  3. **Otherwise the device waits.** It may lack newer changes, and an item whose record is missing or does not have the
+     listed `hash` may be the server's doing. It keeps its last good state and its own changes, uploads nothing to the
+     store, tells the user, and tries again at every sync, so that a device that holds the newer version can repair the
+     store. If 1 allows a repair, the user can choose to repair from this device instead, after the client has said
+     which items (or, when the body does not open, that the whole store) go back to this device's version, from when
+     that is, and that newer changes on other devices are lost; a failed item this device does not hold is left out.
+
+  The owner then decides whether to remove the member who broke the store ([SHR-16]); a store that keeps being broken
+  this way is recovered into a new shared store (AR-P35). *Rationale:* a device that was offline for long verifies the
+  newest head but holds older items. If it repaired every failure from its own state, a server that damages one record
+  could have it sign an older version as the newest, a rollback that every other device would accept (T-P5).
 
 ### 18.4 Members
 
