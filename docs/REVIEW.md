@@ -2,8 +2,9 @@
 
 Issue [#4](https://github.com/rootcard/rootpass/issues/4): an external review of the spec and the core. None has
 been done, and nothing waits for one (owner, 2026-12-22): rootpass says that it is not externally reviewed. Internal
-reviews, for example by Claude Fable, are made continuously ([Internal reviews](#internal-reviews)). This page tells a reviewer what to read, what is in scope and what we most want checked. Findings that are not fixed at
-once become `security` issues and go into THREAT_MODEL.md (AGENTS.md rule 7).
+reviews, for example by Claude Fable, are made continuously ([Internal reviews](#internal-reviews)). This page tells a
+reviewer what to read, what is in scope and what we most want checked. Findings that are not fixed at once become
+`security` issues and go into THREAT_MODEL.md (AGENTS.md rule 7).
 
 The review is of one commit: the owner names it in #4 once the spec is frozen (the list of what is left before that is
 in #4). Changes made during the review are listed against that commit, so the reviewer can see what moved.
