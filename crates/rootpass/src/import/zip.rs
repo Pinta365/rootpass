@@ -19,13 +19,18 @@ pub(super) fn is_zip(b: &[u8]) -> bool {
     b.starts_with(b"PK\x03\x04")
 }
 
+/// `a + b`, or `bad_import` on overflow: offsets come from the archive, and `usize` is 32 bits in WebAssembly.
+fn add(a: usize, b: usize) -> Result<usize> {
+    a.checked_add(b).ok_or_else(bad)
+}
+
 fn u16_at(b: &[u8], i: usize) -> Result<usize> {
-    let x = b.get(i..i + 2).ok_or_else(bad)?;
+    let x = b.get(i..add(i, 2)?).ok_or_else(bad)?;
     Ok(usize::from(u16::from_le_bytes([x[0], x[1]])))
 }
 
 fn u32_at(b: &[u8], i: usize) -> Result<u32> {
-    let x = b.get(i..i + 4).ok_or_else(bad)?;
+    let x = b.get(i..add(i, 4)?).ok_or_else(bad)?;
     Ok(u32::from_le_bytes([x[0], x[1], x[2], x[3]]))
 }
 
@@ -61,8 +66,9 @@ pub(super) fn entry(b: &[u8], name: &str) -> Result<Vec<u8>> {
         let elen = u16_at(b, at + 30)?;
         let clen = u16_at(b, at + 32)?;
         let local = usize_at(b, at + 42)?;
-        let n = b.get(at + 46..at + 46 + nlen).ok_or_else(bad)?;
-        at = at + 46 + nlen + elen + clen;
+        let name_at = add(at, 46)?;
+        let n = b.get(name_at..add(name_at, nlen)?).ok_or_else(bad)?;
+        at = add(add(add(name_at, nlen)?, elen)?, clen)?;
         if n != name.as_bytes() {
             continue;
         }
@@ -72,10 +78,11 @@ pub(super) fn entry(b: &[u8], name: &str) -> Result<Vec<u8>> {
         if u32_at(b, local)? != LOCAL {
             return Err(bad());
         }
-        let start = local + 30 + u16_at(b, local + 26)? + u16_at(b, local + 28)?;
-        let data = b
-            .get(start..start.checked_add(csize).ok_or_else(bad)?)
-            .ok_or_else(bad)?;
+        let start = add(
+            add(add(local, 30)?, u16_at(b, add(local, 26)?)?)?,
+            u16_at(b, add(local, 28)?)?,
+        )?;
+        let data = b.get(start..add(start, csize)?).ok_or_else(bad)?;
         let out = match method {
             0 => data.to_vec(),
             8 => miniz_oxide::inflate::decompress_to_vec_with_limit(data, usize_).map_err(|_| bad())?,

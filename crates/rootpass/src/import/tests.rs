@@ -726,6 +726,12 @@ fn onepassword_rejects() {
     let central = wrong.len() - 22 - 46 - "export.data".len();
     wrong[central + 24] ^= 1;
     assert_eq!(code_of(&wrong), "bad_import");
+    // Offsets and lengths near the top of the range must not overflow (usize is 32 bits in WebAssembly).
+    for (field, value) in [(42, u32::MAX - 8), (20, u32::MAX - 1), (42, u32::MAX)] {
+        let mut far = z.clone();
+        far[central + field..central + field + 4].copy_from_slice(&value.to_le_bytes());
+        assert_eq!(code_of(&far), "bad_import");
+    }
     // ZIP64 markers.
     let mut z64 = z.clone();
     let n = z64.len();
