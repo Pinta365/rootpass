@@ -304,7 +304,9 @@ it still lacks `D` (G-P1).
 - **AR-P34: A revoked owner device signs a roster (draft, #31).** Until members have confirmed the owner's new share
   key ([SHR-5]), a revoked owner device holds the old `sign` key and could sign a roster of its own. This races like
   AR-P2: members see a fork against the owner's next roster, and the owner moves the items from a trusted device. The
-  owner's own devices accept the retired key only for the roster they already hold, so it cannot move them.
+  owner's own devices accept the retired key only for the roster they already hold, so it cannot move them; one they
+  find on the server is signed again only after the user confirms its lists, and with a new store key, since the
+  revoked device may know the old one.
 - **AR-P35: A member disrupts a shared store (draft, #31).** A member holds the store key. With a server that does
   not check, it can write a head or an item at `rev` 2³², after which nobody can change the store ([HED-4]); the
   server takes only one revision at a time from every writer of a shared store ([SHR-13]). Without the server's help,

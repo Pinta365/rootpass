@@ -1364,8 +1364,9 @@ re-encrypted under the target store's keys.
      a store the identity owns carries a roster signed with a retired own key that is not the one of the device's held
      head (a device that had not yet learned of the replacement uploaded it, or the losing key of two made at the same
      time signed it), the device shows the store's members and devices as that head lists them and, after the user
-     confirms them, signs the roster again with the current key at `n + 1` on top of that head; until then the store
-     stays unopened ([CLI-15] 1). Members accept the new roster as any other ([SHR-11]).
+     confirms them, aligns the store with a private store as in [SHR-19] 3, which always gives it a new `VK` ([ROT-3])
+     since the revoked device may know this one, and signs the roster with the current key at `n + 1` on top of that
+     head; until then the store stays unopened ([CLI-15] 1). Members accept the new roster as any other ([SHR-11]).
   2. **Owners.** An owner's client that sees a member's published `box` change rotates that store ([ROT-1]) after the
      user confirms the member's new fingerprint, and wraps to the new `box`. A member accepts a roster signed with the
      owner's new key only after the user confirms the owner's new fingerprint ([SHR-4]).
@@ -1458,7 +1459,8 @@ re-encrypted under the target store's keys.
   of a shared store verifies ([HED-2]) and keeps those fields of the device's last good head byte for byte, but its body
   or a listed item fails, the device does not stop: it makes its last good state again on top of that head (`rev` + 1,
   `prev` = its hash, its own changes re-applied as [CLI-8] does), uploads it, and tells the user which store was
-  repaired. The owner then decides whether to remove the member who wrote it ([SHR-16]); a store that keeps being broken
+  repaired. When the body opens, the items it lists that pass their checks are kept as they are, and only the others
+  come from the last good state, so a device that was offline for long does not undo the edits others made since. The owner then decides whether to remove the member who wrote it ([SHR-16]); a store that keeps being broken
   this way is recovered into a new shared store (AR-P35).
 
 ### 18.4 Members
