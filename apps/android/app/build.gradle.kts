@@ -97,6 +97,9 @@ dependencies {
     implementation(libs.camera.camera2)
     implementation(libs.camera.lifecycle)
     implementation(libs.camera.view)
+    constraints {
+        implementation(libs.fragment) { because("camera-view brings an outdated one through appcompat") }
+    }
     implementation(libs.zxing.core)
     // UniFFI's Kotlin binding calls the Rust library through JNA.
     implementation("${libs.jna.get()}@aar")

@@ -59,5 +59,5 @@ prompt is the platform `BiometricPrompt` (no `androidx.biometric`), HTTP is `Htt
 platform's `org.json`, so no networking or serialization library is in the app. For enrollment codes as QR codes
 ([ENR-2]) it adds CameraX (`camera-camera2`, `camera-lifecycle`, `camera-view`: the scanner's preview and frames) and
 ZXing `core` (Apache-2.0, pure Java: draws and reads the QR code); the camera permission is asked for only when the
-user taps Scan.
+user taps Scan. A constraint raises `androidx.fragment`, which the app does not use: CameraX brings an outdated one.
 

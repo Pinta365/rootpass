@@ -8,6 +8,11 @@ this file in the same commit. Checked against version 0.6.3 and the stores' rule
 Both descriptions say that rootpass is not externally reviewed and recommend a separate backup, as the clients do
 (DECISIONS.md, [#131](https://github.com/rootcard/rootpass/issues/131)).
 
+**No lists of other products' names** in a description, summary or title. The Web Store rejected 0.6.3 on 2026-12-22 for
+[keyword spam](https://developer.chrome.com/docs/webstore/troubleshooting/#keyword-stuffing) because the import line
+named seven products. Say "other password managers" instead; the site and the client's import screen name them. The same
+goes for Google Play.
+
 ## Shared
 
 | Field | Value |
@@ -38,7 +43,7 @@ What it does
 • Saves a login you have typed, after you confirm it
 • Generates passwords and shows one-time codes (TOTP)
 • Finds weak, reused and old passwords on your device, and checks for breached ones when you ask
-• Imports from Bitwarden, Proton Pass, KeePassXC, KeePass, Chrome, Edge and Firefox
+• Imports from other password managers and from browsers
 • Exports an encrypted backup file, or an unencrypted one if you want to move away
 
 Sync is your choice
@@ -131,7 +136,7 @@ What it does
 • Offers to save a login you have typed
 • Generates passwords and shows one-time codes (TOTP)
 • Finds weak, reused and old passwords on your phone, and checks for breached ones when you ask
-• Imports from Bitwarden, Proton Pass, KeePassXC, KeePass, Chrome, Edge and Firefox
+• Imports from other password managers and from browsers
 • Exports an encrypted backup file, or an unencrypted one if you want to move away
 
 Sync is your choice
@@ -173,7 +178,7 @@ identifies neither the user nor the password. Rootpass sends no list of installe
 
 | Form | Answer |
 |---|---|
-| App access | All functionality is available without special access. Add the instructions below. |
+| Sign-in details (app access) | Yes, parts of the app are restricted: the vault opens only with a master password the user makes. No user name or password exists beforehand; put the instructions below under "Any other instructions". The answer "no restrictions" gave "sign-in details missing" on 2026-12-22. |
 | Content rating | Category: utility. No violence, sexual content, gambling, drugs or bad language; users cannot contact each other; no location is shared; no purchases. |
 | Target audience | 18 and over (the owner may choose lower; under 13 brings the Families rules) |
 | Advertising ID | Not used |
@@ -182,9 +187,9 @@ identifies neither the user nor the password. Rootpass sends no list of installe
 **Instructions for the reviewer**
 
 ```text
-No account or test login is needed. The phone needs a screen lock (PIN, pattern or fingerprint).
+There is no account and no user name. The app is locked with a master password that you make yourself in step 2, and it stays on the phone. The phone needs a screen lock (PIN, pattern or fingerprint).
 1. Leave the first choices as they are: start a new Rootpass, master password, only on this phone.
-2. Type any master password of at least 12 characters twice, tap Create Rootpass and confirm with the screen lock.
+2. Type a master password of at least 12 characters twice, for example "play review passphrase", tap Create Rootpass and confirm with the screen lock.
 3. Tap "I wrote it down" under the emergency kit, then Open Rootpass, and unlock with the screen lock.
 4. Tap New, choose Login and save one with the address of any sign-in page.
 5. Under Settings, turn on autofill, then open that page in a browser and tap a login field.
