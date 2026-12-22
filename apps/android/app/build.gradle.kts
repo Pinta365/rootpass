@@ -38,6 +38,8 @@ android {
 
     // Instrumented tests run on the e2e build type with -Pe2e (CI job android-device); unit tests stay on debug.
     testBuildType = if (project.hasProperty("e2e")) "e2e" else "debug"
+    // The invented items of the store screenshots (StoreScreenshotsTest), in the test APK only.
+    sourceSets.getByName("androidTest").assets.srcDir(rootProject.file("../../docs/store/demo"))
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"

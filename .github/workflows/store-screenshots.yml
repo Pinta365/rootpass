@@ -1,0 +1,89 @@
+# Makes the Google Play screenshots on an emulator (docs/store/README.md) and keeps them as an artifact. By hand, or when
+# a pull request changes what makes them. Nothing is uploaded to a store.
+name: Store screenshots
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/store-screenshots.yml
+      - docs/store/demo/**
+      - apps/android/app/src/androidTest/java/guru/k56/rootpass/StoreScreenshotsTest.kt
+
+permissions:
+  contents: read
+
+concurrency:
+  group: store-screenshots-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: Google Play screenshots
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android, x86_64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Android SDK packages and cargo-ndk
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;37.0.0" "ndk;30.0.16248370" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
+          cargo install cargo-ndk --version 4.1.2 --locked
+      - name: Build the core, the app and the test APK
+        working-directory: apps/android
+        run: |
+          sh scripts/build-rust.sh
+          for i in 1 2 3; do ./gradlew --refresh-dependencies help > /dev/null && break; sleep 20; done
+          ./gradlew -Pe2e assembleE2e assembleE2eAndroidTest
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      # A screen-lock PIN for the Keystore key; 1080 x 1920 for the store; the status bar without notifications.
+      - uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          working-directory: apps/android
+          script: |
+            adb shell svc power stayon true
+            adb shell wm size 1080x1920
+            adb shell wm density 400
+            adb shell settings put global sysui_demo_allowed 1
+            adb shell am broadcast -a com.android.systemui.demo -e command enter
+            adb shell am broadcast -a com.android.systemui.demo -e command clock -e hhmm 0900
+            adb shell am broadcast -a com.android.systemui.demo -e command battery -e level 100 -e plugged false
+            adb shell am broadcast -a com.android.systemui.demo -e command network -e wifi show -e level 4 -e fully true
+            adb shell am broadcast -a com.android.systemui.demo -e command notifications -e visible false
+            adb shell locksettings set-pin 1234
+            adb shell input keyevent KEYCODE_WAKEUP
+            adb install -r app/build/outputs/apk/e2e/app-e2e.apk
+            adb install -r app/build/outputs/apk/androidTest/e2e/app-e2e-androidTest.apk
+            timeout 600 adb shell am instrument -w -e storeScreenshots 1 -e class guru.k56.rootpass.StoreScreenshotsTest guru.k56.rootpass.e2e.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/instrument.log"
+            adb pull /sdcard/Android/data/guru.k56.rootpass.e2e/files/store "$RUNNER_TEMP/store" || true
+      - name: The test passed and made five pictures
+        run: |
+          grep -q "^OK (1 test)" "$RUNNER_TEMP/instrument.log"
+          test "$(ls "$RUNNER_TEMP/store" | wc -l)" = 5
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: play-screenshots
+          path: ${{ runner.temp }}/store/
+          retention-days: 14
