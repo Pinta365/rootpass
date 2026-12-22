@@ -85,31 +85,32 @@ same inside stored and deflated ZIPs, 1Password CSV, rejections (no `export.data
 size, ZIP64, not 1PUX), and a mutation run over the JSON and the ZIP. The fuzz target `parsers` already calls
 `import::parse`, so it covers the ZIP reader. A 1PUX written by Python's `zipfile` imports through the WASM build.
 
-## Decisions it needs (owner)
+## Decisions made here (open to the owner)
+
+These were taken in this branch so the importer could be finished; each is open to the owner's objection, and the
+alternative is given so it can be swapped in.
 
 1. **A new dependency in the core: `miniz_oxide`** (inflate; MIT OR Zlib OR Apache-2.0, `forbid(unsafe_code)`, pulls in
-   `adler2`). Rule 8 wants a reason: 1PUX is a ZIP archive and 1Password 8 offers nothing else with every item type.
-   Alternatives:
-   - **Clients unzip:** `DecompressionStream('deflate-raw')` in the extension and `java.util.zip` on Android, passing
-     `export.data` to the core. No new crate, but two ZIP readers of untrusted input outside the fuzzed core.
-   - **The user unzips** (rename to `.zip`, extract, pick `export.data`), which already works without `zip.rs`. No
-     new code, poor for the people the importer is for.
-   The prototype keeps the ZIP reader in the core, since that is the one place that is pure and fuzzed.
-2. **Categories without a type:** kept as notes with custom fields (the prototype) or left out and counted, as
-   [EXP-5] does with Proton Pass's other types. Leaving them out loses passports and bank details without a trace
-   beyond a count, so the prototype keeps them.
-3. **Archived items:** kept and marked (the prototype), or left out like trash.
-4. **Password history:** dropped (the prototype), or the old passwords kept as secret custom fields, which Bitwarden
-   does.
-5. **Bare TOTP seeds** (not `otpauth://`) stay a secret custom field as [EXP-5] says; they could be wrapped into an
-   `otpauth://totp/<title>?secret=<seed>` URI instead.
-6. **Size:** the 64 MiB import limit applies to the whole archive, and `files/` holds every document and attachment,
-   so a large account's 1PUX can be refused (`too_large`) though `export.data` is small. The limit could apply to
-   `export.data` instead, with a larger one for the archive (the clients check 64 MiB as well).
+   `adler2`). Rule 8 wants a reason: 1PUX is a ZIP archive, and 1Password 8 offers nothing else with every item type.
+   The ZIP reader is in the core because that is the one place that is pure and fuzzed. Alternatives: the clients
+   unzip (`DecompressionStream('deflate-raw')` in the extension, `java.util.zip` on Android) and pass `export.data`
+   to the core, which means two ZIP readers of untrusted input outside the fuzzed core; or the user unzips and picks
+   `export.data`, which already works but is poor for the people the importer is for.
+2. **Categories without a type** (bank account, passport, server and the like) are kept as notes with every field a
+   custom field. Alternative: left out and counted, as [EXP-5] does with Proton Pass's other types, which loses
+   passports and bank details without a trace beyond a count.
+3. **Archived items** are kept, with a custom field that says so. Alternative: left out like trash.
+4. **Password history** is dropped. Alternative: the old passwords kept as secret custom fields, as Bitwarden does.
+5. **Bare TOTP seeds** (not `otpauth://`) stay a secret custom field, as [EXP-5] already says for every format.
+   Alternative: wrapped into an `otpauth://totp/<title>?secret=<seed>` URI.
+6. **Size:** the 64 MiB import limit ([LIM-1]) applies to the whole archive, as to any import file. `files/` holds
+   every document and attachment, so a large account's 1PUX can be refused (`too_large`) though `export.data` is
+   small; the user can then pick `export.data` on its own. Alternative: the limit on `export.data`, with a larger one
+   for the archive (the clients check 64 MiB too).
 
 ## Checked against a real export
 
-A 1PUX and a CSV exported from a real 1Password 8 account (2026-12-21) were read on the owner's machine and deleted
+A 1PUX and a CSV exported from a real 1Password 8 account (2026-12-21) were read on a contributor's machine and deleted
 after; only their structure and counts were looked at, never a value.
 
 - **The archive:** entries deflated, no data descriptors, no encryption; `export.attributes` (`version` 3, with

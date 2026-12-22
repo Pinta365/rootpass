@@ -977,10 +977,10 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   Edge (CSV) and Firefox (CSV). The format is recognised from the file: a ZIP archive by its first bytes, JSON by its
   top-level members (`vaults` for Proton Pass, `items` for Bitwarden, `accounts` for 1Password), CSV by the names in
   its header row. Of a ZIP archive only `export.data` is read, stored or deflated; an archive without it, encrypted,
-  ZIP64, spanning disks or whose entry does not inflate to its stated size → `bad_import`.
-  A file over [LIM-1]'s import limits, or that
-  would give more items than a store holds, → `too_large`; an encrypted or password-protected export, another format or
-  a malformed file → `bad_import`. The parser is pure, in the core, and fuzzed. KeePass's own KDBX files are not read:
+  ZIP64, spanning disks or whose entry does not inflate to its stated size → `bad_import`. A file over [LIM-1]'s import
+  limits (for an archive, the whole archive), or that would give more items than a store holds, → `too_large`; an
+  encrypted or password-protected export, another format or a malformed file → `bad_import`. The parser is pure, in
+  the core, and fuzzed. KeePass's own KDBX files are not read:
   opening them needs AES-KDF or Argon2 and ChaCha20 or AES-CBC, which are not rootcard primitives (rootcard [CRY-1]); the
   user exports CSV from KeePass instead. There is no password-protected export format (§17 question 6); `rootpass/export/v1`
   stays reserved and unused.
