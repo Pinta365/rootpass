@@ -227,3 +227,55 @@ fn a_refusal_names_the_setting() {
         "{text}"
     );
 }
+
+/// Send a request whose head announces `length` bytes and whose body has `sent` of them.
+fn begin(addr: &str, method: &str, path: &str, length: usize, sent: usize) -> TcpStream {
+    let mut s = TcpStream::connect(addr).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    s.write_all(format!("{method} {path} HTTP/1.1\r\nContent-Length: {length}\r\n\r\n").as_bytes())
+        .unwrap();
+    s.write_all(&vec![b'x'; sent]).unwrap();
+    s
+}
+
+fn answer(mut s: TcpStream) -> String {
+    let mut out = String::new();
+    s.read_to_string(&mut out).unwrap();
+    out
+}
+
+/// [SRV-26]: a large body is read only where one is expected, and for a store only with a session.
+#[test]
+fn large_bodies_are_read_only_where_expected() {
+    let (_daemon, addr) = start();
+    let n = 1024 * 1024;
+    let out = answer(begin(&addr, "POST", "/v0/challenge", n, n));
+    assert!(out.starts_with("HTTP/1.1 413 ") && out.contains("too_large"), "{out}");
+    let out = answer(begin(&addr, "PUT", "/v0/stores/AAAAAAAAAAAAAAAAAAAAAA", n, n));
+    assert!(
+        out.starts_with("HTTP/1.1 401 ") && out.contains("unauthorized"),
+        "{out}"
+    );
+    // The browser shows the code only with the CORS headers ([SRV-11]).
+    assert!(out.contains("Access-Control-Allow-Origin"), "{out}");
+    let out = answer(begin(&addr, "POST", "/v0/register", n, n));
+    assert!(out.starts_with("HTTP/1.1 400 "), "{out}");
+}
+
+/// [SRV-26]: large bodies on several connections share a budget, a length that is only announced holds nothing, small
+/// requests go on, and the room is given back when a connection ends.
+#[test]
+fn bodies_in_flight_share_a_budget() {
+    let (_daemon, addr) = start_with(&[("ROOTPASSD_MAX_IN_FLIGHT_MIB", "8")]);
+    let n = 5 * 1024 * 1024;
+    let announced = begin(&addr, "POST", "/v0/register", n, 0);
+    let first = begin(&addr, "POST", "/v0/register", n, n - 1);
+    std::thread::sleep(Duration::from_millis(500));
+    let out = answer(begin(&addr, "POST", "/v0/register", n, n));
+    assert!(out.starts_with("HTTP/1.1 503 ") && out.contains("busy"), "{out}");
+    assert_eq!(served(&addr), (true, true));
+    drop((first, announced));
+    std::thread::sleep(Duration::from_millis(500));
+    let out = answer(begin(&addr, "POST", "/v0/register", n, n));
+    assert!(out.starts_with("HTTP/1.1 400 "), "{out}");
+}

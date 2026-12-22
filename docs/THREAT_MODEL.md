@@ -185,9 +185,9 @@ it still lacks `D` (G-P1).
   strings in the vault page, Kotlin strings and the UniFFI buffers on Android), which no one can overwrite. Bounded by
   autolock ([CLI-3]).
 - **AR-P11: rootpassd's own HTTP server.** The binary speaks plain HTTP/1.1 and relies on a TLS proxy in front of it.
-  It reads and answers each connection on its own thread, at most 64 at once (each for up to 30 s), and closes any
+  It reads and answers each connection on its own thread, at most 64 at once (each request for up to 120 s), and closes any
   more; it handles the requests one at a time. A connection that sends nothing slowly no longer holds up the others
-  (issue #89), but 64 of them from anywhere fill the server until they time out, and one slow request delays the rest. Its state files ([SRV-19]) hold ciphertext, public keys and rootcard
+  (issue #89), but 64 of them from anywhere fill the server until they time out (their memory is bounded, [SRV-26]), and one slow request delays the rest. Its state files ([SRV-19]) hold ciphertext, public keys and rootcard
   logs (no secrets), and a restart signs every device out.
 - **AR-P12: Plaintext import files.** An import reads another manager's unencrypted export, which the user created
   and must delete; rootpass cannot erase it from the disk, downloads history or backups. The parsed items are
@@ -239,8 +239,9 @@ it still lacks `D` (G-P1).
   of memory on what it stores, but whoever makes enough identities and stores on an open server reaches the limit, and
   then nobody's store grows there until the operator raises it or makes room. No data is lost: refused changes stay on
   the device, which also gets no changes from the others in that store while it has some waiting that need a merge.
-  Reading, deleting, edits of the same size and revoking devices go on. The limit does not count requests being
-  handled, signals and mailboxes (#148).
+  Reading, deleting, edits of the same size and revoking devices go on. Requests being
+  handled, signals and mailboxes have bounds of their own ([SRV-26]), which someone can fill for a while too: uploads,
+  direct sync or enrollment then wait.
 - **AR-P32: The breach check tells a third party something.** When the user starts it ([BRE-1]), Have I Been Pwned
   and its CDN see the device's network address, the time, and five hex characters of the SHA-1 of each password. A
   prefix is shared by hundreds of known passwords and the responses are padded ([BRE-2]), so the prefix alone does not
