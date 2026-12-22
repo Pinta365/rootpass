@@ -5,6 +5,12 @@
 End-to-end encrypted password manager unlocked with a master password or your
 [rootcard](https://github.com/rootcard/rootcard) identity, together with a device you hold. Chrome/Edge extension, Android app, Rust core and an optional sync server that only sees ciphertext.
 
+> [!IMPORTANT]
+> **Android testers wanted.** Rootpass is in closed testing on Google Play, and we need testers for at least 14 days.
+> Email the Google account you use in Google Play, and your country, to
+> [hexagon@56k.guru](mailto:hexagon@56k.guru?subject=Rootpass%20tester) to be included.
+> Please keep a separate backup of your passwords.
+
 > **Not externally reviewed.** rootpass works end to end, but nobody outside the project has reviewed the design or the
 > code. Internal reviews, for example by Claude Fable, are made continuously ([docs/reviews](docs/reviews/)). rootpass comes
 > with no guarantee that it works, so keep a separate backup of your passwords.
