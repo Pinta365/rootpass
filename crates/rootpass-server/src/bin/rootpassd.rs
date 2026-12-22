@@ -216,19 +216,22 @@ impl Share {
     /// One connection alone may pass the budget, so that a store larger than it can still be read.
     fn hold(&mut self, n: usize) -> bool {
         let more = (if n > SMALL { n } else { 0 }).saturating_sub(self.held);
-        let max = self.budget.max;
-        let held = self.held;
-        let fits = |used: usize| (used + more <= max || used == held).then_some(used + more);
-        let ok = more == 0
-            || self
-                .budget
-                .used
-                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, fits)
-                .is_ok();
-        if ok {
-            self.held += more;
+        if more == 0 {
+            return true;
         }
-        ok
+        let used = &self.budget.used;
+        let mut now = used.load(Ordering::SeqCst);
+        loop {
+            if now + more > self.budget.max && now != self.held {
+                return false;
+            }
+            match used.compare_exchange(now, now + more, Ordering::SeqCst, Ordering::SeqCst) {
+                Ok(_) => break,
+                Err(other) => now = other,
+            }
+        }
+        self.held += more;
+        true
     }
 }
 
