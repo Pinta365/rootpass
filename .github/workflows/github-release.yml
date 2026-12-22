@@ -83,7 +83,7 @@ jobs:
             tail -n +3 "$notes" | sed -e "s#](\.\./\.\./#]($base/#g" -e "s#](\.\./#]($base/docs/#g" > notes.md
           else
             echo "rootpass ${TAG#v}" > title.txt
-            echo "Not yet reviewed: see docs/REVIEW.md." > notes.md
+            echo "Not externally reviewed: see docs/REVIEW.md." > notes.md
           fi
           prev="$(git tag --list 'v*' --sort=-v:refname | grep -vx "$TAG" | head -n 1 || true)"
           if [ -n "$prev" ]; then

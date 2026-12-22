@@ -4,7 +4,7 @@
 Android 11 / API 30 and newer). It runs the Rust core through UniFFI (`crates/rootpass-ffi`), keeps the device half
 `D` under an Android Keystore key behind biometrics or the screen lock ([DEV-4]), syncs with rootpassd
 (at an address the user gives) and fills logins, cards, identities and one-time codes through the Android
-Autofill Service ([CLI-9]). Test builds only, not externally reviewed: no real passwords.
+Autofill Service ([CLI-9]). Not externally reviewed.
 
 ## Build
 
@@ -57,7 +57,7 @@ in `gradle/verification-metadata.xml` and refuses one that differs or is not lis
 Gradle writes only the files of the machine it runs on; `aapt2` has one per system, and its macOS and Windows entries
 were added by hand from Google's Maven repository. Update them with the version.
 
-## Install a test build
+## Install a build from CI
 
 1. Open the newest successful CI run on main (Actions → CI), download `rootpass-android-debug` and unzip it.
 2. On the phone, open `app-debug.apk` and allow installing from that app when Android asks; or, with USB debugging,

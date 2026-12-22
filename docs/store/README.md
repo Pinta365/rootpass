@@ -3,10 +3,10 @@
 The texts, answers and images for the Chrome Web Store and Google Play, kept here so that both stores say the same as
 each other and as the [privacy policy](https://rootpass.56k.guru/privacy/). The owner enters them in each store's
 console; nothing here is sent anywhere by itself. A change to what a client sends, stores or asks permission for changes
-this file in the same commit. Checked against version 0.6.2 and the stores' rules on 2026-12-22.
+this file in the same commit. Checked against version 0.6.3 and the stores' rules on 2026-12-22.
 
-Both descriptions carry the notice that rootpass is not externally reviewed. Whether it changes is decided in
-[#131](https://github.com/rootcard/rootpass/issues/131).
+Both descriptions say that rootpass is not externally reviewed and recommend a separate backup, as the clients do
+(DECISIONS.md, [#131](https://github.com/rootcard/rootpass/issues/131)).
 
 ## Shared
 
@@ -51,7 +51,7 @@ Before you start
 No ads, no analytics, no tracking. Open source: https://github.com/rootcard/rootpass
 Also for Android.
 
-Not externally reviewed: nobody outside the project has reviewed the design or the code. Do not store passwords you cannot afford to lose or leak, and keep an export file.
+Not externally reviewed: nobody outside the project has reviewed the design or the code. There is no guarantee that everything works, so keep a separate backup of your passwords.
 ```
 
 ### Privacy practices
@@ -144,7 +144,7 @@ Before you start
 No ads, no analytics, no tracking. Open source: https://github.com/rootcard/rootpass
 Also for Chrome and Edge.
 
-Not externally reviewed: nobody outside the project has reviewed the design or the code. Do not store passwords you cannot afford to lose or leak, and keep an export file.
+Not externally reviewed: nobody outside the project has reviewed the design or the code. There is no guarantee that everything works, so keep a separate backup of your passwords.
 ```
 
 ### Data safety

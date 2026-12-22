@@ -1,6 +1,6 @@
 # rootpass: decisions
 
-The spec comes before the code, and no real passwords go in before an external review.
+The spec comes before the code.
 
 Settled design decisions. The roadmap and open work are the [GitHub issues](https://github.com/rootcard/rootpass/issues)
 ([TRIAGE.md](TRIAGE.md)); open design questions are issues labelled `decision` and SPEC §17.
@@ -23,14 +23,15 @@ Settled design decisions. The roadmap and open work are the [GitHub issues](http
 | Emergency kit | Requires the first half: rootcard, or in a password identity the master password (`K ‖ R`, [KIT-3]). The kit alone opens nothing |
 | Feature level | Comparable to Proton Pass (brief, "Funktioner") |
 | License | `MIT OR Apache-2.0` |
-| Roadmap | GitHub issues with labels and milestones (`v1`, `External review`, `v1.1`, `v2`), triaged as TRIAGE.md says (owner, 2026-12-19) |
+| Roadmap | GitHub issues with labels and milestones (`v1`, `v1.1`, `v2`), triaged as TRIAGE.md says (owner, 2026-12-19) |
+| Review and guarantees | An external review (#4) is not a condition for a release, a store listing or real use. Clients, listings and documents say that none has been done, that nothing is guaranteed to work, and that the user should keep a separate backup (owner, 2026-12-22, #131) |
 | Sharing and the desktop client | Sharing between identities (#31) belongs to v1 and the native desktop client (#52) to v1.1 (owner, 2026-12-22) |
 | Unlock default | Everyday mode; strict mode is the user's choice (SPEC §17 question 1, 2026-12-19) |
 | Re-entry interval | 30 days by default and at most; the user may only shorten it ([UNL-3], 2026-12-19) |
 | Concurrent edits | The later edit wins; the other is kept as a visibly marked conflict copy ([CLI-8], [FLD-6], 2026-12-18) |
 | Site matching | No implicit www rule: `www.example.com` and `example.com` are different origins; at most 32 addresses per login ([ITM-4], 2026-12-19). Whole-site addresses (`*.example.com`, https only) are opt-in per address and match by the registrable domain from a Public Suffix List pinned in the core, refreshed before each release ([ITM-4], #38, 2026-12-21) |
 | Favorites | None: removed to keep the list simple; old `favorite` flags are ignored ([FLD-8], owner, 2026-12-19) |
-| Passkeys | Not in v1 (#24, v2): ES256 is outside rootcard's primitives ([CRY-1]) and an extension provider needs `webAuthenticationProxy`; both widen what the external review covers (2026-12-19) |
+| Passkeys | Not in v1 (#24, v2): ES256 is outside rootcard's primitives ([CRY-1]) and an extension provider needs `webAuthenticationProxy` (2026-12-19) |
 | Enrollment without a server | Not in v1: local-only devices are added from an export file with the kit ([UNL-4]); the enrollment code is typed, or on Android shown and scanned as a QR code (SPEC §17 question 3, 2026-12-19; QR #39) |
 | Autofill in frames | The top frame, or a frame of the same origin whose ancestors are all that origin ([CLI-5], 2026-12-19) |
 | Extension autofill without the vault tab | An offscreen keeper holds the device keys after unlock and locks on idle, Lock and screen lock ([CLI-3], AR-P22, 2026-12-19) |

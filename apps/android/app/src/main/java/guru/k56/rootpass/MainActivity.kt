@@ -170,7 +170,7 @@ private fun SetupScreen(activity: MainActivity, done: () -> Unit) {
                 textAlign = TextAlign.Center,
             )
         }
-        Banner("Test build, not externally reviewed. Do not store real passwords.", Tone.WARNING)
+        Banner(NOT_REVIEWED, Tone.WARNING)
         val k = kitStep
         when {
             finished != null -> {
@@ -375,6 +375,10 @@ private fun SetupScreen(activity: MainActivity, done: () -> Unit) {
         }
     }
 }
+
+/** The same notice as in the extension (docs/DECISIONS.md, review and guarantees). */
+private const val NOT_REVIEWED =
+    "Rootpass is not externally reviewed, and there is no guarantee that everything works. Keep a separate backup of your passwords."
 
 /** The privacy policy, opened in the browser: the app itself loads no web page. */
 @Composable
@@ -2044,9 +2048,10 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
         }
 
         Spacer(Modifier.height(24.dp))
+        Text(NOT_REVIEWED, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         PrivacyLink(activity)
         LicensesLink(activity)
-        Text("Rootpass ${BuildConfig.VERSION_NAME} · test build", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        Text("Rootpass ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
     }
 }

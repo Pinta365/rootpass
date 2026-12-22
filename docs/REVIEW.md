@@ -1,8 +1,8 @@
 # rootpass: guide for the external review
 
 Issue [#4](https://github.com/rootcard/rootpass/issues/4): an external review of the spec and the core. None has
-been done yet. Internal reviews, for example by Claude Fable, are made continuously ([Internal reviews](#internal-reviews)). This
-page tells a reviewer what to read, what is in scope and what we most want checked. Findings that are not fixed at
+been done, and nothing waits for one (owner, 2026-12-22): rootpass says that it is not externally reviewed. Internal
+reviews, for example by Claude Fable, are made continuously ([Internal reviews](#internal-reviews)). This page tells a reviewer what to read, what is in scope and what we most want checked. Findings that are not fixed at
 once become `security` issues and go into THREAT_MODEL.md (AGENTS.md rule 7).
 
 The review is of one commit: the owner names it in #4 once the spec is frozen (the list of what is left before that is
@@ -96,14 +96,14 @@ the core does not hold, AR-P10), [EXP-2] (backup reminder UI), [CNV-4], [SRV-2] 
 - The repository at the commit named in #4, public; no access to anything else is needed. The rootcard repository at
   the release the core uses (`Cargo.lock`) for the dependency.
 - The documents above, the test vectors, the fuzz targets and the end-to-end test, all runnable on Linux with the
-  commands in [AGENTS.md](../AGENTS.md). A test build of each client is on the
+  commands in [AGENTS.md](../AGENTS.md). A build of each client is on the
   [releases page](https://github.com/rootcard/rootpass/releases).
 - The internal reviews below and their status, so that known findings are not reported again.
 - A test server, if wanted: `rootpassd` runs locally with no setup ([DEPLOYING.md](DEPLOYING.md)), and the CI job
   `extension` shows how to start it with a rootcard dev host.
 
 What we ask back: a report we can publish in [reviews/](reviews/), with each finding's severity, the rule ids or files
-it touches and a way to reproduce it. Anything that could hurt someone using a test build goes to the owner first, as
+it touches and a way to reproduce it. Anything that could hurt someone using rootpass goes to the owner first, as
 [SECURITY.md](../SECURITY.md) says.
 
 ## Known weaknesses

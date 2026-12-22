@@ -1,7 +1,7 @@
 # rootpass: releasing
 
-Agents prepare a release; the owner publishes it by pushing a tag. Before the external review (issue #4) only
-pre-releases marked as unreviewed are published; `v0.0.2` is the first, and also validates trusted publishing. On crates.io, `rootpass`, `rootpass-server` and `rootpassd` 0.0.1 are placeholders that reserve the names (no
+Agents prepare a release; the owner publishes it by pushing a tag. Versions below 1.0 are published
+as pre-releases, and the notes say that rootpass is not externally reviewed. On crates.io, `rootpass`, `rootpass-server` and `rootpassd` 0.0.1 are placeholders that reserve the names (no
 code); the first real release of each must be a higher version.
 
 1. **Prepare (agent):** write `docs/releases/vX.Y.Z.md`, bump `version` in the root `Cargo.toml` and the `rootpass` dependency of `rootpass-server`,
