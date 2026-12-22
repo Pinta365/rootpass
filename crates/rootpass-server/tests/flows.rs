@@ -903,6 +903,116 @@ fn quotas() {
     assert_eq!(v.as_object().unwrap().get("head").unwrap(), &stored);
 }
 
+/// [SRV-10]: limits of the whole server refuse new identities and stores and leave those it holds alone.
+#[test]
+fn server_limits() {
+    let mut t = T::new(b"server-limits");
+    t.server.config.password_accounts = true;
+    let create = |t: &mut T| {
+        let account = rootpass::account::generate(&mut t.rng);
+        let (dev, _) = device(&mut t.rng, &account);
+        let (s, v) = register_password(t, Registrar::Device, &account, &dev, |m| dev.sign(m));
+        (account, dev, s, v)
+    };
+    let (account, dev, s, v) = create(&mut t);
+    assert_eq!(s, 200);
+    let token = str_of(&v, "token").to_string();
+
+    // Identities: the second is refused, by password and by rootcard; the first still signs in.
+    t.server.config.max_identities = Some(1);
+    let (_, _, s, v) = create(&mut t);
+    assert_eq!((s, code(&v)), (507, "quota"));
+    let who = identity(&mut t.rng);
+    let (rc, _) = device(&mut t.rng, &who.account);
+    let (s, v) = t.register(&who, &rc);
+    assert_eq!((s, code(&v)), (507, "quota"));
+    assert_eq!(t.server.state.identities.len(), 1);
+    t.server.config.max_identities = None;
+
+    // Bytes: once the server is full, no new store and no new identity, but the store it holds still syncs.
+    let put = |t: &mut T, store: &OpenStore, records: &[ItemRecord]| {
+        let path = format!("/v0/stores/{}", base64url_encode(&store.head().store));
+        t.call("PUT", &path, Some(&token), Some(put_body(store, records)))
+    };
+    let mut first = OpenStore::create(&account, "One", &dev, "Laptop", false, None, T0, &mut t.rng).unwrap();
+    t.server.config.max_total_bytes = Some(1);
+    assert_eq!(put(&mut t, &first, &[]).0, 200);
+    let second = OpenStore::create(&account, "Two", &dev, "Laptop", false, None, T0, &mut t.rng).unwrap();
+    let (s, v) = put(&mut t, &second, &[]);
+    assert_eq!((s, code(&v)), (507, "quota"));
+    assert_eq!(create(&mut t).2, 507);
+    let record = first.put_item(None, &item("More"), &mut t.rng).unwrap();
+    first.commit(&mut t.rng).unwrap();
+    assert_eq!(put(&mut t, &first, &[record]).0, 200);
+
+    // A restart counts what is there, and deleting the store makes room again.
+    let used = t.server.state.identities[&account].bytes();
+    let mut again = rootpass_server::Server::new(t.server.config.clone(), t.server.state.clone());
+    again.config.max_total_bytes = Some(used + 1);
+    std::mem::swap(&mut t.server, &mut again);
+    assert_eq!(create(&mut t).2, 200);
+    t.server.config.max_total_bytes = Some(used);
+    assert_eq!(create(&mut t).2, 507);
+    let path = format!("/v0/stores/{}/delete", base64url_encode(&first.head().store));
+    let delete: Value = Map::new()
+        .with("rev", first.head().rev as i64)
+        .with("sig", base64url_encode(&first.delete_request()))
+        .into();
+    assert_eq!(t.call("POST", &path, Some(&token), Some(delete)).0, 200);
+    assert_eq!(create(&mut t).2, 200);
+}
+
+/// [SRV-10]: the addresses of one IPv6 /64 share a limit; another /64 and IPv4 addresses have their own.
+#[test]
+fn rate_limit_counts_an_ipv6_network() {
+    let mut t = T::new(b"server-rate-v6");
+    t.server.config.rate_limit = 1;
+    let who = identity(&mut t.rng);
+    let mut from = |client: &str| {
+        t.client = client.into();
+        let body: Value = Map::new().with("account", who.account.as_str()).into();
+        t.call("POST", "/v0/challenge", None, Some(body)).0
+    };
+    assert_eq!(from("2001:db8:0:1::1"), 200);
+    assert_eq!(from("2001:db8:0:1:ffff::2"), 429);
+    assert_eq!(from("2001:db8:0:2::1"), 200);
+    assert_eq!(from("203.0.113.1"), 200);
+    assert_eq!(from("::ffff:203.0.113.1"), 429);
+    assert_eq!(from("203.0.113.2"), 200);
+}
+
+/// [SRV-10]: one address makes only so many password identities an hour; other addresses and existing identities are
+/// not held back by it.
+#[test]
+fn new_password_identities_are_limited() {
+    let mut t = T::new(b"server-new-identities");
+    t.server.config.password_accounts = true;
+    let create = |t: &mut T| {
+        let account = rootpass::account::generate(&mut t.rng);
+        let (dev, _) = device(&mut t.rng, &account);
+        register_password(t, Registrar::Device, &account, &dev, |m| dev.sign(m))
+    };
+    t.client = "2001:db8::1".into();
+    for _ in 0..rootpass_server::RATE_LIMIT / 3 {
+        assert_eq!(create(&mut t).0, 200);
+    }
+    t.now += rootpass_server::RATE_WINDOW;
+    let known = t.server.state.identities.len();
+    t.client = "2001:db8::2".into();
+    let (s, v) = create(&mut t);
+    assert_eq!((s, code(&v)), (429, "rate_limited"));
+    assert_eq!(t.server.state.identities.len(), known);
+    // A rootcard identity needs a rootcard proof and is not counted.
+    let who = identity(&mut t.rng);
+    let (dev, _) = device(&mut t.rng, &who.account);
+    assert_eq!(t.register(&who, &dev).0, 200);
+    t.client = "203.0.113.1".into();
+    assert_eq!(create(&mut t).0, 200);
+    t.client = "2001:db8::1".into();
+    t.now += rootpass_server::NEW_WINDOW;
+    assert_eq!(create(&mut t).0, 200);
+}
+
 /// A password identity's request to register `auth` for `device`, signed by `sign` ([SRV-21], [SRV-22]).
 fn signed(
     t: &mut T,

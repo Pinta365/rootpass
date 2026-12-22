@@ -60,6 +60,21 @@ fn answer(r: ApiResult<Value>, changes: bool) -> Response {
     }
 }
 
+/// Whom a request counts against ([SRV-10]): the IPv4 address, or the /64 network of an IPv6 address, since one
+/// connection commonly has a whole /64 to choose addresses from. Anything else (from a proxy header) is cut to 64
+/// characters rather than kept whole as a key.
+fn rate_client(client: &str) -> String {
+    use std::net::{IpAddr, Ipv6Addr};
+    match client.parse::<IpAddr>().map(|a| a.to_canonical()) {
+        Ok(IpAddr::V6(a)) => {
+            let s = a.segments();
+            format!("{}/64", Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0))
+        }
+        Ok(a) => a.to_string(),
+        Err(_) => client.chars().take(64).collect(),
+    }
+}
+
 /// Route a request. `now` is the time in seconds; `random` fills buffers from a secure generator.
 pub fn route(server: &mut Server, req: &Request, now: i64, random: Random) -> Response {
     if req.method == "OPTIONS" {
@@ -83,21 +98,20 @@ pub fn route(server: &mut Server, req: &Request, now: i64, random: Random) -> Re
         Ok(parse_limited(&req.body, MAX_BODY)?)
     };
     let method = req.method.as_str();
-    // Sign-in endpoints are rate limited per address ([SRV-10]); an address is at most 45 characters, so a longer
-    // client string (from a proxy header) is cut rather than kept whole as a key.
+    // Sign-in endpoints are rate limited per address ([SRV-10]).
     if matches!(
         parts.as_slice(),
         ["challenge"] | ["register"] | ["login"] | ["forget"] | ["accounts", ..]
-    ) {
-        let client: String = req.client.chars().take(64).collect();
-        let key = format!("client:{client}");
-        if let Err(e) = server.rate(&key, now) {
-            return answer(Err(e), false);
-        }
+    ) && let Err(e) = server.rate(&format!("client:{}", rate_client(&req.client)), now)
+    {
+        return answer(Err(e), false);
     }
     let open = match (method, parts.as_slice()) {
         ("POST", ["challenge"]) => Some((body().and_then(|b| server.challenge(&b, now, random)), false)),
-        ("POST", ["register"]) => Some((body().and_then(|b| server.register(&b, now, random)), true)),
+        ("POST", ["register"]) => Some((
+            body().and_then(|b| server.register(&b, &rate_client(&req.client), now, random)),
+            true,
+        )),
         ("POST", ["login"]) => {
             let r = body().and_then(|b| server.login(&b, now, random));
             // A sign-in changes durable state only when it moves the device's last sign-in to a new hour ([SRV-24]).
@@ -110,6 +124,9 @@ pub fn route(server: &mut Server, req: &Request, now: i64, random: Random) -> Re
         _ => None,
     };
     if let Some((r, changes)) = open {
+        if changes && r.is_ok() {
+            server.measure();
+        }
         return answer(r, changes);
     }
     let auth = match server.session(req.bearer.as_deref(), now) {
@@ -150,5 +167,8 @@ pub fn route(server: &mut Server, req: &Request, now: i64, random: Random) -> Re
         ("GET", ["ice"]) => (Ok(server.ice()), false),
         _ => (Err(ApiError::new(404, "not_found")), false),
     };
+    if changes && r.is_ok() {
+        server.measure();
+    }
     answer(r, changes)
 }

@@ -13,7 +13,9 @@
 //!   ([SRV-18]); without it devices find each other only on the same network
 //! - `ROOTPASSD_MAX_STORES`, `ROOTPASSD_MAX_MIB`: the quotas per identity, stores and MiB of heads and records
 //!   (default 16 and 64) ([SRV-10])
-//! - `ROOTPASSD_RATE_LIMIT`: sign-in requests per client address and minute (default 30) ([SRV-10]); a test server
+//! - `ROOTPASSD_MAX_IDENTITIES`, `ROOTPASSD_MAX_TOTAL_MIB`: limits for the whole server (default none). At the first, new
+//!   identities are refused; at the second, new identities and new stores, while the stores it holds go on syncing
+//! - `ROOTPASSD_RATE_LIMIT`: sign-in requests per client address (IPv6: per /64) and minute (default 30) ([SRV-10]); a test server
 //!   that many tests reach from one address sets it higher
 //! - `ROOTPASSD_TRUST_PROXY=1`: take the client address from `X-Forwarded-For`, its last element, the one your proxy
 //!   added (only behind your own proxy)
@@ -308,6 +310,11 @@ fn main() {
             .checked_mul(1024 * 1024)
             .unwrap_or_else(|| fail("ROOTPASSD_MAX_MIB is too large"));
     }
+    config.max_identities = limit("ROOTPASSD_MAX_IDENTITIES");
+    config.max_total_bytes = limit("ROOTPASSD_MAX_TOTAL_MIB").map(|n| {
+        n.checked_mul(1024 * 1024)
+            .unwrap_or_else(|| fail("ROOTPASSD_MAX_TOTAL_MIB is too large"))
+    });
     config.password_accounts = std::env::var("ROOTPASSD_PASSWORD_ACCOUNTS").is_ok_and(|v| v == "1");
     let trust_proxy = std::env::var("ROOTPASSD_TRUST_PROXY").is_ok_and(|v| v == "1");
     let data = std::env::var_os("ROOTPASSD_DATA").map(|p| Store::open(PathBuf::from(p)));
