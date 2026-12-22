@@ -1,9 +1,9 @@
 # rootpass: running rootpassd
 
 Neither client presets a server: a user gives the address of one they run or choose ([CLI-13]). A server holds ciphertext
-only ([SRV-1]), but rootpass is not externally reviewed: test data only. Master-password identities need
-`ROOTPASSD_PASSWORD_ACCOUNTS=1` ([SRV-20]). A user moves from one server to another under Sync, *Move to another server*
-([CLI-14]).
+only ([SRV-1]), but rootpass is not externally reviewed: test data only. Identities with a master password and rootcard
+identities are both served by default, and either can be turned off (below). A user moves from one server to another
+under Sync, *Move to another server* ([CLI-14]).
 
 `rootpassd` speaks plain HTTP/1.1 on a loopback port and needs a TLS proxy in front of it (THREAT_MODEL.md AR-P11). The
 origin it is configured with is part of every sign-in ([SRV-5]) and proof ([SRV-3]); changing it signs every device out
@@ -28,9 +28,10 @@ Environment=ROOTPASSD_URL=https://pass.example.org
 Environment=ROOTPASSD_PORT=8788
 Environment=ROOTPASSD_DATA=/var/lib/rootpassd/
 Environment=ROOTPASSD_TRUST_PROXY=1
-# Allow identities with a master password instead of rootcard ([SRV-20]). Off by default; the clients preselect a master
-# password at setup, and those users are refused until this is on.
+# Which kinds of identity are served ([SRV-20]): master password and rootcard, 1 (the default) or 0. At least one must
+# stay on.
 #Environment=ROOTPASSD_PASSWORD_ACCOUNTS=1
+#Environment=ROOTPASSD_ROOTCARD_ACCOUNTS=1
 # Quotas per identity ([SRV-10]); these are the defaults.
 #Environment=ROOTPASSD_MAX_STORES=16
 #Environment=ROOTPASSD_MAX_MIB=64
@@ -66,9 +67,21 @@ device, not from the server.
 It holds rootcard logs, device public keys and ciphertext, no secrets. Sessions live in memory: a restart signs devices out, and they sign
 in again with their device key on the next sync.
 
-**A server open to anyone** (with password identities on, anybody can make identities): set both limits for the whole
-server above. rootpassd holds everything in memory as well as on disk, so keep `ROOTPASSD_MAX_TOTAL_MIB` well below the
-machine's memory. Stores it already holds may grow past it, up to each identity's quota, so set an alarm on the disk and
+**Kinds of identity** ([SRV-20]). `ROOTPASSD_PASSWORD_ACCOUNTS=0` turns off identities with a master password, which
+the clients preselect at setup; `ROOTPASSD_ROOTCARD_ACCOUNTS=0` turns off rootcard identities. Any value but `1` or `0`,
+or both at `0`, stops the start with a message. Turning a kind off also refuses the identities of that kind the server
+already holds: their devices keep their stores and stop syncing, and their owners can no longer delete their data here.
+So tell them first, to move or to delete. Their files stay in `ROOTPASSD_DATA` until you delete them: with rootpassd
+stopped, remove `U….json` for a password identity (its account id starts with `U`), any other `<account id>.json`
+for a rootcard one.
+
+**Upgrading from 0.6.2 or earlier:** password identities were off unless `ROOTPASSD_PASSWORD_ACCOUNTS=1` was set. They
+are now on by default, so set it to `0` before the upgrade to keep them off. `1` works as before. Any other value, which
+used to mean off, is now refused.
+
+**A server open to anyone** (with password identities on, as by default, anybody can make identities): set both limits
+for the whole server above. rootpassd holds everything in memory as well as on disk, so keep `ROOTPASSD_MAX_TOTAL_MIB`
+well below the machine's memory. Stores it already holds may grow past it, up to each identity's quota, so set an alarm on the disk and
 the process's memory too. Take the backup somewhere else than the same disk, and try a restore.
 
 ## TLS proxy (Caddy)
@@ -105,3 +118,5 @@ signed-in devices; a TURN server relays DTLS-encrypted traffic it cannot read.
 curl -s -X POST https://pass.example.org/v0/challenge -d '{"account":"<a rootcard account id>"}'   # {"challenge":…,"expires":…}
 curl -s -o /dev/null -w '%{http_code}\n' https://pass.example.org/v0/stores                       # 401
 ```
+
+With rootcard identities off, the first answers `{"code":"not_allowed"}`; try it with a password identity's account id.

@@ -26,7 +26,7 @@ import java.io.File
 /**
  * A password identity (SPEC §3.1) through the binding and the app's helpers: the source from the account id ([S1-2]),
  * `R` from the master password ([PW-2]), the kit without retyped groups ([PW-3]), the check of a typed password against
- * the open store ([PW-4]) and, with `ROOTPASS_TEST_SERVER` (a rootpassd with `ROOTPASSD_PASSWORD_ACCOUNTS=1`), the
+ * the open store ([PW-4]) and, with `ROOTPASS_TEST_SERVER` (a rootpassd), the
  * server flows ([SRV-21], [SRV-22], [KIT-5]).
  */
 class PasswordIdentityTest {

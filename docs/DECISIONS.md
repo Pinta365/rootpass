@@ -17,7 +17,7 @@ Settled design decisions. The roadmap and open work are the [GitHub issues](http
 | Switching between rootcard and a master password | Not in place (2026-12-20): the account id is part of every key, wrap and signature, so the other source is a new identity, and the items move with an export and an import ([S1-1]) |
 | Master password change | Allowed (2026-12-20, #57, SPEC §3.2): the device where it is changed rotates the store key in one head that moves its own keys and the kit to the new password and sets the new `pin(R')`; every other device keeps opening with its old keys and rekeys itself at its next unlock, after the user types the new password; a change record under `D` makes each step repeatable; two changes at once end with the one the store took first ([PW-8]–[PW-14], T-P28, AR-P30) |
 | Sync server address | None is preset in any client; the user gives one ([CLI-13], owner, 2026-12-22) |
-| Password identities at a server | Off unless the operator turns them on (`ROOTPASSD_PASSWORD_ACCOUNTS=1`, [SRV-20]) |
+| Kinds of identity at a server | Master password and rootcard are both on by default, and the operator can turn off either, not both (`ROOTPASSD_PASSWORD_ACCOUNTS=0`, `ROOTPASSD_ROOTCARD_ACCOUNTS=0`, [SRV-20], owner, 2026-12-22). Until 0.6.2 password identities were off by default |
 | Everyday unlock | Passkey with WebAuthn PRF in the extension; biometrics or screen lock through Android Keystore |
 | PIN unlock | Deferred until after v1: a 6-digit PIN only holds if a server counts attempts |
 | Emergency kit | Requires the first half: rootcard, or in a password identity the master password (`K ‖ R`, [KIT-3]). The kit alone opens nothing |

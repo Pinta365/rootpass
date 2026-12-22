@@ -1,4 +1,5 @@
-//! The rootpassd binary over TCP: connections that send nothing do not hold up others (AR-P11).
+//! The rootpassd binary over TCP: connections that send nothing do not hold up others (AR-P11), and the switches for the
+//! kinds of identity ([SRV-20]).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -6,6 +7,9 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
+
+const PASSWORD: &str = "ROOTPASSD_PASSWORD_ACCOUNTS";
+const ROOTCARD: &str = "ROOTPASSD_ROOTCARD_ACCOUNTS";
 
 struct Daemon(Child);
 
@@ -18,10 +22,17 @@ impl Drop for Daemon {
 
 /// Start rootpassd on a free port, in memory, and wait until it answers.
 fn start() -> (Daemon, String) {
+    start_with(&[])
+}
+
+fn start_with(env: &[(&str, &str)]) -> (Daemon, String) {
     let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let child = Command::new(env!("CARGO_BIN_EXE_rootpassd"))
         .env("ROOTPASSD_PORT", port.to_string())
         .env_remove("ROOTPASSD_DATA")
+        .env_remove(PASSWORD)
+        .env_remove(ROOTCARD)
+        .envs(env.iter().copied())
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
@@ -69,4 +80,79 @@ fn connections_beyond_the_limit_are_closed() {
     drop(idle);
     std::thread::sleep(Duration::from_millis(200));
     assert!(get(&addr).starts_with("HTTP/1.1 "));
+}
+
+/// Whether a challenge is issued to a password identity and to a rootcard identity.
+fn served(addr: &str) -> (bool, bool) {
+    let ask = |account: &str| {
+        let body = format!("{{\"account\":\"{account}\"}}");
+        let mut s = TcpStream::connect(addr).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let len = body.len();
+        s.write_all(
+            format!("POST /v0/challenge HTTP/1.1\r\nHost: x\r\nContent-Length: {len}\r\n\r\n{body}").as_bytes(),
+        )
+        .unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).unwrap();
+        let ok = out.starts_with("HTTP/1.1 200 ");
+        assert!(
+            ok || out.starts_with("HTTP/1.1 403 ") && out.contains("not_allowed"),
+            "{out}"
+        );
+        ok
+    };
+    let password = rootpass::account::generate(&mut rootcard::testing::TestRandom::new(b"rootpassd-kinds"));
+    let rootcard = rootcard::id::account_id(&rootcard::json::Map::new());
+    (ask(&password), ask(&rootcard))
+}
+
+/// [SRV-20]: both kinds are on by default, each has its switch, and `1` (what turned password identities on before) keeps
+/// its meaning.
+#[test]
+fn kinds_of_identity_have_switches() {
+    for (env, expected) in [
+        (&[][..], (true, true)),
+        (&[(PASSWORD, "1"), (ROOTCARD, "1")][..], (true, true)),
+        (&[(PASSWORD, "0")][..], (false, true)),
+        (&[(ROOTCARD, "0")][..], (true, false)),
+    ] {
+        let (_daemon, addr) = start_with(env);
+        assert_eq!(served(&addr), expected, "{env:?}");
+    }
+}
+
+/// [SRV-20]: a server that would serve nobody, and a value that is neither `1` nor `0`, stop the start with a message
+/// that names the variable.
+#[test]
+fn bad_switches_stop_the_start() {
+    for env in [
+        &[(PASSWORD, "0"), (ROOTCARD, "0")][..],
+        &[(PASSWORD, "false")][..],
+        &[(ROOTCARD, "")][..],
+    ] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_rootpassd"))
+            .env("ROOTPASSD_LISTEN", "127.0.0.1:0")
+            .env_remove("ROOTPASSD_DATA")
+            .env_remove(PASSWORD)
+            .env_remove(ROOTCARD)
+            .envs(env.iter().copied())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let started = Instant::now();
+        let status = loop {
+            if let Some(s) = child.try_wait().unwrap() {
+                break s;
+            }
+            if started.elapsed() > Duration::from_secs(10) {
+                let _ = child.kill();
+                panic!("rootpassd started with {env:?}");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let mut err = String::new();
+        child.stderr.take().unwrap().read_to_string(&mut err).unwrap();
+        assert!(!status.success() && err.contains(env[0].0), "{env:?}: {err}");
+    }
 }

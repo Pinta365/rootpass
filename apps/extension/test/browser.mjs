@@ -263,7 +263,7 @@ try {
   }
 
   // A password identity (SPEC §3.1), in browsers of its own: no rootcard host is needed. The sync steps need a
-  // rootpassd that accepts password identities (ROOTPASSD_PASSWORD_ACCOUNTS=1) at ROOTPASS_TEST_PW_SERVER.
+  // rootpassd that accepts password identities (the default) at ROOTPASS_TEST_PW_SERVER.
   {
     const master = 'correct horse battery staple';
     const a = launch();
@@ -425,7 +425,7 @@ try {
 
     const pwServer = process.env.ROOTPASS_TEST_PW_SERVER;
     if (!pwServer) {
-      console.log('skip - password identity sync: set ROOTPASS_TEST_PW_SERVER to a rootpassd with ROOTPASSD_PASSWORD_ACCOUNTS=1');
+      console.log('skip - password identity sync: set ROOTPASS_TEST_PW_SERVER to a rootpassd that accepts them (the default)');
     } else {
       // [SRV-21]: the first device creates the identity at the server with its own key, without a password.
       await a.evaluate(tabA, `(() => { const f = document.getElementById('connect'); f.elements.url.value = ${JSON.stringify(pwServer)}; f.requestSubmit(); })()`);
@@ -726,7 +726,7 @@ try {
       // [CLI-14]: move to another server. Each browser moves by itself; the last one deletes everything on the old one.
       const pwServer2 = process.env.ROOTPASS_TEST_PW_SERVER2;
       if (!pwServer2) {
-        console.log('skip - move to another server: set ROOTPASS_TEST_PW_SERVER2 to a second rootpassd with ROOTPASSD_PASSWORD_ACCOUNTS=1');
+        console.log('skip - move to another server: set ROOTPASS_TEST_PW_SERVER2 to a second rootpassd');
       } else {
         await sleep((61 - (Math.floor(Date.now() / 1000) % 60)) * 1000); // a fresh sign-in window ([SRV-10])
         const move = async (br, tab, url, last) => {
