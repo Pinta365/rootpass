@@ -1579,7 +1579,10 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
                     TextButton(onClick = { wantSync = true; forget = false; sure = false; password = "" }) { Text("Cancel") }
                 }
             } else if (wantSync) {
-                Field("Sync server", url, { url = it }, keyboard = KeyboardType.Uri, placeholder = "https://", hint = "The address of the server you choose: your own, or one you trust to stay up")
+                Field(
+                    "Sync server", url, { url = it }, keyboard = KeyboardType.Uri, placeholder = "https://",
+                    hint = "Your own server, or one you choose", last = !needPassword,
+                )
                 // A known device only signs in. The rootcard password is asked for when the server has to register it;
                 // a password identity registers with this phone's own key ([SRV-21]).
                 if (needPassword) {
