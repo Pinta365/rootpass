@@ -454,6 +454,8 @@ try {
         check('the first unlock sends the new store', /uploaded/.test(sent ?? ''), sent);
         const ka = await n.evaluate(tabN, "import('./db.js').then((d) => d.get('meta', 'kitauth')).then((k) => k.sent)");
         check('the server has the kit auth key', ka === new URL(pwServer).origin, String(ka));
+        // These sign-ins count against the address ([SRV-10]): a fresh window for the steps that follow.
+        await sleep((61 - (Math.floor(Date.now() / 1000) % 60)) * 1000);
       }
 
       // [ENR-3], [PW-5], [SRV-22]: a second browser joins with the account id and the master password.
@@ -1043,6 +1045,7 @@ try {
         const tabD = await d.page(`chrome-extension://${idD}/src/setup.html`);
         await d.authenticator(tabD);
         // [CLI-13]: a second new rootpass beside the one the server holds is refused before a kit is shown.
+        await sleep((61 - (Math.floor(Date.now() / 1000) % 60)) * 1000); // a fresh sign-in window ([SRV-10])
         await d.evaluate(tabD, `(() => { const f = document.getElementById('signin');
           f.base.value = ${JSON.stringify(host)}; f.handle.value = ${JSON.stringify(handle)};
           f.password.value = ${JSON.stringify(password)}; f.querySelector('input[value=sync]').click();
