@@ -745,12 +745,15 @@ THREAT_MODEL.md AR-P2.
   the other signed server messages. It is bound to one head (its `rev`), so it cannot be replayed after a write, and
   replaying it needs a session of the identity at a server that holds that very head; it is kept as it is (review S8).
 - **[SRV-10]** The server rate limits the sign-in endpoints (challenges, registrations, sign-ins, the mailbox without a
-  session, forgetting) per client address. It charges no identity for a request that proves nothing, such as a
-  challenge, a failed sign-in or a mailbox without a session, so that whoever knows an account id cannot stop that
-  identity's sign-ins. Behind the operator's own proxy the client address is the last element of `X-Forwarded-For`, the
-  one that proxy added. The server enforces quotas per identity
-  on stores and on bytes of heads and records, set by the operator (by default 16 stores and 64 MiB) → 507 `quota`,
-  and never logs request bodies. It keeps no replaced head and no dropped record ([SRV-7], §17 question 5).
+  session, forgetting) per client address, counting the addresses of an IPv6 /64 as one, and more strictly new password
+  identities ([SRV-21]) per client address (by default 10 an hour). It charges no identity for a request that proves
+  nothing, such as a challenge, a failed sign-in or a mailbox without a session, so that whoever knows an account id
+  cannot stop that identity's sign-ins. Behind the operator's own proxy the client address is the last element of
+  `X-Forwarded-For`, the one that proxy added. The server enforces quotas per identity on stores and on bytes of heads
+  and records, set by the operator (by default 16 stores and 64 MiB) → 507 `quota`, and MAY limit the identities and the
+  bytes it holds in all: at such a limit it refuses new identities, and at the limit of bytes also new stores → 507
+  `quota`, but neither a sign-in nor a new head of a store it holds, and never logs request bodies. It keeps no replaced
+  head and no dropped record ([SRV-7], §17 question 5).
 
 ### 11.4 HTTP binding
 
@@ -1034,6 +1037,13 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   every other device its store lists ([SRV-22], `by` = `approver`), so that those devices only have to turn sync
   on. A device that holds the kit `auth` key ([KIT-5]) sets it again after a server refused its sign-in, because
   that server may have forgotten the identity.
+
+  **At setup:** the setup of an identity's first device asks the same choice, with *Only on this device* chosen until
+  the user picks Sync and gives an address. With Sync, the device registers before the kit is shown ([KIT-2]), with
+  the rootcard session or the new password identity's own key, so that a refusal ends the setup while nothing exists;
+  the store is uploaded at the first sync. Where the server already holds a store of the identity, or in `direct`
+  mode another device, the client removes its registration ([SRV-23]), creates nothing and tells the user to add the
+  device instead: a second first store would share nothing with the one in use.
 
   **Turning sync off** asks which of two things the user means, and does nothing before the answer:
   - *Keep it for my other devices:* the device stops syncing and changes nothing at the server; its registration

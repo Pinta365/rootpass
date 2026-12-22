@@ -46,6 +46,13 @@ pub struct Identity {
     pub seen: BTreeMap<[u8; 16], i64>,
 }
 
+impl Identity {
+    /// The bytes its stores take ([`StoredStore::bytes`]).
+    pub fn bytes(&self) -> usize {
+        self.stores.values().map(StoredStore::bytes).sum()
+    }
+}
+
 /// The sync mode of an identity ([SRV-16]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Mode {

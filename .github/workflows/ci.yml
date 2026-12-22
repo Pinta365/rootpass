@@ -215,6 +215,11 @@ jobs:
         env:
           ROOTPASS_VERSION_CODE: ${{ github.run_number }}
         run: ./gradlew testDebugUnitTest lintDebug assembleDebug
+      - name: The licenses of every library in the release app are known (#135)
+        working-directory: apps/android
+        run: |
+          ./gradlew -q :app:dependencies --configuration releaseRuntimeClasspath > "$RUNNER_TEMP/deps.txt"
+          python3 ../../scripts/licenses.py --gradle "$RUNNER_TEMP/deps.txt"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rootpass-android-debug
