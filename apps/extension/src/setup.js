@@ -9,6 +9,7 @@ import { SyncError, server } from './sync.js';
 import { peers } from './peer.js';
 import { S1_ERRORS, kitSheet } from './s1.js';
 import { canonicalString } from './vendor/rootcard/src/index.js';
+import { recover, recoveredText } from './recover.js';
 import { qrMatrix, qrSvg } from './qr.js';
 
 const $ = (id) => document.getElementById(id);
@@ -212,57 +213,6 @@ async function adopt(core, device, account, copies) {
   return joined;
 }
 
-/**
- * Recover with the kit ([UNL-4]): open every store of `copies` (from the server or an export file, [EXP-1]) with
- * `K ‖ R` ([KIT-3]), enroll this device in it ([ENR-4]) and, with a server, upload the new head. A store this kit does
- * not open (it has no kit, or another kit) is left out and counted. Returns `{ n, other }`: stores recovered, left out.
- */
-async function recover(core, api, copies, device, account, label, kit, r) {
-  let n = 0;
-  let other = 0;
-  for (const copy of copies) {
-    const head = canonicalString(copy.head);
-    const sid = copy.head.store;
-    core.verifyHead(head, '', canonicalString(copy.epochs), account, unb64(sid)); // first contact ([HED-2])
-    let store;
-    try {
-      store = core.Store.openWithKit(head, kit, r, account);
-    } catch (e) {
-      // A store without a kit, or with another kit ([KIT-4]).
-      if (e.message === 'not_enrolled' || e.message === 'unlock_failed') {
-        other++;
-        continue;
-      }
-      throw e;
-    }
-    const listed = JSON.parse(store.body()).items;
-    const records = new Map();
-    for (const rec of copy.records) {
-      if (!listed[rec.id]) continue;
-      const c = canonicalString(rec);
-      store.read(c); // [HED-11]
-      records.set(rec.id, c);
-    }
-    if (records.size !== Object.keys(listed).length) throw new Error('The copy is incomplete.');
-    // Enroll this device as after an approval, without an approver ([ENR-4]: `by` empty after a kit unlock).
-    const t = core.enrollmentCode(random);
-    store.addDevice(t, device.enrollmentRequest(t, account, label, false, random), new Uint8Array(), now(), random);
-    t.fill(0);
-    const next = store.commit(random);
-    if (api) {
-      await api.call('PUT', `/stores/${sid}`, { head: JSON.parse(next), present: Object.keys(listed), records: [] });
-      await db.put('meta', `base:${sid}`, next);
-    }
-    store.free();
-    for (const [id, c] of records) await db.put('records', `${sid}/${id}`, c);
-    await db.put('heads', sid, next);
-    await db.put('epochs', sid, JSON.parse(core.chainEpochs(next, JSON.stringify(copy.epochs)))); // [ROT-5]
-    await db.put('meta', `dirty:${sid}`, {});
-    n++;
-  }
-  return { n, other };
-}
-
 /** Show a new kit and create the first store once the user confirms it ([KIT-2]). */
 function showKit(core, { account, kit, kitBox, device, label, text, check }) {
   // Groups are numbered as the kit is written, `RP1` being group 1, so the two asked are never the prefix.
@@ -357,13 +307,11 @@ async function setUpWithPassword(core, form, f) {
         }
       }
       status('Recovering your stores…');
-      const { n, other } = await recover(core, api, copies, device, account, meta.label, kit, r);
+      const done = await recover(core, api, copies, { device, account, label: meta.label, kit, r }, random);
       form.kit.value = '';
       await api?.logout();
       device.free();
-      if (n === 0) throw new Error('No store in that copy opens with this kit and master password.');
-      const rest = other ? ` ${other} other store${other === 1 ? ' does' : 's do'} not open with this kit.` : '';
-      finished(`Recovered ${n} store${n === 1 ? '' : 's'}.${rest} Open rootpass and remove the lost devices under Settings → Devices.`);
+      finished(recoveredText(done, 'this kit and master password'));
       return;
     }
 
@@ -465,13 +413,11 @@ $('signin').addEventListener('submit', async (ev) => {
       await session.close(); // [RC-7]
       session = undefined;
       status('Recovering your stores…');
-      const { n, other } = await recover(core, api, copies, device, meta.account, meta.label, kit, r);
+      const done = await recover(core, api, copies, { device, account: meta.account, label: meta.label, kit, r }, random);
       ev.target.kit.value = '';
       await api?.logout();
       device.free();
-      if (n === 0) throw new Error('No store in that copy opens with this kit.');
-      const rest = other ? ` ${other} other store${other === 1 ? ' does' : 's do'} not open with this kit.` : '';
-      finished(`Recovered ${n} store${n === 1 ? '' : 's'}.${rest} Open rootpass and remove the lost devices under Settings → Devices.`);
+      finished(recoveredText(done, 'this kit'));
       return;
     }
 
