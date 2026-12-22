@@ -27,8 +27,9 @@
       <label><input name="where" type="radio" value="local" checked> Only on this device
         <span class="sub">(you can turn on sync later, under Settings)</span></label>
       <label><input name="where" type="radio" value="sync"> Sync with a server
-        <span class="sub">(to use them on several devices; the server gets an encrypted copy it cannot open)</span></label>
+        <span class="sub">(for several devices; it only gets an encrypted copy)</span></label>
     </fieldset>
+    <label id="server-row" hidden>Sync server<span id="server-hint"> (the one your other devices use)</span> <input name="server" type="url" placeholder="https://"></label>
     <div id="s1-rootcard" hidden>
       <p>Sign in with your rootcard identity. The password is used here only, to read rootpass's half of the key
         from your rootcard vault.</p>
@@ -47,7 +48,6 @@
     </div>
     <label id="kit-row" hidden>Emergency kit <input name="kit" autocomplete="off" spellcheck="false" placeholder="RP1-…"></label>
     <label id="file-row" hidden>Export file (instead of the server) <input name="file" type="file" accept=".json,application/json"></label>
-    <label id="server-row" hidden>Sync server<span id="server-hint"> (the one your other devices use)</span> <input name="server" type="url" placeholder="https://"></label>
     <label>Name of this device <input name="label" required value="Browser"></label>
     <label><input name="strict" type="checkbox"> Strict mode: ask for the <span id="strict-name">rootcard password</span> at every unlock</label>
     <button>Continue</button>
