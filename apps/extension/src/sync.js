@@ -463,7 +463,8 @@ function listedRecords(store, sent, held) {
  */
 export async function syncStore(api, ctx) {
   const { core, device, account, storeId } = ctx;
-  let { store, records } = ctx;
+  const { store } = ctx;
+  let { records } = ctx;
   const sid = unb64(storeId);
   const path = `/stores/${storeId}`;
   for (let attempt = 0; attempt < 4; attempt++) {
@@ -474,8 +475,8 @@ export async function syncStore(api, ctx) {
     } catch (e) {
       if (e.code !== 'not_found') throw e;
     }
-    const push = async (head, recs, have) => {
-      const body = JSON.parse(store.body()).items;
+    const push = async (head, recs, have, from = store) => {
+      const body = JSON.parse(from.body()).items;
       const present = Object.keys(body);
       // A record the server lacks, or holds at another revision or epoch (a rotation re-encrypts at the same rev).
       if (present.some((id) => !recs.has(id))) throw new SyncError('incomplete');
@@ -650,17 +651,23 @@ export async function syncStore(api, ctx) {
       for (const [id, r] of rotated) recs.set(id, r);
       head = fresh.commit(random);
     }
-    store.free();
-    store = fresh;
-    records = recs;
-    if (head !== remoteHead && (await push(head, recs, remoteRevs)) !== true) {
-      // Someone wrote in between: keep the rebased state locally and go again.
-      const kept = await knownEpochs(core, storeId, head, remote.epochs);
-      await keep(storeId, recs, head, { base: remoteHead, epochs: kept });
+    // The open store is given up only once the server has the result: a refused upload (`quota`, [SRV-10]) or one that
+    // got no answer leaves the store and what is saved as they were, and the next sync merges again.
+    let taken = true;
+    try {
+      if (head !== remoteHead) taken = (await push(head, recs, remoteRevs, fresh)) === true;
+      if (taken) await agreed(core, storeId, head, remote.epochs, recs);
+    } catch (e) {
+      fresh.free();
+      throw e;
+    }
+    if (!taken) {
+      // Someone wrote in between: go again from their head.
+      fresh.free();
       continue;
     }
-    await agreed(core, storeId, head, remote.epochs, recs);
-    return { store, opener, records, outcome: 'merged' };
+    store.free();
+    return { store: fresh, opener, records: recs, outcome: 'merged' };
   }
   throw new SyncError('busy');
 }

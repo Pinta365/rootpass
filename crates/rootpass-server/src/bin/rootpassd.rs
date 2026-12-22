@@ -16,7 +16,9 @@
 //! - `ROOTPASSD_MAX_STORES`, `ROOTPASSD_MAX_MIB`: the quotas per identity, stores and MiB of heads and records
 //!   (default 16 and 64) ([SRV-10])
 //! - `ROOTPASSD_MAX_IDENTITIES`, `ROOTPASSD_MAX_TOTAL_MIB`: limits for the whole server (default none). At the first, new
-//!   identities are refused; at the second, new identities and new stores, while the stores it holds go on syncing
+//!   identities are refused; at the second, everything that would take more room, while reading, deleting and changes that
+//!   take no more go on. Any limit can be raised or lowered with a restart: nothing held is lost, and clients that were
+//!   refused upload what they kept at their next sync. A refusal is logged with the setting that caused it
 //! - `ROOTPASSD_RATE_LIMIT`: sign-in requests per client address (IPv6: per /64) and minute (default 30) ([SRV-10]); a test server
 //!   that many tests reach from one address sets it higher
 //! - `ROOTPASSD_TRUST_PROXY=1`: take the client address from `X-Forwarded-For`, its last element, the one your proxy
@@ -25,7 +27,7 @@
 //! Request bodies are never logged ([SRV-10]).
 
 use rootpass_server::http::{Request, Response, route};
-use rootpass_server::{Config, MAX_BODY, Server, State};
+use rootpass_server::{Config, Limit, MAX_BODY, Server, State};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -339,6 +341,8 @@ fn main() {
     let mut server = Server::new(config, state);
     let listener = TcpListener::bind(&listen).unwrap_or_else(|e| fail(&format!("cannot listen on {listen}: {e}")));
     eprintln!("rootpassd at {origin} (listening on {listen})");
+    eprintln!("rootpassd: holds {}", usage(&server));
+    let mut logged = None;
     let (jobs, queue) = mpsc::channel::<Job>();
     let active = Arc::new(AtomicUsize::new(0));
     std::thread::spawn(move || {
@@ -372,8 +376,43 @@ fn main() {
         if !res.changed {
             server.take_touched();
         }
+        if let Some(limit) = server.take_refused()
+            && logged.is_none_or(|t| now - t >= REFUSED_LOG_SECONDS)
+        {
+            logged = Some(now);
+            eprintln!(
+                "rootpassd: refused a request over {}; holds {}",
+                setting(limit),
+                usage(&server)
+            );
+        }
         let _ = reply.send(res);
     }
+}
+
+/// Seconds between two log lines about a limit, so that whoever keeps meeting one does not fill the log.
+const REFUSED_LOG_SECONDS: i64 = 60;
+
+/// The setting that raises a limit.
+fn setting(limit: Limit) -> &'static str {
+    match limit {
+        Limit::Stores => "ROOTPASSD_MAX_STORES",
+        Limit::Bytes => "ROOTPASSD_MAX_MIB",
+        Limit::Identities => "ROOTPASSD_MAX_IDENTITIES",
+        Limit::TotalBytes => "ROOTPASSD_MAX_TOTAL_MIB",
+    }
+}
+
+/// How much the server holds of what its limits count; no identity is named.
+fn usage(server: &Server) -> String {
+    let of = |max: Option<usize>| max.map(|n| format!(" of {n}")).unwrap_or_default();
+    format!(
+        "{}{} identities and {}{} MiB",
+        server.state.identities.len(),
+        of(server.config.max_identities),
+        server.held().div_ceil(1024 * 1024),
+        of(server.config.max_total_bytes.map(|n| n / (1024 * 1024)))
+    )
 }
 
 /// A request for the thread that owns the state, and where its answer goes.

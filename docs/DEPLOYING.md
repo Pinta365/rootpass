@@ -35,10 +35,10 @@ Environment=ROOTPASSD_TRUST_PROXY=1
 # Quotas per identity ([SRV-10]); these are the defaults.
 #Environment=ROOTPASSD_MAX_STORES=16
 #Environment=ROOTPASSD_MAX_MIB=64
-# Limits for the whole server ([SRV-10]), none by default. At the first, new identities are refused; at the second, new
-# identities and new stores, while the stores the server holds go on syncing. Set both on a server open to anyone.
+# Limits for the whole server ([SRV-25]), none by default. At the first, new identities are refused; at the second,
+# whatever takes more room. Set both on a server open to anyone (see Limits below).
 #Environment=ROOTPASSD_MAX_IDENTITIES=500
-#Environment=ROOTPASSD_MAX_TOTAL_MIB=2048
+#Environment=ROOTPASSD_MAX_TOTAL_MIB=256
 # Sign-in requests per client address (IPv6: per /64 network) and minute ([SRV-10]); the default. An
 # address can make a third as many password identities an hour (10).
 #Environment=ROOTPASSD_RATE_LIMIT=30
@@ -80,9 +80,27 @@ are now on by default, so set it to `0` before the upgrade to keep them off. `1`
 used to mean off, is now refused.
 
 **A server open to anyone** (with password identities on, as by default, anybody can make identities): set both limits
-for the whole server above. rootpassd holds everything in memory as well as on disk, so keep `ROOTPASSD_MAX_TOTAL_MIB`
-well below the machine's memory. Stores it already holds may grow past it, up to each identity's quota, so set an alarm on the disk and
-the process's memory too. Take the backup somewhere else than the same disk, and try a restore.
+for the whole server above. Set an alarm on the disk and the process's memory too. Take the backup somewhere else than the same disk, and try a restore.
+
+**Limits** ([SRV-10], [SRV-25]). `ROOTPASSD_MAX_TOTAL_MIB` is a hard limit: at it the server refuses new identities, new
+stores and changes that make a store larger, for everyone, while reading, deleting, edits that keep an item's size and
+revoking devices go on. rootpassd holds everything in memory as well as on disk. Measured at start, it takes 1 to 1.7
+times what the limit counts, and requests come on top (#148), so keep the limit at about a quarter of the memory the process
+may use: 128 for 512 MB. An identity takes at least 16 KiB and each store at least another 16 KiB of it.
+
+When users say that sync reports a full server:
+
+1. Look in the log. rootpassd writes what it holds at start, and at a refusal (at most once a minute) the setting that
+   caused it: `refused a request over ROOTPASSD_MAX_MIB; holds 12 of 1000 identities and 40 of 128 MiB`.
+2. Raise that setting (for `ROOTPASSD_MAX_TOTAL_MIB`, the memory limit with it) and restart. Nothing held is lost.
+3. The clients kept their changes and upload them at their next sync: at an unlock, after an edit or with *Sync now*.
+
+Limits can be lowered the same way, also below what is held: nothing is deleted, and what is over the limit can still be
+read, edited and made smaller. There is no limit for a single identity: raise `ROOTPASSD_MAX_MIB` for everyone, since
+`ROOTPASSD_MAX_TOTAL_MIB` still bounds the whole.
+
+**Upgrading from 0.6.2 or earlier with `ROOTPASSD_MAX_TOTAL_MIB` set:** until then it stopped only new identities and new
+stores, and logs and the 16 KiB steps were not counted. Check after the start that the log shows room left.
 
 ## TLS proxy (Caddy)
 
