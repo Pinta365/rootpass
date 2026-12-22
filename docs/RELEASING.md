@@ -5,7 +5,8 @@ pre-releases marked as unreviewed are published; `v0.0.2` is the first, and also
 code); the first real release of each must be a higher version.
 
 1. **Prepare (agent):** write `docs/releases/vX.Y.Z.md`, bump `version` in the root `Cargo.toml` and the `rootpass` dependency of `rootpass-server`,
-   bump `packages/rootpass/package.json`, update `Cargo.lock`, refresh the Public Suffix List
+   bump `packages/rootpass/package.json`, `version` in `apps/extension/manifest.json` and `versionName` in
+   `apps/android/app/build.gradle.kts`, update `Cargo.lock`, refresh the Public Suffix List
    (`scripts/update-psl.py`, [ITM-4]) and review its diff, record changes, run every command
    in AGENTS.md, and commit.
 2. **Tag (owner):** push the tag `vX.Y.Z` from the remote crossbox. The tag must equal the workspace version.
