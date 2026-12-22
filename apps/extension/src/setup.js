@@ -252,6 +252,8 @@ function showKit(core, { account, kit, kitBox, device, label, text, check }) {
   }, { once: false });
 }
 
+const confirmPasskey = () => status('Passkey created. Confirm with it once more, so that rootpass can read this device\'s key from it…');
+
 /**
  * Set up with a master password instead of rootcard (SPEC §3.1). A new identity confirms the password first
  * ([PW-3]); joining and recovering need the identity's account id ([PW-1]). Nothing that depends on the password
@@ -272,7 +274,7 @@ async function setUpWithPassword(core, form, f) {
     form.master.value = '';
     form.confirm.value = '';
     status('Creating this device\'s passkey…');
-    const { device, meta } = await setUpDevice({ account, r, label, strict: f.get('strict') });
+    const { device, meta } = await setUpDevice({ account, r, label, strict: f.get('strict'), onConfirm: confirmPasskey });
     await db.put('meta', 'identity', { account });
     await db.put('meta', 'rootcard', { at: now() }); // when the master password was last typed ([UNL-3])
 
@@ -379,7 +381,7 @@ $('signin').addEventListener('submit', async (ev) => {
       r = core.seedFromValue(JSON.stringify(value)); // [RC-1]
     }
     status('Creating this device\'s passkey…');
-    const { device, meta } = await setUpDevice({ account: session.account, r, label: f.get('label'), strict: f.get('strict') });
+    const { device, meta } = await setUpDevice({ account: session.account, r, label: f.get('label'), strict: f.get('strict'), onConfirm: confirmPasskey });
     await db.put('meta', 'identity', { account: session.account, handle: f.get('handle'), home: session.home });
     // [RC-6]: the rootcard log and instance this device was confirmed in, with the password just entered.
     await db.put('meta', 'rootcard', { events: session.log(), instance: session.instance(), at: now() });

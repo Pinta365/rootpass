@@ -105,7 +105,7 @@ try {
     await sleep(250);
     out = await evaluate(prf, "document.getElementById('out').textContent");
   }
-  check('WebAuthn PRF from an extension page', out.includes('RESULT: PRF works'), out.trim().split('\n').pop());
+  check('WebAuthn PRF from an extension page', out.includes('RESULT: PRF works'), out.trim().split('\n').slice(1).join('; '));
 
   // The page functions that fill and read forms ([CLI-5], [CLI-10], [CLI-11], [TOT-2]), on pages served from
   // 127.0.0.1. Two ports are two origins of one site, so every frame stays in the page's process. Each function runs

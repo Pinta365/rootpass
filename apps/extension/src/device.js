@@ -15,25 +15,37 @@ async function cacheCipherKey(core, d, account, id) {
   return key;
 }
 
+const credentialOf = (meta) => ({ id: unb64(meta.credentialId), transports: meta.transports });
+
 /**
  * Set up this device for `account` with the rootcard half `r`: a passkey with PRF, the device keys, and the cached R
- * (unless strict). Returns `{ device, meta }`; the caller frees `device`.
+ * (unless strict). `onConfirm` is called before the passkey is asked for once more, which happens when it gave no PRF
+ * output at creation. Returns `{ device, meta }`; the caller frees `device`.
  */
-export async function setUpDevice({ account, r, label, strict }) {
+export async function setUpDevice({ account, r, label, strict, onConfirm }) {
   const core = await loadCore();
-  const credentialId = await createDeviceCredential(`rootpass ${label}`);
+  let id = crypto.getRandomValues(new Uint8Array(16));
+  const credential = await createDeviceCredential(`rootpass ${label}`, core.prfInput(account, id));
+  let { d } = credential;
   for (let attempt = 0; attempt < 8; attempt++) {
-    const id = crypto.getRandomValues(new Uint8Array(16));
-    const d = await deviceHalf(credentialId, core.prfInput(account, id));
+    if (!d) {
+      onConfirm?.();
+      const half = await deviceHalf(credential, core.prfInput(account, id));
+      d = half.d;
+      credential.transports ??= half.transports;
+    }
     let device;
     try {
       device = core.Device.derive(r, d, account, id);
     } catch (e) {
       d.fill(0);
-      if (e.message === 'bad_key') continue; // [DEV-5]: an unusable auth seed, draw a new id
-      throw e;
+      if (e.message !== 'bad_key') throw e;
+      id = crypto.getRandomValues(new Uint8Array(16)); // [DEV-5]: an unusable auth seed, draw a new id
+      d = undefined;
+      continue;
     }
-    const meta = { account, id: b64(id), credentialId: b64(credentialId), label, strict: !!strict };
+    const meta = { account, id: b64(id), credentialId: b64(credential.id), label, strict: !!strict };
+    if (credential.transports) meta.transports = credential.transports;
     // [RC-4]: the pin of a rootcard identity's R. A password identity stores none: it would test guesses ([PW-4]).
     if (core.accountSource(account) === 'rootcard') meta.pin = b64(core.seedPin(r));
     if (!strict) {
@@ -66,9 +78,15 @@ export async function unlockDevice(readR, { forceR = false, keep } = {}) {
   const meta = await db.get('meta', 'device');
   if (!meta) throw new Error('not_set_up');
   const id = unb64(meta.id);
-  const d = await deviceHalf(unb64(meta.credentialId), core.prfInput(meta.account, id));
+  const { d, transports } = await deviceHalf(credentialOf(meta), core.prfInput(meta.account, id));
   let r;
   try {
+    if (!meta.transports && transports) {
+      // A device set up before the transports were kept: remember them for the next unlock.
+      meta.transports = transports;
+      const stored = await db.get('meta', 'device');
+      if (stored?.credentialId === meta.credentialId) await db.put('meta', 'device', { ...stored, transports });
+    }
     const key = await cacheCipherKey(core, d, meta.account, id);
     const cached = async () => new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(meta.cache.iv) }, key, unb64(meta.cache.ct)));
     let restore;
@@ -116,7 +134,7 @@ export async function unlockDevice(readR, { forceR = false, keep } = {}) {
       let xid = meta.id;
       if (change && same(core, x, change.old)) xid = change.oldId ?? meta.id;
       else if (change && same(core, x, change.new)) xid = change.newId ?? meta.id;
-      const xd = xid === meta.id ? d : await deviceHalf(unb64(meta.credentialId), core.prfInput(meta.account, unb64(xid)));
+      const xd = xid === meta.id ? d : (await deviceHalf(credentialOf(meta), core.prfInput(meta.account, unb64(xid)))).d;
       try {
         return core.Device.derive(x, xd, meta.account, unb64(xid));
       } finally {
@@ -195,7 +213,7 @@ export async function sealCache(key, r) {
  */
 export async function keysFor(core, meta, r, keep) {
   const attempt = async (id) => {
-    const d = await deviceHalf(unb64(meta.credentialId), core.prfInput(meta.account, id));
+    const { d } = await deviceHalf(credentialOf(meta), core.prfInput(meta.account, id));
     try {
       const device = core.Device.derive(r, d, meta.account, id);
       keep?.(r, d);
