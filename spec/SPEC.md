@@ -917,7 +917,8 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
 - **[CLI-2]** A client never loads code from a server at run time. The extension's pages are its own; the rootcard
   password, the master password and the kit code are typed only there, never into a web page or a content script.
 - **[CLI-3]** Keys are kept only in memory and only while a store is unlocked; WebCrypto keys are imported
-  non-extractable. The client locks after an idle time and when the screen locks, and erases `VK` and derived keys.
+  non-extractable. The client locks after an idle time and when the screen locks, and erases `VK` and derived keys. A lock also
+  takes a kit code and a pending enrollment from the page, and one that comes during an unlock stops it.
   The extension's unlocked state lives in its own extension documents, never in the service worker: the vault page,
   and an offscreen document (the keeper) that the vault page hands `R` and `D` at unlock so that autofill works after
   the page closes. The keeper derives the device keys, erases the halves it received, answers only the extension's own
@@ -946,7 +947,8 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   changed on one side only takes that change; an item changed on both sides keeps the version with the later
   `modified` (the server's on a tie) and saves the other version as a new item, a **conflict copy** marked as such
   (docs/ITEMS.md [FLD-6]) and shown with a visible mark, so no edit is lost; an edit on one side wins over a delete on
-  the other. Store-level changes made since the agreed head are re-applied the same way: a device approved on this
+  the other. An edit made while a sync runs waits for it, or the sync for the edit, so neither replaces the other's
+  result. Store-level changes made since the agreed head are re-applied the same way: a device approved on this
   device is carried over with its keys, label, approver and time; a folder added, renamed or removed here takes
   effect where the server's side left that folder as it was (the server's version wins when both changed it); a
   revocation or a new kit made here is made again on top, and so is a new store key ([ROT-3]) unless the server's side
@@ -1015,7 +1017,8 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   key) is another extension: it cannot use the passkey or the storage of the first and is enrolled as a new device.
 - **[CLI-13]** **Sync settings.** Every client offers the same choice, in these words or their translation, and
   nothing else decides whether or where a device syncs:
-  1. **Only on this device**, or **Sync** with the address of one sync server.
+  1. **Only on this device**, or **Sync** with the address of one sync server. The user gives the address: a client
+     presets none.
   2. Under Sync, a checkbox **Keep an encrypted copy of the stores on the server**: on is the mode `copy`, off is
      `direct` ([SRV-16]). The mode belongs to the identity, so the client says that the checkbox applies to every
      device, shows the mode the server reports, and before it clears the checkbox it syncs, checks that the server's
@@ -1176,7 +1179,8 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   | Server challenge lifetime | 60 s |
   | Import file | 64 MiB |
   | A response a client reads from the server or the home | 64 MiB → `too_large` |
-| A breach-check range response ([BRE-2]) | 2 MiB → `too_large` |
+  | A server or home that sends nothing | 30 s, then the call fails |
+  | A breach-check range response ([BRE-2]) | 2 MiB → `too_large` |
 
 ---
 

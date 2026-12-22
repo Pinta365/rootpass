@@ -689,6 +689,9 @@ test('[CLI-15] 1, [SRV-4]: a removal in a store refused over its quota reaches t
   await finishRevocations(api, ctx.storeId, auth, { keepMarks: true });
   assert.deepEqual(removed, [`/devices/${phoneId}/remove`]);
   assert.deepEqual(await db.get('meta', `revoke:${ctx.storeId}`), [phoneId], 'kept until the rotation is uploaded');
+  // A device the store still lists (a rotation that did not land here yet) keeps its mark, so a later sync revokes it (#121).
+  await finishRevocations(api, ctx.storeId, auth, { listed: [phoneId] });
+  assert.deepEqual(await db.get('meta', `revoke:${ctx.storeId}`), [phoneId], 'kept while the store lists it');
   await finishRevocations(api, ctx.storeId, auth);
   assert.deepEqual(await db.get('meta', `revoke:${ctx.storeId}`), []);
 });

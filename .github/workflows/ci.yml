@@ -382,6 +382,8 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      # The run takes about 5 minutes. One that hangs is stopped after 15, with the log kept, instead of at the job's limit
+      # without one.
       - name: Instrumented tests (a screen-lock PIN first, so the Keystore key can require user verification)
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
@@ -406,7 +408,7 @@ jobs:
             adb reverse tcp:8799 tcp:8799
             adb reverse tcp:8798 tcp:8798
             adb reverse tcp:8797 tcp:8797
-            ./gradlew -Pe2e connectedE2eAndroidTest -Pandroid.testInstrumentationRunnerArguments.rootpassServer2=http://127.0.0.1:8798 -Pandroid.testInstrumentationRunnerArguments.rootcardFresh=http://127.0.0.1:8797/fresh -Pandroid.testInstrumentationRunnerArguments.rootcardHost=http://127.0.0.1:8787 -Pandroid.testInstrumentationRunnerArguments.rootpassServer=http://127.0.0.1:8799 "-Pandroid.testInstrumentationRunnerArguments.rootcardHandle=$E2E_HANDLE" "-Pandroid.testInstrumentationRunnerArguments.rootcardPassword=$E2E_PASSWORD" || { mkdir -p app/build/reports/androidTests && adb logcat -d -b crash -b main > app/build/reports/androidTests/logcat.txt; exit 1; }
+            timeout 900 ./gradlew -Pe2e connectedE2eAndroidTest -Pandroid.testInstrumentationRunnerArguments.rootpassServer2=http://127.0.0.1:8798 -Pandroid.testInstrumentationRunnerArguments.rootcardFresh=http://127.0.0.1:8797/fresh -Pandroid.testInstrumentationRunnerArguments.rootcardHost=http://127.0.0.1:8787 -Pandroid.testInstrumentationRunnerArguments.rootpassServer=http://127.0.0.1:8799 "-Pandroid.testInstrumentationRunnerArguments.rootcardHandle=$E2E_HANDLE" "-Pandroid.testInstrumentationRunnerArguments.rootcardPassword=$E2E_PASSWORD" || { mkdir -p app/build/reports/androidTests && timeout 60 adb logcat -d -b crash -b main > app/build/reports/androidTests/logcat.txt; exit 1; }
       - name: The test made a fresh rootcard instance ([RC-5]), so the write-back was not skipped
         run: cat "$RUNNER_TEMP/fresh.log" && grep -q '"POST /fresh HTTP/1.1" 200' "$RUNNER_TEMP/fresh.log"
       - name: Host logs

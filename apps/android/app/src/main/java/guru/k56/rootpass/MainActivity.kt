@@ -140,7 +140,7 @@ private fun SetupScreen(activity: MainActivity, done: () -> Unit) {
     var label by remember { mutableStateOf(android.os.Build.MODEL ?: "Phone") }
     var mode by remember { mutableStateOf(SetupMode.NEW) }
     var strict by remember { mutableStateOf(false) }
-    var server by remember { mutableStateOf(Vault.DEFAULT_SERVER) }
+    var server by remember { mutableStateOf("") }
     var kit by remember { mutableStateOf("") }
     var file by remember { mutableStateOf<ByteArray?>(null) }
     var status by remember { mutableStateOf("") }
@@ -284,7 +284,7 @@ private fun SetupScreen(activity: MainActivity, done: () -> Unit) {
                 if (more || mode != SetupMode.NEW) {
                     SectionCard("Options") {
                         Field("Name of this device", label, { label = it })
-                        if (mode != SetupMode.NEW) Field("Sync server", server, { server = it }, keyboard = KeyboardType.Uri)
+                        if (mode != SetupMode.NEW) Field("Sync server", server, { server = it }, keyboard = KeyboardType.Uri, placeholder = "https://", hint = "The one your other devices use")
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text("Strict mode")
@@ -307,7 +307,8 @@ private fun SetupScreen(activity: MainActivity, done: () -> Unit) {
                     enabled = password.isNotEmpty() && label.isNotBlank() &&
                         (if (master) (mode == SetupMode.NEW && confirm.isNotEmpty()) || (mode != SetupMode.NEW && accountId.isNotBlank())
                         else base.isNotBlank() && handle.isNotBlank()) &&
-                        (mode != SetupMode.RECOVER || kit.isNotBlank()) && (mode != SetupMode.JOIN || server.isNotBlank()),
+                        (mode != SetupMode.RECOVER || (kit.isNotBlank() && (file != null || server.isNotBlank()))) &&
+                        (mode != SetupMode.JOIN || server.isNotBlank()),
                     onClick = {
                         busy = true
                         error = ""
@@ -331,10 +332,20 @@ private fun SetupScreen(activity: MainActivity, done: () -> Unit) {
                         }
                     },
                 )
+                PrivacyLink(activity)
                 Spacer(Modifier.height(24.dp))
             }
         }
     }
+}
+
+/** The privacy policy, opened in the browser: the app itself loads no web page. */
+@Composable
+private fun PrivacyLink(activity: MainActivity) {
+    TextButton(onClick = {
+        // A phone without a browser has nothing to open it with.
+        runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://rootpass.56k.guru/privacy/"))) }
+    }, modifier = Modifier.fillMaxWidth()) { Text("Privacy policy") }
 }
 
 @Composable
@@ -1227,7 +1238,7 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
     var status by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     var cfg by remember { mutableStateOf(Vault.syncConfig()) }
-    var url by remember { mutableStateOf(cfg?.optString("url")?.ifEmpty { null } ?: Vault.DEFAULT_SERVER) }
+    var url by remember { mutableStateOf(cfg?.optString("url")?.ifEmpty { null } ?: "") }
     var password by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var pending by remember { mutableStateOf<Vault.Pending?>(null) }
@@ -1568,13 +1579,16 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
                     TextButton(onClick = { wantSync = true; forget = false; sure = false; password = "" }) { Text("Cancel") }
                 }
             } else if (wantSync) {
-                Field("Sync server", url, { url = it }, keyboard = KeyboardType.Uri)
+                Field(
+                    "Sync server", url, { url = it }, keyboard = KeyboardType.Uri, placeholder = "https://",
+                    hint = "Your own server, or one you choose", last = !needPassword,
+                )
                 // A known device only signs in. The rootcard password is asked for when the server has to register it;
                 // a password identity registers with this phone's own key ([SRV-21]).
                 if (needPassword) {
                     Field("rootcard password", password, { password = it }, secret = true, last = true, hint = "Proves to the server that this phone is yours")
                 }
-                Button(enabled = !busy && (!needPassword || password.isNotEmpty()), onClick = {
+                Button(enabled = !busy && url.isNotBlank() && (!needPassword || password.isNotEmpty()), onClick = {
                     val pw = password
                     password = ""
                     busy = true
@@ -1975,6 +1989,7 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
         }
 
         Spacer(Modifier.height(24.dp))
+        PrivacyLink(activity)
         Text("Rootpass ${BuildConfig.VERSION_NAME} · test build", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
     }

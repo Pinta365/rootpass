@@ -103,7 +103,7 @@ Legend: ✓ done · `#n` missing, tracked in that issue · n/a not relevant, wit
 
 | Feature | Rules | Extension | Android |
 |---|---|---|---|
-| Sync settings: Only on this device, or Sync with a server's address; turning sync on signs in with the device key and asks for the rootcard password only to register | [CLI-13], §11 | ✓ | ✓ |
+| Sync settings: Only on this device, or Sync with a server's address, which the user gives (none is preset); turning sync on signs in with the device key and asks for the rootcard password only to register | [CLI-13], §11 | ✓ | ✓ |
 | Turn sync off: keep the server for the other devices, or delete everything on the server after a confirmation | [CLI-13], [SRV-9] | ✓ | ✓ |
 | Move to another server, keeping the mode, with every store; the last device can delete everything on the old server unless it holds a store not added here | [CLI-14], [CLI-15] | ✓ | ✓ |
 | Sync now, and the last sync's state | [CLI-8] | ✓ | ✓ |
@@ -133,6 +133,7 @@ Legend: ✓ done · `#n` missing, tracked in that issue · n/a not relevant, wit
 |---|---|---|---|
 | Screenshots blocked, allowed for a moment under Advanced settings | [CLI-4] | n/a (a browser page cannot block them) | ✓ |
 | Light and dark look following the system | | ✓ | ✓ |
+| Link to the [privacy policy](https://rootpass.56k.guru/privacy/) at setup and in Settings | | ✓ | ✓ |
 
 ## Later
 

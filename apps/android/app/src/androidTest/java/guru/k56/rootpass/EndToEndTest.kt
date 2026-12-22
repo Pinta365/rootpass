@@ -206,10 +206,12 @@ class EndToEndTest {
         fromMenu("Settings")
         rule.onNodeWithText("Sync with a server").performScrollTo().performClick()
         field("Sync server").performScrollTo().performTextReplacement(server!!)
+        field("Sync server").performImeAction() // Done: closes the keyboard, which can cover the button (see unlockWithPassword)
         button("Turn on sync").performScrollTo().performClick()
         waitFor("Enter your rootcard password to register it", 60_000, substring = true)
         // The first "rootcard password" in Settings is the sync section's.
         rule.onAllNodes(hasSetTextAction() and hasText("rootcard password")).onFirst().performScrollTo().performTextReplacement(password)
+        rule.onAllNodes(hasSetTextAction() and hasText("rootcard password")).onFirst().performImeAction()
         button("Turn on sync").performScrollTo().performClick()
         waitFor("On.", 60_000, substring = true)
         rule.onNodeWithText("Sent your changes", substring = true).assertExistsOr("Uploaded this phone's copy")

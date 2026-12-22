@@ -24,7 +24,7 @@ function arrange() {
   const mode = el.mode.value;
   const password = el.s1.value === 'password';
   $('server-row').hidden = mode === 'new';
-  el.server.required = mode === 'join';
+  el.server.required = mode === 'join' || (mode === 'recover' && el.file.files.length === 0);
   $('kit-row').hidden = mode !== 'recover';
   $('file-row').hidden = mode !== 'recover';
   el.kit.required = mode === 'recover';
@@ -42,6 +42,7 @@ function arrange() {
   $('s1-fixed').hidden = mode !== 'new';
 }
 for (const r of document.querySelectorAll('input[name=mode], input[name=s1]')) r.addEventListener('change', arrange);
+$('signin').elements.file.addEventListener('change', arrange); // a chosen export file replaces the server
 arrange();
 
 // A name the user recognizes in the device list ("Chrome on Windows"), where the browser tells it.

@@ -324,9 +324,12 @@ class Sync(private val db: Kv) {
 
     /**
      * Tell the server to forget revoked devices once the rotation is uploaded ([SRV-4]). Each removal is signed by
-     * this device over a fresh challenge for the server at [origin] ([SRV-23]).
+     * this device over a fresh challenge for the server at [origin] ([SRV-23]). A device in [listed] (those the store
+     * still lists) was not rotated out yet: its mark stays, so that the next unlock or sync does it ([CLI-15] 4, #121).
      */
-    fun finishRevocations(api: StoreApi, storeId: String, device: Device, account: String, origin: String, keepMarks: Boolean = false) {
+    fun finishRevocations(
+        api: StoreApi, storeId: String, device: Device, account: String, origin: String, listed: Set<String>, keepMarks: Boolean = false,
+    ) {
         val key = "revoke:$storeId"
         val list = db.get("meta", key)?.let(::JSONArray) ?: JSONArray()
         for (i in 0 until list.length()) {
@@ -341,7 +344,7 @@ class Sync(private val db: Kv) {
         }
         // `keepMarks`: the store's rotation did not reach the server (refused over its quota), so the device is removed
         // at the server now, and the mark stays until the rotation is uploaded ([CLI-15] 1).
-        if (!keepMarks) db.put("meta", key, "[]")
+        if (!keepMarks) db.put("meta", key, JSONArray((0 until list.length()).map(list::getString).filter { it in listed }).toString())
     }
 
     /** Forget a pending new kit once a sync agreed on a head that holds it ([KIT-4]). */
