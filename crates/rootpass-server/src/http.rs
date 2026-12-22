@@ -18,8 +18,12 @@ pub struct Request {
     pub body: Vec<u8>,
 }
 
+/// The most `[`, `{` and `,` in a body ([SRV-26]). Parsed, a body of tiny values takes over 40 times its size; the
+/// largest store ([LIM-1]) has about 100 000 of them.
+pub const MAX_PARTS: usize = 500_000;
+
 /// An HTTP response.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Response {
     /// The status.
     pub status: u16,
@@ -60,6 +64,11 @@ fn answer(r: ApiResult<Value>, changes: bool) -> Response {
     }
 }
 
+/// The answer to a request refused before it is handled, such as one there is no memory for ([SRV-26]).
+pub fn refusal(status: u16, code: &'static str) -> Response {
+    answer(Err(ApiError::new(status, code)), false)
+}
+
 /// Whom a request counts against ([SRV-10]): the IPv4 address, or the /64 network of an IPv6 address, since one
 /// connection commonly has a whole /64 to choose addresses from. Anything else (from a proxy header) is cut to 64
 /// characters rather than kept whole as a key.
@@ -93,6 +102,9 @@ pub fn route(server: &mut Server, req: &Request, now: i64, random: Random) -> Re
     let parts: Vec<&str> = rest.split('/').collect();
     let body = || -> ApiResult<Value> {
         if req.body.len() > MAX_BODY {
+            return Err(ApiError::new(413, "too_large"));
+        }
+        if req.body.iter().filter(|b| matches!(b, b'[' | b'{' | b',')).count() > MAX_PARTS {
             return Err(ApiError::new(413, "too_large"));
         }
         Ok(parse_limited(&req.body, MAX_BODY)?)

@@ -1529,3 +1529,59 @@ fn password_change_replaces_auth() {
     assert_eq!(login(&mut t, &a), 401);
     assert_eq!(login(&mut t, &a2), 200);
 }
+
+/// [SRV-26]: signals and mailbox messages are bounded for the whole server, each on its own, and have room again once
+/// they expire.
+#[test]
+fn signals_and_mailboxes_are_bounded_in_all() {
+    let mut t = T::new(b"server-transient");
+    let account = rootpass::account::generate(&mut t.rng);
+    let (a, _) = device(&mut t.rng, &account);
+    let (s, v) = register_password(&mut t, Registrar::Device, &account, &a, |m| a.sign(m));
+    assert_eq!(s, 200);
+    let token = str_of(&v, "token").to_string();
+    let to = [7; 16];
+    let id = t.server.state.identities.get_mut(&account).unwrap();
+    id.devices.insert(to, a.auth_public);
+    let msg = || -> Value { Map::new().with("msg", base64url_encode(b"hello")).into() };
+    let signal = format!("/v0/signals/{}", base64url_encode(&to));
+    let mailbox = |n: u8| format!("/v0/mailbox/{}", base64url_encode(&[n; 32]));
+
+    // Other identities fill the signals: refused, while a mailbox still takes a message.
+    let full = rootpass_server::state::Signal {
+        from: [1; 16],
+        msg: vec![0; rootpass_server::MAX_SIGNAL_BYTES - 256],
+        expires: t.now + 60,
+    };
+    t.server.state.signals.insert(("other".into(), [1; 16]), vec![full]);
+    let (s, v) = t.call("POST", &signal, Some(&token), Some(msg()));
+    assert_eq!((s, code(&v)), (429, "rate_limited"));
+    assert_eq!(t.call("PUT", &mailbox(1), Some(&token), Some(msg())).0, 200);
+
+    // The same for mailboxes.
+    let full = rootpass_server::state::Mailbox {
+        msg: vec![0; rootpass_server::MAX_MAILBOX_BYTES - 256],
+        expires: t.now + 60,
+        open: true,
+    };
+    t.server.state.mailboxes.insert(("other".into(), [1; 32]), full);
+    let (s, v) = t.call("PUT", &mailbox(2), Some(&token), Some(msg()));
+    assert_eq!((s, code(&v)), (429, "rate_limited"));
+
+    t.now += 60;
+    assert_eq!(t.call("POST", &signal, Some(&token), Some(msg())).0, 200);
+    assert_eq!(t.call("PUT", &mailbox(2), Some(&token), Some(msg())).0, 200);
+}
+
+/// [SRV-26]: a body of very many tiny values is refused before it is parsed; as many as the largest store has are not.
+#[test]
+fn a_body_of_many_tiny_values_is_refused() {
+    let mut t = T::new(b"server-parts");
+    let mut send = |n: usize| {
+        let log = vec![Value::from(0i64); n];
+        let (s, v) = t.call("POST", "/v0/register", None, Some(Map::new().with("log", log).into()));
+        (s, code(&v).to_string())
+    };
+    assert_eq!(send(rootpass_server::http::MAX_PARTS), (413, "too_large".into()));
+    assert_eq!(send(100_000), (400, "bad_field".into()));
+}

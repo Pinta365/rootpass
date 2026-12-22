@@ -54,6 +54,14 @@ pub const MAX_DEVICES: usize = 32;
 /// Most mailboxes an identity's sessions hold at once ([SRV-8]); enrollment needs one or two.
 pub const MAX_MAILBOXES: usize = 8;
 
+/// Bytes of signals, and apart from them of mailbox messages, that the whole server holds at once ([SRV-26]); each entry
+/// counts [`ENTRY`] bytes more than its message.
+pub const MAX_SIGNAL_BYTES: usize = 16 * 1024 * 1024;
+/// See [`MAX_SIGNAL_BYTES`].
+pub const MAX_MAILBOX_BYTES: usize = 8 * 1024 * 1024;
+/// What an entry takes besides its message.
+const ENTRY: usize = 256;
+
 /// The server's configuration.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -982,6 +990,10 @@ impl Server {
                 return Err(ApiError::new(429, "rate_limited"));
             }
         }
+        let held: usize = self.state.mailboxes.values().map(|x| x.msg.len() + ENTRY).sum();
+        if held + msg.len() + ENTRY > MAX_MAILBOX_BYTES {
+            return Err(ApiError::new(429, "rate_limited"));
+        }
         self.state.mailboxes.insert(
             key,
             Mailbox {
@@ -1064,6 +1076,10 @@ impl Server {
         }
         if to == auth.device || !self.identity(auth)?.devices.contains_key(&to) {
             return Err(NOT_FOUND);
+        }
+        let held: usize = self.state.signals.values().flatten().map(|x| x.msg.len() + ENTRY).sum();
+        if held + msg.len() + ENTRY > MAX_SIGNAL_BYTES {
+            return Err(ApiError::new(429, "rate_limited"));
         }
         let q = self.state.signals.entry((auth.account.clone(), to)).or_default();
         if q.len() >= SIGNAL_QUEUE {
