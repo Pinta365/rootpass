@@ -68,6 +68,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -346,6 +348,24 @@ private fun PrivacyLink(activity: MainActivity) {
         // A phone without a browser has nothing to open it with.
         runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://rootpass.56k.guru/privacy/"))) }
     }, modifier = Modifier.fillMaxWidth()) { Text("Privacy policy") }
+}
+
+/** The licenses of the app and of what it contains, from the package itself (scripts/licenses.py). */
+@Composable
+private fun LicensesLink(activity: MainActivity) {
+    var shown by remember { mutableStateOf(false) }
+    TextButton(onClick = { shown = true }, modifier = Modifier.fillMaxWidth()) { Text("Licenses") }
+    if (!shown) return
+    // By paragraph, so that only what is on screen is laid out.
+    val parts = remember { activity.assets.open("licenses.txt").bufferedReader().use { it.readText() }.split("\n\n") }
+    Dialog(onDismissRequest = { shown = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize()) {
+            Column(Modifier.safeDrawingPadding().padding(16.dp)) {
+                TextButton(onClick = { shown = false }) { Text("Close") }
+                LazyColumn { items(parts) { Text(it, Modifier.padding(bottom = 12.dp), style = MaterialTheme.typography.bodySmall) } }
+            }
+        }
+    }
 }
 
 @Composable
@@ -1990,6 +2010,7 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
 
         Spacer(Modifier.height(24.dp))
         PrivacyLink(activity)
+        LicensesLink(activity)
         Text("Rootpass ${BuildConfig.VERSION_NAME} · test build", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
     }
