@@ -674,9 +674,12 @@ THREAT_MODEL.md AR-P2.
   drops every registration and every session of the identity; each device then signs in again with a rootcard proof
   ([RC-6]). Removing a device at the server needs a session ([SRV-5]) and its device's signature ([SRV-23]). The server keeps at most 32 devices per
   identity; a new device beyond that → 507 `quota`, while a registered one may sign in again.
-- **[SRV-20]** **Password identities are the operator's choice.** A server accepts account ids of password identities
-  ([S1-2]) only if its operator has turned that on → 403 `not_allowed`. It is off by default, so a server that has
-  not been told otherwise serves rootcard identities exactly as before.
+- **[SRV-20]** **Which kinds of identity a server serves is the operator's choice.** The operator can turn off password
+  identities, or rootcard identities ([S1-2]); both are on by default, and at least one stays on. An account id of a
+  kind that is turned off is refused at every endpoint, also when the server already holds the identity → 403
+  `not_allowed`. Turning a kind off deletes nothing: what the server holds of it stays and is served again if the kind
+  is turned on, so an identity's owner cannot delete it there ([SRV-9]) in the meantime. A client tells the user that
+  the server does not accept this kind of identity.
 - **[SRV-21]** **Registering without a session (password identities).** There is no rootcard proof, and the server must
   not be given anything that tests a guess of the master password ([PW-4]). `POST /v0/register` with `{ account,
   device, auth, by, nonce, sig }`, where `nonce` is a fresh challenge and `sig` signs `frame("rootpass/server/register/v1",

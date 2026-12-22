@@ -67,8 +67,10 @@ pub struct Config {
     pub max_bytes: usize,
     /// STUN and TURN servers for direct sync, as WebRTC `RTCIceServer` objects ([SRV-18]).
     pub ice: Vec<Value>,
-    /// Whether password identities may be created here ([SRV-20]). Off unless the operator turns it on.
+    /// Whether identities with a master password are served here ([SRV-20]). On unless the operator turns it off.
     pub password_accounts: bool,
+    /// Whether rootcard identities are served here ([SRV-20]). On unless the operator turns it off.
+    pub rootcard_accounts: bool,
     /// Sign-in requests per address per [`RATE_WINDOW`] ([SRV-10]); [`RATE_LIMIT`] unless the operator sets another.
     pub rate_limit: u32,
     /// Identities on the whole server; a new one beyond it is refused with `quota` ([SRV-10]). None: no limit.
@@ -87,7 +89,8 @@ impl Config {
             max_stores: 16,
             max_bytes: 64 * 1024 * 1024,
             ice: Vec::new(),
-            password_accounts: false,
+            password_accounts: true,
+            rootcard_accounts: true,
             rate_limit: RATE_LIMIT,
             max_identities: None,
             max_total_bytes: None,
@@ -327,11 +330,15 @@ impl Server {
         self.created.retain(|_, (w, _)| *w == window);
     }
 
-    /// The kind of `account`, refusing password identities where the operator has not allowed them ([SRV-20]).
+    /// The kind of `account`, refusing a kind the operator has turned off ([SRV-20]).
     /// → `bad_field`, 403 `not_allowed`
     fn check_kind(&self, account: &str) -> ApiResult<Source> {
         let source = rootpass::account::source(account)?;
-        if source == Source::Password && !self.config.password_accounts {
+        let allowed = match source {
+            Source::Password => self.config.password_accounts,
+            Source::Rootcard => self.config.rootcard_accounts,
+        };
+        if !allowed {
             return Err(ApiError::new(403, "not_allowed"));
         }
         Ok(source)
@@ -375,6 +382,7 @@ impl Server {
             return Err(BAD_FIELD);
         }
         let account = string(pm, "account")?.to_string();
+        self.check_kind(&account)?;
         let challenge = fixed::<32>(string(pm, "challenge")?)?;
         self.take_challenge(&challenge, &account, now)?;
         let options = self.options(now);
@@ -582,6 +590,7 @@ impl Server {
         {
             return Err(NOT_FOUND);
         }
+        self.check_kind(account)?;
         let auth = Auth {
             account: account.to_string(),
             device: [0; 16],
@@ -621,7 +630,7 @@ impl Server {
         let m = obj(body)?;
         members(m, &["account", "device", "nonce", "sig"])?;
         let account = string(m, "account")?.to_string();
-        rootpass::account::source(&account)?;
+        self.check_kind(&account)?;
         let device = fixed::<16>(string(m, "device")?)?;
         let nonce = fixed::<32>(string(m, "nonce")?)?;
         let sig = fixed::<64>(string(m, "sig")?)?;
@@ -638,7 +647,7 @@ impl Server {
         Ok(self.open_session(&account, device, now, random))
     }
 
-    /// Check a bearer token ([SRV-12]). → `unauthorized`
+    /// Check a bearer token ([SRV-12]). → `unauthorized`, 403 `not_allowed` ([SRV-20])
     pub fn session(&self, token: Option<&str>, now: i64) -> ApiResult<Auth> {
         let token = fixed::<32>(token.ok_or(UNAUTHORIZED)?).map_err(|_| UNAUTHORIZED)?;
         let token_hash = sha256(&token);
@@ -647,6 +656,7 @@ impl Server {
         if s.expires <= now || id.instance != s.instance || !id.devices.contains_key(&s.device) {
             return Err(UNAUTHORIZED);
         }
+        self.check_kind(&s.account)?;
         Ok(Auth {
             account: s.account.clone(),
             device: s.device,

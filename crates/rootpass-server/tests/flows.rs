@@ -151,7 +151,12 @@ impl T {
 
     fn register(&mut self, who: &Who, dev: &DeviceKeys) -> (u16, Value) {
         let c = self.challenge(&who.account);
-        let proof = prove(&who.state, ProofBy::Account, &who.seed, &c, ORIGIN).unwrap();
+        self.register_with(who, dev, &c)
+    }
+
+    /// Register with a challenge issued before.
+    fn register_with(&mut self, who: &Who, dev: &DeviceKeys, c: &[u8; 32]) -> (u16, Value) {
+        let proof = prove(&who.state, ProofBy::Account, &who.seed, c, ORIGIN).unwrap();
         self.call(
             "POST",
             "/v0/register",
@@ -491,7 +496,6 @@ fn mailbox() {
 #[test]
 fn mailbox_first_write_wins() {
     let mut t = T::new(b"server-mailbox-first");
-    t.server.config.password_accounts = true;
     let account = rootpass::account::generate(&mut t.rng);
     let (a, _) = device(&mut t.rng, &account);
     let (s, v) = register_password(&mut t, Registrar::Device, &account, &a, |m| a.sign(m));
@@ -907,7 +911,6 @@ fn quotas() {
 #[test]
 fn server_limits() {
     let mut t = T::new(b"server-limits");
-    t.server.config.password_accounts = true;
     let create = |t: &mut T| {
         let account = rootpass::account::generate(&mut t.rng);
         let (dev, _) = device(&mut t.rng, &account);
@@ -986,7 +989,6 @@ fn rate_limit_counts_an_ipv6_network() {
 #[test]
 fn new_password_identities_are_limited() {
     let mut t = T::new(b"server-new-identities");
-    t.server.config.password_accounts = true;
     let create = |t: &mut T| {
         let account = rootpass::account::generate(&mut t.rng);
         let (dev, _) = device(&mut t.rng, &account);
@@ -1044,7 +1046,79 @@ fn register_password(
     t.call("POST", "/v0/register", None, Some(m.into()))
 }
 
-/// [SRV-20], [SRV-21], [SRV-22], [SRV-9], [KIT-5]: a password identity is created by its first device, grows through
+/// [SRV-20]: both kinds of identity are served by default; one the operator turns off is refused at every way in, also
+/// for an identity the server already holds, while the other kind goes on. Turned on again, its data is still there.
+#[test]
+fn kinds_of_identity_can_be_turned_off() {
+    let mut t = T::new(b"server-kinds");
+    let pw = rootpass::account::generate(&mut t.rng);
+    let (a, _) = device(&mut t.rng, &pw);
+    let who = identity(&mut t.rng);
+    let (b, _) = device(&mut t.rng, &who.account);
+    let (s, v) = register_password(&mut t, Registrar::Device, &pw, &a, |m| a.sign(m));
+    assert_eq!(s, 200);
+    let token = str_of(&v, "token").to_string();
+    assert_eq!(t.register(&who, &b).0, 200);
+
+    let challenge = |t: &mut T, account: &str| {
+        let body: Value = Map::new().with("account", account).into();
+        let (s, v) = t.call("POST", "/v0/challenge", None, Some(body));
+        (s, code(&v).to_string())
+    };
+    let refused = (403, "not_allowed".to_string());
+    let login = |t: &mut T, account: &str, dev: &DeviceKeys, nonce: &[u8; 32]| {
+        let sig = dev.sign(&server::login_input(account, &dev.id, nonce, ORIGIN));
+        let body: Value = Map::new()
+            .with("account", account)
+            .with("device", base64url_encode(&dev.id))
+            .with("nonce", base64url_encode(nonce))
+            .with("sig", base64url_encode(&sig))
+            .into();
+        let (s, v) = t.call("POST", "/v0/login", None, Some(body));
+        (
+            s,
+            v.as_object()
+                .unwrap()
+                .get("code")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+        )
+    };
+
+    // Master passwords off: no challenge, no sign-in with one issued before, no session opened before, no open
+    // mailbox. rootcard goes on.
+    let nonce = t.challenge(&pw);
+    t.server.config.password_accounts = false;
+    assert_eq!(challenge(&mut t, &pw), refused);
+    assert_eq!(login(&mut t, &pw, &a, &nonce), refused);
+    let (s, v) = t.call("GET", "/v0/stores", Some(&token), None);
+    assert_eq!((s, code(&v)), (403, "not_allowed"));
+    let open = format!("/v0/accounts/{pw}/mailbox/{}", base64url_encode(&[7u8; 32]));
+    let msg: Value = Map::new().with("msg", base64url_encode(b"request")).into();
+    let (s, v) = t.call("PUT", &open, None, Some(msg));
+    assert_eq!((s, code(&v)), (403, "not_allowed"));
+    let nonce = t.challenge(&who.account);
+    assert_eq!(login(&mut t, &who.account, &b, &nonce).0, 200);
+
+    // rootcard off: the same for it, and master passwords are served again.
+    let nonce = t.challenge(&who.account);
+    let proof_nonce = t.challenge(&who.account);
+    t.server.config.password_accounts = true;
+    t.server.config.rootcard_accounts = false;
+    assert_eq!(challenge(&mut t, &who.account), refused);
+    assert_eq!(login(&mut t, &who.account, &b, &nonce), refused);
+    let (s, v) = t.register_with(&who, &b, &proof_nonce);
+    assert_eq!((s, code(&v)), (403, "not_allowed"));
+    let nonce = t.challenge(&pw);
+    assert_eq!(login(&mut t, &pw, &a, &nonce).0, 200);
+
+    t.server.config.rootcard_accounts = true;
+    let nonce = t.challenge(&who.account);
+    assert_eq!(login(&mut t, &who.account, &b, &nonce).0, 200);
+}
+
+/// [SRV-21], [SRV-22], [SRV-9], [KIT-5]: a password identity is created by its first device, grows through
 /// an enrolled device's signed request or the kit key, and never through a session token or a claim alone.
 #[test]
 fn password_identity() {
@@ -1053,12 +1127,6 @@ fn password_identity() {
     let (a, r) = device(&mut t.rng, &account);
     let (b, _) = device(&mut t.rng, &account);
     let (c, _) = device(&mut t.rng, &account);
-
-    // [SRV-20]: off unless the operator allows it.
-    let body: Value = Map::new().with("account", account.as_str()).into();
-    let (s, v) = t.call("POST", "/v0/challenge", None, Some(body));
-    assert_eq!((s, code(&v)), (403, "not_allowed"));
-    t.server.config.password_accounts = true;
 
     // An open mailbox exists only for an identity the server knows.
     let name = base64url_encode(&[7u8; 32]);
@@ -1189,7 +1257,6 @@ fn remove_body(t: &mut T, account: &str, by: &DeviceKeys, signer: &DeviceKeys, r
 #[test]
 fn remove_needs_signature() {
     let mut t = T::new(b"server-remove");
-    t.server.config.password_accounts = true;
     let account = rootpass::account::generate(&mut t.rng);
     let (a, _) = device(&mut t.rng, &account);
     let (b, _) = device(&mut t.rng, &account);
@@ -1319,7 +1386,6 @@ fn last_seen() {
 #[test]
 fn password_change_replaces_auth() {
     let mut t = T::new(b"server-password-change");
-    t.server.config.password_accounts = true;
     let account = rootpass::account::generate(&mut t.rng);
     let r = t.rng.bytes::<32>();
     let d = t.rng.bytes::<32>();

@@ -2733,7 +2733,7 @@ async function runSync() {
       // A core error in the middle of a sync can leave the open store unusable: open the saved copy again.
       await reopenStore(e, sid);
     } else {
-      syncState(`failed: ${e.code ?? e.message}`);
+      syncState(`failed: ${e.code === 'not_allowed' ? S1_ERRORS.not_allowed : e.code ?? e.message}`);
     }
   } finally {
     done();
