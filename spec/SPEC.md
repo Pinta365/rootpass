@@ -755,10 +755,26 @@ THREAT_MODEL.md AR-P2.
   nothing, such as a challenge, a failed sign-in or a mailbox without a session, so that whoever knows an account id
   cannot stop that identity's sign-ins. Behind the operator's own proxy the client address is the last element of
   `X-Forwarded-For`, the one that proxy added. The server enforces quotas per identity on stores and on bytes of heads
-  and records, set by the operator (by default 16 stores and 64 MiB) → 507 `quota`, and MAY limit the identities and the
-  bytes it holds in all: at such a limit it refuses new identities, and at the limit of bytes also new stores → 507
-  `quota`, but neither a sign-in nor a new head of a store it holds, and never logs request bodies. It keeps no replaced
-  head and no dropped record ([SRV-7], §17 question 5).
+  and records, set by the operator (by default 16 stores and 64 MiB) → 507 `quota`, and never logs request bodies. It keeps no
+  replaced head and no dropped record ([SRV-7], §17 question 5).
+- **[SRV-25]** **Limits of the whole server.** The server MAY limit the identities and the bytes it holds in all. At the
+  limit of identities it refuses new ones → 507 `quota`. The limit of bytes is hard: the server refuses whatever would
+  take it past the limit → 507 `quota`: a new identity, a new store, a head write that makes its store larger, and a
+  registration ([SRV-3]) whose rootcard log makes the identity larger. At a limit of bytes, of the server or of the
+  identity ([SRV-10]), it never refuses for that reason a read, a sign-in ([SRV-5]), removing a device, deleting a store,
+  forgetting, or a head write that makes its store no larger, also when the operator has lowered the limit below what is
+  held.
+  - A store is counted as its encrypted body, its records (128 bytes added to each ciphertext) and, rounded up to whole
+    16 KiB together, the rest of its head and its epoch records. An identity adds its rootcard log four times (it is held
+    parsed) and 8 KiB for its devices, rounded up to whole 16 KiB together; this part counts only for the whole server.
+  - The operator can raise a limit at any time without losing data. A client that was refused keeps its changes, its
+    open store and its last agreed head as they were, and uploads or merges ([CLI-8]) at its next sync.
+
+  *Rationale:* a limit that stores already held may grow past does not protect the server's memory, and running out of
+  it stops sync for everyone. Padding ([PAD-1]) keeps an edit within a size class at the same size, and the rounding
+  leaves room for the keys, signatures and epoch records that a rotation ([ROT-1]) or an approval ([ENR-4]) adds, so
+  a full server does not hold up revoking a device, except in the rare case that a step is just full or that the same
+  upload carries larger changes. Also then the device is removed at the server at once ([CLI-15] item 1).
 
 ### 11.4 HTTP binding
 
@@ -803,8 +819,8 @@ THREAT_MODEL.md AR-P2.
   and the stored `head` and `epochs`, so the device can adopt and retry ([HED-3]).
 - **[SRV-15]** Errors are `{code}` with a status: 400 for a malformed request and rootcard or rootpass verification codes,
   401 `unauthorized`, 403 `not_allowed` ([SRV-20], [SRV-22]), 404 `not_found`, 409 `stale` and `fork`, 409 `direct` (a head write in direct mode), 409 `taken` (a mailbox already holds another message, [SRV-8]) and
-  `not_empty` ([SRV-16]), 413 `too_large`, 429 `rate_limited`, 507 `quota` (more than the server's per-identity limit of
-  stores or bytes).
+  `not_empty` ([SRV-16]), 413 `too_large`, 429 `rate_limited`, 507 `quota` (more than a limit of the
+  identity, [SRV-10], or of the server, [SRV-25]).
 - **[SRV-19]** **Durable state.** The server keeps each identity's log, devices (with their last sign-in, [SRV-24]), kit `auth` key, mode, stores, epochs and records durably
   and makes a change durable before it answers; sessions, challenges, mailboxes and signals may live in memory only. A
   server that serves many identities keeps them apart, so that a change rewrites only the identity it touched and
@@ -1090,7 +1106,7 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
      unlock fails only when no store opens. A device change for every store (item 4) is recorded for it as well and
      made once it opens. A removal is recorded for every store the device holds, whether it lists the device or not. Autofill ([CLI-5], [CLI-9], [CLI-10]) answers from the
      items of every open store, and names an item by its store id and its item id. It syncs every open store
-     ([CLI-8]); a store the server refuses over its quota (`quota`, [SRV-10]) does not stop the others, and the client
+     ([CLI-8]); a store the server refuses over a limit (`quota`, [SRV-10], [SRV-25]) does not stop the others, and the client
      says how many stores were not synced. A move to another server ([CLI-14]) checks and uploads every store, and
      deletes the old server's copy only when that server holds no store the device lacks. A device removed from a
      store the server refuses over its quota is still removed at the server ([SRV-4]); the store's rotation is
@@ -1264,7 +1280,8 @@ the file alone. A second implementation passes both files.
 4. **Concurrent edits.** *Decided (owner, 2026-12-18):* the later edit wins and the other is kept as a visibly marked
    conflict copy ([CLI-8], [FLD-6]).
 5. **Quotas and retention.** *Decided (2026-12-19):* quotas are the operator's setting, by default 16 stores and
-   64 MiB per identity ([SRV-10]). The server keeps only the current head and the records it lists: replaced heads,
+   64 MiB per identity ([SRV-10]), and a hard limit of the whole server if the operator sets one ([SRV-25],
+   2026-12-22). The server keeps only the current head and the records it lists: replaced heads,
    dropped records and deleted stores are gone at once, and data stays until the owner deletes it or forgets the
    identity ([SRV-9]), with no expiry. Recovery from a mistaken delete is the export ([EXP-1]) and the copies on the
    other devices, not the server: old heads kept there would keep items the user removed, such as a leaked password,
