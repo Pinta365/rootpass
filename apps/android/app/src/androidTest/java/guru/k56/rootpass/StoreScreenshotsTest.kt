@@ -1,6 +1,11 @@
 package guru.k56.rootpass
 
 import android.graphics.Bitmap
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
@@ -9,7 +14,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
-import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -48,22 +53,35 @@ class StoreScreenshotsTest {
         DeviceHalf.delete()
     }
 
-    private fun waitFor(text: String, ms: Long = 60_000) =
-        rule.waitUntil(ms) { rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+    private fun waitFor(text: String) = try {
+        rule.waitUntil(60_000) { rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+    } catch (e: Throwable) {
+        throw AssertionError("\"$text\" did not appear; the screen shows: ${shown()}", e)
+    }
 
     private fun field(label: String) = rule.onNode(hasSetTextAction() and hasText(label))
 
     private fun button(text: String) = rule.onNode(hasText(text) and hasClickAction())
 
+    /** The click action itself, not a touch: the soft keyboard can cover the button (see EndToEndTest). */
+    private fun SemanticsNodeInteraction.press() {
+        performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitForIdle()
+    }
+
+    /** The texts on screen, for a failure message. */
+    private fun shown(): String = rule.onAllNodes(SemanticsMatcher("any") { true }, useUnmergedTree = true).fetchSemanticsNodes()
+        .flatMap { n -> n.config.getOrNull(SemanticsProperties.Text)?.map { it.text } ?: emptyList() }.distinct().joinToString(" | ")
+
     private fun menu(icon: String, item: String) {
-        rule.onNode(hasContentDescription(icon), useUnmergedTree = true).performClick()
+        rule.onNode(hasContentDescription(icon) and hasClickAction()).press()
         waitFor(item)
-        rule.onAllNodesWithText(item, substring = true).onLast().performClick()
+        rule.onAllNodes(hasText(item, substring = true) and hasClickAction()).onLast().press()
     }
 
     private fun pin() {
         val prompt = By.clazz("android.widget.EditText").pkg("com.android.systemui")
-        val f = checkNotNull(device.wait(Until.findObject(prompt), 45_000)) { "no screen-lock prompt" }
+        val f = checkNotNull(device.wait(Until.findObject(prompt), 45_000)) { "no screen-lock prompt; the screen shows: ${shown()}" }
         f.click()
         device.executeShellCommand("input text ${DeviceHalfTest.PIN}")
         device.executeShellCommand("input keyevent 66")
@@ -84,12 +102,12 @@ class StoreScreenshotsTest {
         waitFor("Start a new Rootpass")
         field("Master password").performScrollTo().performTextReplacement(MASTER)
         field("Master password again").performScrollTo().performTextReplacement(MASTER)
-        button("Create Rootpass").performScrollTo().performClick()
+        button("Create Rootpass").press()
         pin()
         waitFor("RP1-")
-        button("I wrote it down").performScrollTo().performClick()
+        button("I wrote it down").press()
         waitFor("Rootpass is set up.")
-        button("Open Rootpass").performClick()
+        button("Open Rootpass").press()
         pin()
         waitFor("No items yet")
 
@@ -102,15 +120,15 @@ class StoreScreenshotsTest {
 
         waitFor("Web mail")
         picture("play-1-vault")
-        rule.onAllNodesWithText("Web mail").onFirst().performClick()
+        rule.onAllNodes(hasText("Web mail") and hasClickAction()).onFirst().press()
         waitFor("Username")
         picture("play-2-login")
         device.pressBack()
         waitFor("Travel card")
-        button("OTP").performClick()
+        button("OTP").press()
         waitFor("Code hosting")
         picture("play-3-codes")
-        button("Done").performClick()
+        button("Done").press()
         menu("Filter", "Password health")
         waitFor("Train tickets")
         picture("play-4-health")

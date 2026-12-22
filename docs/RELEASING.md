@@ -24,6 +24,9 @@ Published crates: `rootpass` and `rootpass-server` (with the binary `rootpassd`)
 `rootpassd` only reserves the name. `rootpass-wasm`
 and `rootpass-ffi` are not published (`publish = false`).
 
+5. **Stores (owner):** upload the Web Store zip and the AAB. The texts, privacy answers and images are in
+   [store/README.md](store/README.md).
+
 ## Setup
 
 - crates.io: `rootpass`, `rootpass-server` and `rootpassd` have a trusted publisher (repository `rootcard/rootpass`,

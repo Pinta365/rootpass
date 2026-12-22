@@ -13,7 +13,6 @@ const master = 'an invented passphrase for pictures';
 const b = launch();
 const size = async (s, width, height) => {
   await b.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }, s);
-  await b.send('Emulation.setScrollbarsHidden', { hidden: true }, s);
 };
 const picture = async (s, clip) => (await b.send('Page.captureScreenshot', { format: 'png', ...(clip && { clip: { ...clip, scale: 1 } }) }, s)).data;
 const save = async (s, name) => {
@@ -44,6 +43,7 @@ try {
   await size(s, 1280, 800);
   await b.authenticator(s);
   await sleep(500);
+  await b.evaluate(s, "document.documentElement.style.scrollbarWidth = 'none'");
   await save(s, 'chrome-5-setup');
   await b.evaluate(s, `(() => { const f = document.getElementById('signin');
     f.master.value = f.confirm.value = ${JSON.stringify(master)}; f.requestSubmit(); })()`);
@@ -114,7 +114,7 @@ try {
   const graphic = async (name, width, height, iconSize, text) => save(await draw(`<!doctype html><style>
     body { margin: 0; height: 100vh; display: flex; align-items: center; justify-content: center; gap: ${iconSize * 0.2}px; background: #1f3a5f; color: #fff; font: 600 ${iconSize * 0.45}px system-ui, sans-serif }
     svg { width: ${iconSize}px; height: ${iconSize}px }</style>${icon.replace('fill="#1F3A5F"', text ? 'fill="#2f5486"' : 'fill="#1F3A5F"').replace('rx="24"', text ? 'rx="24"' : 'rx="0"')}${text}`, width, height), name);
-  await graphic('chrome-promo-440x280', 440, 280, 130, 'rootpass');
+  await graphic('chrome-promo-440x280', 440, 280, 110, 'rootpass');
   await graphic('chrome-marquee-1400x560', 1400, 560, 280, 'rootpass');
   await graphic('play-feature-1024x500', 1024, 500, 230, 'rootpass');
   await graphic('play-icon-512', 512, 512, 512, '');
