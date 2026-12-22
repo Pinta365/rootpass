@@ -305,7 +305,8 @@ since. THREAT_MODEL.md T-P28 and AR-P30.
 - **[DEV-2]** **Extension.** `D` is the output of the WebAuthn PRF extension (`prf`, from `hmac-secret`) of a passkey
   created for the device, with `userVerification: "required"` and the evaluation input `first =
   SHA-256(frame("rootpass/device/prf/v1", canonical({ "account": …, "device": … })))`. The PRF output is used as `D`
-  directly. A client MUST check that the authenticator reported user verification.
+  directly. It MAY be evaluated when the passkey is created or with an assertion; either way a client MUST check that
+  the authenticator reported user verification in that same ceremony.
 - **[DEV-3]** **Extension fallback.** Where PRF is unavailable, a client MAY generate `D` at random and store it
   encrypted under a non-extractable WebCrypto AES-GCM key kept in IndexedDB. This has no user verification and protects
   only against copying the profile's files; such a device is marked `weak` in the head body ([HED-6]) and the client
