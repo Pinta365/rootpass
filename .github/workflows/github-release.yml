@@ -1,7 +1,7 @@
 # Fills the GitHub release of a tag vX.Y.Z: the notes from docs/releases/vX.Y.Z.md and, as files, the artifacts that CI
-# built from the tagged commit (the packaged extension and the signed Android APK and AAB). Versions below 1.0 are
-# marked as pre-releases. Runs on the tag push next to release.yml, or by hand for an existing tag. It publishes no
-# package; release.yml does that (docs/RELEASING.md).
+# built from the tagged commit (the packaged extension and the signed Android APK and AAB). The highest version becomes
+# the latest release; a tag with a suffix, such as v1.0.0-rc.1, becomes a pre-release. Runs on the tag push next to
+# release.yml, or by hand for an existing tag. It publishes no package; release.yml does that (docs/RELEASING.md).
 
 name: GitHub release
 
@@ -91,11 +91,14 @@ jobs:
           fi
       - name: Create or update the release
         run: |
-          pre=""
-          case "$TAG" in v0.*) pre="--prerelease" ;; esac
+          # "Latest" only for the highest version without a suffix, so that a run for an older tag does not take it.
+          newest="$(git tag --list 'v[0-9]*' --sort=-v:refname | grep -v '[-]' | head -n 1 || true)"
+          case "$TAG" in *-*) pre=true ;; *) pre=false ;; esac
+          if [ "$TAG" = "$newest" ]; then latest=true; else latest=false; fi
+          flags="--prerelease=$pre --latest=$latest"
           if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release edit "$TAG" --title "$(cat title.txt)" --notes-file notes.md $pre
+            gh release edit "$TAG" --title "$(cat title.txt)" --notes-file notes.md $flags
             gh release upload "$TAG" out/* --clobber
           else
-            gh release create "$TAG" out/* --verify-tag --title "$(cat title.txt)" --notes-file notes.md $pre
+            gh release create "$TAG" out/* --verify-tag --title "$(cat title.txt)" --notes-file notes.md $flags
           fi

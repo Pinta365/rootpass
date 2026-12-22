@@ -1,10 +1,11 @@
 # rootpass: releasing
 
-Agents prepare a release; the owner publishes it by pushing a tag. Versions below 1.0 are published
-as pre-releases, and the notes say that rootpass is not externally reviewed. On crates.io, `rootpass`, `rootpass-server` and `rootpassd` 0.0.1 are placeholders that reserve the names (no
+Agents prepare a release; the owner publishes it by pushing a tag. GitHub shows the
+highest version as the latest release, also below 1.0, and the notes say that rootpass is not externally reviewed. On crates.io, `rootpass`, `rootpass-server` and `rootpassd` 0.0.1 are placeholders that reserve the names (no
 code); the first real release of each must be a higher version.
 
-1. **Prepare (agent):** write `docs/releases/vX.Y.Z.md`, bump `version` in the root `Cargo.toml` and the `rootpass` dependency of `rootpass-server`,
+1. **Prepare (agent):** write `docs/releases/vX.Y.Z.md` (its heading, `# rootpass X.Y.Z (not externally reviewed)`, is
+   the title on GitHub), bump `version` in the root `Cargo.toml` and the `rootpass` dependency of `rootpass-server`,
    bump `packages/rootpass/package.json`, `version` in `apps/extension/manifest.json` and `versionName` in
    `apps/android/app/build.gradle.kts`, update `Cargo.lock`, refresh the Public Suffix List
    (`scripts/update-psl.py`, [ITM-4]) and review its diff, run `scripts/licenses.py` if a dependency
@@ -15,8 +16,9 @@ code); the first real release of each must be a higher version.
    commit, then creates or updates the release: the notes come from `docs/releases/vX.Y.Z.md` (the agent writes them
    in step 1), and the files are the packaged extension (`rootpass-extension-X.Y.Z.zip` for Load unpacked, with the
    Web Store key; `rootpass-extension-webstore-X.Y.Z.zip` to upload to the Chrome Web Store, without a key, [CLI-12]),
-   the signed APK and AAB, and `SHA256SUMS`. Versions below 1.0
-   are marked as pre-releases. For an existing tag, run the workflow by hand with the tag as input.
+   the signed APK and AAB, and `SHA256SUMS`. The highest version
+   without a suffix is marked as the latest release; a tag with one, such as `v1.0.0-rc.1`, as a pre-release. For an
+   existing tag, run the workflow by hand with the tag as input.
 4. **Publish (CI):** `.github/workflows/release.yml` verifies (fmt, clippy, tests, tag = version, `cargo publish
    --dry-run`) and then publishes in the `release` environment with crates.io and npm trusted publishing.
 

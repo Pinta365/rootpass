@@ -11,5 +11,5 @@ issue.
 
 | Version | Supported |
 |---|---|
-| The newest pre-release (0.x) and `main` | ✓ |
-| Older pre-releases | – |
+| The latest release and `main` | ✓ |
+| Older releases | – |
