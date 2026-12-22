@@ -583,7 +583,9 @@ new password of a change made elsewhere, checked against the body's `seed` ([PW-
 
 **[UNL-4]** With every device lost, a new device: obtains `R` ([RC-2]); obtains the stores' newest heads and items from
 the server or an export file (in direct mode only an export file, [PER-4]); parses the kit ([KIT-1]); derives `kit_secret` ([KIT-3]); unwraps `VK` from the `kit`
-entry; and enrolls itself in each store ([ENR-4]). Old devices stay in the heads until revoked (§10); the user SHOULD
+entry; and enrolls itself in each store ([ENR-4]). Each store is recovered on its own: one whose copy
+fails its checks, lacks items or does not open with the kit is left out, and the client says how many were left out; the
+recovery fails only when no store could be recovered. Old devices stay in the heads until revoked (§10); the user SHOULD
 revoke the lost devices at once.
 
 ---

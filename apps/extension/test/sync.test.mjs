@@ -695,3 +695,48 @@ test('[CLI-15] 1, [SRV-4]: a removal in a store refused over its quota reaches t
   await finishRevocations(api, ctx.storeId, auth);
   assert.deepEqual(await db.get('meta', `revoke:${ctx.storeId}`), []);
 });
+
+test('[UNL-4] recovery takes every store that can be recovered and counts the others (#132)', async () => {
+  const { recover, recoveredText } = await import('../src/recover.js');
+  const r = rp.seedGenerate(random);
+  const account = 'MSWAQRX4DSKWMQ503P8J2NYWB34Q9BT7VJDDPN9NMX72A2NWJ36G';
+  const kit = rp.kitGenerate(random);
+  const copyOf = (name, withKit = kit) => {
+    const s = rp.Store.create(account, name, rp.Device.create(r, rand(32), account, random), 'Lost', false, rp.kitBox(withKit, r, account), now, random);
+    const rec = s.putItem(new Uint8Array(), item(name, 'pw'), random);
+    const head = s.commit(random);
+    s.free();
+    return { head: JSON.parse(head), epochs: [], records: [JSON.parse(rec)] };
+  };
+  const good = copyOf('Good');
+  const incomplete = { ...copyOf('Incomplete'), records: [] };
+  const forged = copyOf('Forged');
+  forged.head.rev += 1;
+  const otherKit = copyOf('Other kit', rp.kitGenerate(random));
+  const refused = copyOf('Refused');
+  const last = copyOf('Last');
+  const sent = [];
+  const api = {
+    call: async (method, path) => {
+      if (path.endsWith(refused.head.store)) throw new SyncError('quota', 507);
+      sent.push(path);
+      return {};
+    },
+  };
+  const device = rp.Device.create(r, rand(32), account, random);
+  const how = { device, account, label: 'New', kit, r };
+  const done = await recover(rp, api, [incomplete, forged, otherKit, refused, good, last], how, random);
+  assert.deepEqual(done, { n: 2, other: 1, failed: 3 });
+  assert.deepEqual(sent, [good, last].map((c) => `/stores/${c.head.store}`));
+  for (const c of [good, last]) {
+    const s = rp.Store.open(await db.get('heads', c.head.store), device);
+    assert.equal(JSON.parse(s.read(await db.get('records', `${c.head.store}/${c.records[0].id}`))).type, 'login');
+  }
+  for (const c of [incomplete, forged, otherKit, refused]) assert.equal(await db.get('heads', c.head.store), undefined);
+  assert.match(recoveredText(done, 'this kit'), /^Recovered 2 stores\. 1 store did not open with this kit\. 3 stores could not/);
+
+  // None at all is a failure that says why; without an answer from the server the recovery ends.
+  assert.throws(() => recoveredText({ n: 0, other: 0, failed: 1 }, 'this kit'), /^Error: 1 store could not be recovered/);
+  const gone = { call: async () => { throw new SyncError('timeout'); } };
+  await assert.rejects(recover(rp, gone, [good, last], how, random), (e) => e.code === 'timeout');
+});
