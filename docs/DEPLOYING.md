@@ -39,6 +39,8 @@ Environment=ROOTPASSD_TRUST_PROXY=1
 # whatever takes more room. Set both on a server open to anyone (see Limits below).
 #Environment=ROOTPASSD_MAX_IDENTITIES=500
 #Environment=ROOTPASSD_MAX_TOTAL_MIB=256
+# MiB of large requests and answers held in memory at once ([SRV-26]); the default.
+#Environment=ROOTPASSD_MAX_IN_FLIGHT_MIB=64
 # Sign-in requests per client address (IPv6: per /64 network) and minute ([SRV-10]); the default. An
 # address can make a third as many password identities an hour (10).
 #Environment=ROOTPASSD_RATE_LIMIT=30
@@ -85,8 +87,12 @@ for the whole server above. Set an alarm on the disk and the process's memory to
 **Limits** ([SRV-10], [SRV-25]). `ROOTPASSD_MAX_TOTAL_MIB` is a hard limit: at it the server refuses new identities, new
 stores and changes that make a store larger, for everyone, while reading, deleting, edits that keep an item's size and
 revoking devices go on. rootpassd holds everything in memory as well as on disk. Measured at start, it takes 1 to 1.7
-times what the limit counts, and requests come on top (#148), so keep the limit at about a quarter of the memory the process
+times what the limit counts, and requests come on top (below), so keep the limit at about a quarter of the memory the process
 may use: 128 for 512 MB. An identity takes at least 16 KiB and each store at least another 16 KiB of it.
+
+Large requests and answers in progress share `ROOTPASSD_MAX_IN_FLIGHT_MIB` ([SRV-26], 64 by default, at least 8). When
+it is used up, clients are told that the server is busy and try again at their next sync. Raise it, and the memory limit
+with it, if that happens in normal use.
 
 When users say that sync reports a full server:
 

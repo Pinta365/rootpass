@@ -19,6 +19,8 @@
 //!   identities are refused; at the second, everything that would take more room, while reading, deleting and changes that
 //!   take no more go on. Any limit can be raised or lowered with a restart: nothing held is lost, and clients that were
 //!   refused upload what they kept at their next sync. A refusal is logged with the setting that caused it
+//! - `ROOTPASSD_MAX_IN_FLIGHT_MIB`: MiB of large requests and answers held in memory at once (default 64, at least 8); one
+//!   more is answered with 503 `busy` ([SRV-26])
 //! - `ROOTPASSD_RATE_LIMIT`: sign-in requests per client address (IPv6: per /64) and minute (default 30) ([SRV-10]); a test server
 //!   that many tests reach from one address sets it higher
 //! - `ROOTPASSD_TRUST_PROXY=1`: take the client address from `X-Forwarded-For`, its last element, the one your proxy
@@ -26,7 +28,7 @@
 //!
 //! Request bodies are never logged ([SRV-10]).
 
-use rootpass_server::http::{Request, Response, route};
+use rootpass_server::http::{Request, Response, refusal, route};
 use rootpass_server::{Config, Limit, MAX_BODY, Server, State};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -34,13 +36,21 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Connections read and answered at once; one more is closed at once (AR-P11). A connection that sends nothing, such
 /// as one a browser opens ahead of time, holds only its own thread until [`IO_TIMEOUT`], not the server.
 const MAX_CONNECTIONS: usize = 64;
-/// How long a connection may take to send its request or to take the answer.
+/// How long a connection may go without sending more of its request or taking more of the answer.
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a whole request may take to arrive; the clients give up an upload after the same time.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+/// A request or answer up to this size is not counted against the [`Budget`], and needs no session to be read.
+const SMALL: usize = 64 * 1024;
+/// How far a body's buffer grows ahead of what has arrived.
+const GROW: usize = 512 * 1024;
+/// MiB of large requests and answers held at once unless the operator sets another ([SRV-26]).
+const IN_FLIGHT_MIB: usize = 64;
 
 fn fail(msg: &str) -> ! {
     eprintln!("rootpassd: {msg}");
@@ -182,11 +192,99 @@ fn forwarded_client(v: &str) -> &str {
     v.rsplit(',').next().unwrap_or("").trim()
 }
 
-fn read_request(stream: &TcpStream, trust_proxy: bool) -> Option<Result<Request, u16>> {
-    let mut reader = BufReader::new(stream.try_clone().ok()?);
+/// The bytes of large requests and answers that all connections hold at once ([SRV-26]).
+struct Budget {
+    max: usize,
+    used: AtomicUsize,
+}
+
+/// A connection's part of the [`Budget`], given back when dropped.
+struct Share {
+    budget: Arc<Budget>,
+    held: usize,
+}
+
+impl Share {
+    fn new(budget: &Arc<Budget>) -> Share {
+        Share {
+            budget: Arc::clone(budget),
+            held: 0,
+        }
+    }
+
+    /// Hold `n` bytes in all. What is at most [`SMALL`] is not counted, since [`MAX_CONNECTIONS`] of them are little.
+    /// One connection alone may pass the budget, so that a store larger than it can still be read.
+    fn hold(&mut self, n: usize) -> bool {
+        let more = (if n > SMALL { n } else { 0 }).saturating_sub(self.held);
+        let max = self.budget.max;
+        let held = self.held;
+        let fits = |used: usize| (used + more <= max || used == held).then_some(used + more);
+        let ok = more == 0
+            || self
+                .budget
+                .used
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, fits)
+                .is_ok();
+        if ok {
+            self.held += more;
+        }
+        ok
+    }
+}
+
+impl Drop for Share {
+    fn drop(&mut self) {
+        self.budget.used.fetch_sub(self.held, Ordering::SeqCst);
+    }
+}
+
+/// Reads until a time, whatever pace the client sends at: a read timeout alone starts again at every byte.
+struct Until<'a> {
+    stream: &'a TcpStream,
+    end: Instant,
+}
+
+impl Read for Until<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let left = self.end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        self.stream.set_read_timeout(Some(left.min(IO_TIMEOUT)))?;
+        self.stream.read(buf)
+    }
+}
+
+/// Whether a body over [`SMALL`] is expected, and whether it needs a session: a store ([SRV-6]) and forgetting
+/// ([SRV-9]) do, the first sign-in with a rootcard log ([SRV-3]) cannot.
+fn large(method: &str, path: &str) -> Option<bool> {
+    match (method, path) {
+        ("PUT", p) if p.starts_with("/v0/stores/") => Some(true),
+        ("POST", "/v0/forget") => Some(true),
+        ("POST", "/v0/register") => Some(false),
+        _ => None,
+    }
+}
+
+/// Read a request, its body held in `share`. `ask` has the state's thread answer a request, to check the session before a
+/// large body is read. `None` when the connection ends, `Some(Err(…))` with the answer to a refused request.
+fn read_request(
+    stream: &TcpStream,
+    trust_proxy: bool,
+    share: &mut Share,
+    ask: impl Fn(Request) -> Option<Response>,
+) -> Option<Result<Request, Response>> {
+    let mut reader = BufReader::new(Until {
+        stream,
+        end: Instant::now() + REQUEST_TIMEOUT,
+    });
+    let bare = |status| Response {
+        status,
+        ..Response::default()
+    };
     let line = match read_line_limited(&mut reader)? {
         Ok(l) => l,
-        Err(status) => return Some(Err(status)),
+        Err(status) => return Some(Err(bare(status))),
     };
     let mut parts = line.split_whitespace();
     let mut req = Request {
@@ -200,14 +298,14 @@ fn read_request(stream: &TcpStream, trust_proxy: bool) -> Option<Result<Request,
     loop {
         let h = match read_line_limited(&mut reader)? {
             Ok(h) => h,
-            Err(status) => return Some(Err(status)),
+            Err(status) => return Some(Err(bare(status))),
         };
         if h.trim().is_empty() {
             break;
         }
         count += 1;
         if count > MAX_HEADERS {
-            return Some(Err(431));
+            return Some(Err(bare(431)));
         }
         let Some((k, v)) = h.split_once(':') else { continue };
         let (k, v) = (k.trim().to_ascii_lowercase(), v.trim());
@@ -219,12 +317,53 @@ fn read_request(stream: &TcpStream, trust_proxy: bool) -> Option<Result<Request,
         }
     }
     if length > MAX_BODY {
-        return Some(Err(413));
+        return Some(Err(refusal(413, "too_large")));
     }
-    let mut body = vec![0u8; length];
-    reader.read_exact(&mut body).ok()?;
-    req.body = body;
-    Some(Ok(req))
+    let mut refused = None;
+    if length > SMALL {
+        match large(&req.method, &req.path) {
+            None => refused = Some(refusal(413, "too_large")),
+            Some(false) => {}
+            Some(true) => {
+                // Any request that needs only a session tells whether this one has it.
+                let res = ask(Request {
+                    method: "GET".into(),
+                    path: "/v0/ice".into(),
+                    bearer: req.bearer.clone(),
+                    client: req.client.clone(),
+                    body: Vec::new(),
+                })?;
+                if res.status != 200 {
+                    refused = Some(res);
+                }
+            }
+        }
+    }
+    // Counted as it arrives, so that a length that is only announced holds nothing.
+    let mut chunk = vec![0u8; length.min(SMALL)];
+    let mut left = length;
+    while left > 0 {
+        let n = reader.read(&mut chunk[..left.min(SMALL)]).ok().filter(|n| *n > 0)?;
+        left -= n;
+        if refused.is_none() && !share.hold(req.body.len() + n) {
+            refused = Some(refusal(503, "busy"));
+            req.body = Vec::new();
+        }
+        // The rest of a refused body is read and dropped, or the client would not get the answer.
+        if refused.is_none() {
+            // Exactly: doubling could take twice what is counted.
+            req.body.reserve_exact(if req.body.capacity() < req.body.len() + n {
+                (length - req.body.len()).min(GROW)
+            } else {
+                0
+            });
+            req.body.extend_from_slice(&chunk[..n]);
+        }
+    }
+    match refused {
+        Some(res) => Some(Err(res)),
+        None => Some(Ok(req)),
+    }
 }
 
 fn write_response(mut stream: &TcpStream, res: &Response) {
@@ -335,6 +474,14 @@ fn main() {
     if !config.password_accounts && !config.rootcard_accounts {
         fail("ROOTPASSD_PASSWORD_ACCOUNTS and ROOTPASSD_ROOTCARD_ACCOUNTS cannot both be 0: nobody could sign in");
     }
+    let in_flight = limit("ROOTPASSD_MAX_IN_FLIGHT_MIB").unwrap_or(IN_FLIGHT_MIB);
+    if in_flight < MAX_BODY / (1024 * 1024) {
+        fail("ROOTPASSD_MAX_IN_FLIGHT_MIB must be at least 8, the size of the largest request");
+    }
+    let budget = Arc::new(Budget {
+        max: in_flight.saturating_mul(1024 * 1024),
+        used: AtomicUsize::new(0),
+    });
     let trust_proxy = std::env::var("ROOTPASSD_TRUST_PROXY").is_ok_and(|v| v == "1");
     let data = std::env::var_os("ROOTPASSD_DATA").map(|p| Store::open(PathBuf::from(p)));
     let state = data.as_ref().map(Store::load).unwrap_or_default();
@@ -344,6 +491,7 @@ fn main() {
     eprintln!("rootpassd: holds {}", usage(&server));
     let mut logged = None;
     let (jobs, queue) = mpsc::channel::<Job>();
+    let answers = Arc::clone(&budget);
     let active = Arc::new(AtomicUsize::new(0));
     std::thread::spawn(move || {
         for stream in listener.incoming() {
@@ -353,19 +501,20 @@ fn main() {
                 continue; // dropping the stream closes it
             }
             let jobs = jobs.clone();
+            let budget = Arc::clone(&budget);
             // A thread that cannot start drops its closure, the slot with it.
             let _ = std::thread::Builder::new().spawn(move || {
                 let _slot = slot;
-                serve(&stream, trust_proxy, &jobs);
+                serve(&stream, trust_proxy, &jobs, &budget);
             });
         }
     });
-    for (req, reply) in queue {
+    for (req, share, reply) in queue {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
-        let res = route(&mut server, &req, now, &mut random);
+        let mut res = route(&mut server, &req, now, &mut random);
         if res.changed
             && let Some(store) = &data
             && let Err(e) = store.save(&mut server)
@@ -386,7 +535,13 @@ fn main() {
                 usage(&server)
             );
         }
-        let _ = reply.send(res);
+        // The request is done with before its answer is counted. A change has a small answer, so none is lost here.
+        drop((req, share));
+        let mut share = Share::new(&answers);
+        if !share.hold(res.body.as_ref().map_or(0, Vec::len)) {
+            res = refusal(503, "busy");
+        }
+        let _ = reply.send((res, share));
     }
 }
 
@@ -415,8 +570,9 @@ fn usage(server: &Server) -> String {
     )
 }
 
-/// A request for the thread that owns the state, and where its answer goes.
-type Job = (Request, mpsc::Sender<Response>);
+/// A request for the thread that owns the state, what its body holds of the [`Budget`], and where the answer goes with what
+/// that holds.
+type Job = (Request, Share, mpsc::Sender<(Response, Share)>);
 
 /// One of the [`MAX_CONNECTIONS`]; given back when dropped.
 struct Slot(Arc<AtomicUsize>);
@@ -435,23 +591,23 @@ impl Drop for Slot {
 }
 
 /// Read one request from `stream`, have the state's thread handle it, and write the answer.
-fn serve(stream: &TcpStream, trust_proxy: bool, jobs: &mpsc::Sender<Job>) {
-    let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
+fn serve(stream: &TcpStream, trust_proxy: bool, jobs: &mpsc::Sender<Job>, budget: &Arc<Budget>) {
     let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
-    let req = match read_request(stream, trust_proxy) {
+    let ask = |req: Request, share: Share| {
+        let (reply, answer) = mpsc::channel();
+        jobs.send((req, share, reply)).ok()?;
+        answer.recv().ok()
+    };
+    let mut share = Share::new(budget);
+    let req = match read_request(stream, trust_proxy, &mut share, |req| {
+        ask(req, Share::new(budget)).map(|(res, _)| res)
+    }) {
         Some(Ok(r)) => r,
-        Some(Err(status)) => {
-            let _ = (&*stream).write_all(
-                format!("HTTP/1.1 {status} Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes(),
-            );
-            return;
-        }
+        Some(Err(res)) => return write_response(stream, &res),
         None => return,
     };
-    let (reply, answer) = mpsc::channel();
-    if jobs.send((req, reply)).is_ok()
-        && let Ok(res) = answer.recv()
-    {
+    // The answer's share is held until it is written.
+    if let Some((res, _share)) = ask(req, share) {
         write_response(stream, &res);
     }
 }
@@ -479,5 +635,25 @@ mod tests {
         assert_eq!(read_line_limited(&mut &long[..]), Some(Err(431)));
         assert_eq!(read_line_limited(&mut &b"no end"[..]), Some(Err(431)));
         assert_eq!(read_line_limited(&mut &b""[..]), None);
+    }
+
+    /// [SRV-26]: large requests and answers share a budget, small ones pass, and one alone may be larger than it.
+    #[test]
+    fn a_budget_bounds_what_is_in_flight() {
+        let budget = Arc::new(Budget {
+            max: 4 * SMALL,
+            used: AtomicUsize::new(0),
+        });
+        let mut a = Share::new(&budget);
+        assert!(a.hold(2 * SMALL) && a.hold(3 * SMALL));
+        let mut b = Share::new(&budget);
+        assert!(b.hold(SMALL), "small ones are not counted");
+        assert!(!b.hold(2 * SMALL));
+        assert_eq!(budget.used.load(Ordering::SeqCst), 3 * SMALL);
+        drop(a);
+        assert!(b.hold(100 * SMALL), "alone");
+        assert!(!Share::new(&budget).hold(2 * SMALL));
+        drop(b);
+        assert_eq!(budget.used.load(Ordering::SeqCst), 0);
     }
 }

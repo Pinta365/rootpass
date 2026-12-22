@@ -776,6 +776,18 @@ THREAT_MODEL.md AR-P2.
   a full server does not hold up revoking a device, except in the rare case that a step is just full or that the same
   upload carries larger changes. Also then the device is removed at the server at once ([CLI-15] item 1).
 
+- **[SRV-26]** **Memory in flight.** The server bounds what it holds only for a moment, apart from [SRV-25]:
+  - The bytes of request bodies being read or handled and of answers being written share a budget of the whole server,
+    set by the operator; what does not fit → 503 `busy`, and the client tries again at its next sync. A body counts as it
+    arrives. Requests and answers up to 64 KiB are not counted, and one alone may be larger than the budget.
+  - A body over 64 KiB is read only for a store ([SRV-6]) and for forgetting ([SRV-9]), after checking the session, and
+    for a first sign-in with a rootcard log ([SRV-3]) → 413 `too_large` elsewhere. A body with more than 500 000 of
+    `[`, `{` and `,` is refused before it is parsed → 413 `too_large`. A request arrives within 120 s.
+  - Signals ([SRV-17]) take at most 16 MiB and mailbox messages ([SRV-8]) at most 8 MiB in all, 256 bytes added to
+    each → 429 `rate_limited`.
+
+  *Rationale:* without this anyone who reaches the server could use up its memory without signing in.
+
 ### 11.4 HTTP binding
 
 - **[SRV-11]** The server has a base URL, `https` (a client MAY allow `http` to this machine for development, and
@@ -819,7 +831,7 @@ THREAT_MODEL.md AR-P2.
   and the stored `head` and `epochs`, so the device can adopt and retry ([HED-3]).
 - **[SRV-15]** Errors are `{code}` with a status: 400 for a malformed request and rootcard or rootpass verification codes,
   401 `unauthorized`, 403 `not_allowed` ([SRV-20], [SRV-22]), 404 `not_found`, 409 `stale` and `fork`, 409 `direct` (a head write in direct mode), 409 `taken` (a mailbox already holds another message, [SRV-8]) and
-  `not_empty` ([SRV-16]), 413 `too_large`, 429 `rate_limited`, 507 `quota` (more than a limit of the
+  `not_empty` ([SRV-16]), 413 `too_large`, 429 `rate_limited`, 503 `busy` ([SRV-26]), 507 `quota` (more than a limit of the
   identity, [SRV-10], or of the server, [SRV-25]).
 - **[SRV-19]** **Durable state.** The server keeps each identity's log, devices (with their last sign-in, [SRV-24]), kit `auth` key, mode, stores, epochs and records durably
   and makes a change durable before it answers; sessions, challenges, mailboxes and signals may live in memory only. A
