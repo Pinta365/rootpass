@@ -15,17 +15,18 @@ fn kind(category: &str) -> Option<&'static str> {
         "003" => "note",
         "004" => "identity",
         "114" => "ssh_key",
-        // Bank account, database, driver's licence, outdoor licence, membership, passport, rewards, social security
-        // number, wireless router, server, email account, API credential, medical record, software licence: notes
-        // whose fields are all kept as custom fields.
-        "100" | "101" | "102" | "103" | "104" | "105" | "106" | "107" | "108" | "109" | "110" | "111" | "112"
-        | "113" => "note",
         // 006 Document: the file is an attachment (#33).
-        _ => return None,
+        "006" => return None,
+        // Bank account, database, driver's licence, outdoor licence, membership, passport, rewards, social security
+        // number, wireless router, server, email account, API credential, medical record, software licence (100–113),
+        // and any category 1Password adds later: notes whose fields are all kept as custom fields, so no secret is
+        // left behind.
+        _ => "note",
     })
 }
 
-/// `YYYY-MM-DD` of a time in seconds (UTC).
+/// `YYYY-MM-DD` of a time in seconds (UTC). 1Password keeps a picked date at about noon UTC (its sample stores
+/// 1981-01-01 as 347198460, 12:01 UTC), so the UTC day is the one the user picked in any time zone.
 fn date(t: i64) -> String {
     // Civil date from days (H. Hinnant's algorithm).
     let z = t.div_euclid(86_400) + 719_468;
@@ -252,9 +253,8 @@ pub(super) fn csv_row(r: &Row, out: &mut Out) {
     d.title(r.get("title"));
     d.set("username", r.get("username"));
     d.set("password", r.get("password"));
-    for u in r.get("url").split(',') {
-        d.url(u);
-    }
+    // One address: 1Password writes only the first, and a comma inside it is part of the URL.
+    d.url(r.get("url"));
     d.totp(r.get("otpauth"));
     d.set("note", r.get("notes"));
     d.custom("Tags", r.get("tags"), false);

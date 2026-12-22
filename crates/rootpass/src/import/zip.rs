@@ -9,6 +9,7 @@
 
 use super::{IMPORT_LIMIT, bad};
 use crate::error::Result;
+use zeroize::Zeroizing;
 
 const EOCD: u32 = 0x0605_4b50;
 const CENTRAL: u32 = 0x0201_4b50;
@@ -38,8 +39,8 @@ fn usize_at(b: &[u8], i: usize) -> Result<usize> {
     usize::try_from(u32_at(b, i)?).map_err(|_| bad())
 }
 
-/// The contents of the entry named `name`. → `bad_import`
-pub(super) fn entry(b: &[u8], name: &str) -> Result<Vec<u8>> {
+/// The contents of the entry named `name`, erased when dropped: it holds every password of the export. → `bad_import`
+pub(super) fn entry(b: &[u8], name: &str) -> Result<Zeroizing<Vec<u8>>> {
     // The end record is the last 22 bytes plus a comment of at most 65535 bytes.
     let lo = b.len().saturating_sub(22 + 65_535);
     let eocd = (lo..=b.len().saturating_sub(22))
@@ -83,13 +84,23 @@ pub(super) fn entry(b: &[u8], name: &str) -> Result<Vec<u8>> {
             u16_at(b, add(local, 28)?)?,
         )?;
         let data = b.get(start..add(start, csize)?).ok_or_else(bad)?;
-        let out = match method {
-            0 => data.to_vec(),
-            8 => miniz_oxide::inflate::decompress_to_vec_with_limit(data, usize_).map_err(|_| bad())?,
-            _ => return Err(bad()),
-        };
-        if out.len() != usize_ {
+        if method != 0 && method != 8 {
             return Err(bad());
+        }
+        // One buffer of the stated size, inflated into in place, so no copy is left behind unerased.
+        let mut out = Zeroizing::new(vec![0u8; usize_]);
+        if method == 0 {
+            if data.len() != usize_ {
+                return Err(bad());
+            }
+            out.copy_from_slice(data);
+        } else {
+            // A stream longer than the stated size fails (`HasMoreOutput`), a shorter one is caught below.
+            let n = miniz_oxide::inflate::decompress_slice_iter_to_slice(&mut out, core::iter::once(data), false, true)
+                .map_err(|_| bad())?;
+            if n != usize_ {
+                return Err(bad());
+            }
         }
         return Ok(out);
     }

@@ -550,7 +550,11 @@ const ONEPASSWORD: &str = r#"{"accounts":[{"attrs":{"accountName":"A","name":"A"
 {"uuid":"i6","favIndex":0,"createdAt":1600000000,"updatedAt":1600000000,"state":"active","categoryUuid":"006",
  "details":{"documentAttributes":{"fileName":"a.pdf","documentId":"d","decryptedSize":3}},"overview":{"title":"Doc"}},
 {"uuid":"i7","favIndex":0,"createdAt":1600000000,"updatedAt":1600000000,"state":"archived","categoryUuid":"005",
- "details":{"password":"generated"},"overview":{"title":"Old password"}}
+ "details":{"password":"generated"},"overview":{"title":"Old password"}},
+{"uuid":"i8","favIndex":0,"createdAt":1600000000,"updatedAt":1600000000,"state":"active","categoryUuid":"999",
+ "details":{"sections":[{"title":"","fields":[
+   {"title":"recovery phrase","id":"seed","value":{"concealed":"abandon ability"}}]}]},
+ "overview":{"title":"Wallet"}}
 ]}]}]}"#;
 
 fn by_title<'a>(i: &'a Imported, t: &str) -> &'a Value {
@@ -561,7 +565,7 @@ fn by_title<'a>(i: &'a Imported, t: &str) -> &'a Value {
 fn onepassword_pux_json() {
     let i = run(ONEPASSWORD);
     assert_eq!(i.format, Format::OnePasswordPux);
-    assert_eq!(i.items.len(), 6);
+    assert_eq!(i.items.len(), 7);
     assert_eq!(i.skipped, 1); // the document
     let a = by_title(&i, "Example");
     assert_eq!(top(a, "type"), Some(&Value::from("login")));
@@ -618,6 +622,11 @@ fn onepassword_pux_json() {
     let old = by_title(&i, "Old password");
     assert_eq!(f(old, "password"), "generated");
     assert!(custom(old).contains(&("1Password".into(), "Archived".into(), false)));
+
+    // A category this importer does not know is kept as a note, its secrets with it.
+    let wallet = by_title(&i, "Wallet");
+    assert_eq!(top(wallet, "type"), Some(&Value::from("note")));
+    assert!(custom(wallet).contains(&("recovery phrase".into(), "abandon ability".into(), true)));
     for it in &i.items {
         crate::item::check_item(it).unwrap();
     }
@@ -627,15 +636,18 @@ fn onepassword_pux_json() {
 fn onepassword_csv() {
     let i = run("Title,Url,Username,Password,OTPAuth,Favorite,Archived,Tags,Notes\n\
                  Example,https://example.com,alice,pw,otpauth://totp/x?secret=JBSWY3DPEHPK3PXP,true,false,a,n\n\
-                 Old,https://old.example,bob,pw2,,false,true,,\n");
+                 Old,https://old.example,bob,pw2,,false,true,,\n\
+                 Comma,\"https://a.example/x?next=b,evil.example/y\",c,pw3,,false,false,,\n");
     assert_eq!(i.format, Format::OnePasswordCsv);
-    assert_eq!(i.items.len(), 2);
+    assert_eq!(i.items.len(), 3);
     let a = &i.items[0];
     assert_eq!(f(a, "username"), "alice");
     assert_eq!(f(a, "totp"), "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP");
     assert_eq!(f(a, "note"), "n");
     assert_eq!(urls(a), ["https://example.com/"]);
     assert!(custom(&i.items[1]).contains(&("1Password".into(), "Archived".into(), false)));
+    // A comma inside the address does not make a second autofill address.
+    assert_eq!(urls(&i.items[2]), ["https://a.example/x?next=b,evil.example/y"]);
 }
 
 /// A ZIP archive with the given entries, stored (`deflate` false) or deflated.
@@ -702,7 +714,7 @@ fn onepassword_pux_zip() {
         );
         let i = parse(&z, NOW).unwrap();
         assert_eq!(i.format, Format::OnePasswordPux);
-        assert_eq!(i.items.len(), 6);
+        assert_eq!(i.items.len(), 7);
     }
 }
 
