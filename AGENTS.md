@@ -39,7 +39,7 @@ Run them before every commit. CI runs them too.
 5. **Clients load no remote code.** The rootcard password and the kit code are typed only into the client's own pages.
 6. **Every rule has a test** (accept and reject), every parser a fuzz target, every security fix a regression vector.
 7. **Documentation is part of the change.** Keep `README.md` (short: what rootpass is, its review status, how to
-   install a test build) and the documents it links current in the same commit as the change that affects them.
+   install it) and the documents it links current in the same commit as the change that affects them.
    A spec rule that changes updates THREAT_MODEL.md if a threat or mitigation changes; work that finishes an issue
    closes it (`Closes #n`) with the rule ids; new open work becomes a labelled issue, never a roadmap file; a review
    finding not fixed now becomes a `security` issue and goes into THREAT_MODEL.md.

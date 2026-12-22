@@ -4,7 +4,7 @@ labels: ["bug", "triage"]
 body:
   - type: markdown
     attributes:
-      value: "A vulnerability goes through private reporting (SECURITY.md), never a public issue. rootpass is not reviewed yet: do not keep real passwords in it."
+      value: "A vulnerability goes through private reporting (SECURITY.md), never a public issue. Never paste a real password, kit code or export file here."
   - type: dropdown
     id: area
     attributes:

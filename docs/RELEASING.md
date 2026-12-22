@@ -1,7 +1,7 @@
 # rootpass: releasing
 
-Agents prepare a release; the owner publishes it by pushing a tag. Before the external review (issue #4) only
-pre-releases marked as unreviewed are published; `v0.0.2` is the first, and also validates trusted publishing. On crates.io, `rootpass`, `rootpass-server` and `rootpassd` 0.0.1 are placeholders that reserve the names (no
+Agents prepare a release; the owner publishes it by pushing a tag. Versions below 1.0 are published
+as pre-releases, and the notes say that rootpass is not externally reviewed. On crates.io, `rootpass`, `rootpass-server` and `rootpassd` 0.0.1 are placeholders that reserve the names (no
 code); the first real release of each must be a higher version.
 
 1. **Prepare (agent):** write `docs/releases/vX.Y.Z.md`, bump `version` in the root `Cargo.toml` and the `rootpass` dependency of `rootpass-server`,
@@ -23,6 +23,9 @@ code); the first real release of each must be a higher version.
 Published crates: `rootpass` and `rootpass-server` (with the binary `rootpassd`), in that order. The crate
 `rootpassd` only reserves the name. `rootpass-wasm`
 and `rootpass-ffi` are not published (`publish = false`).
+
+5. **Stores (owner):** upload the Web Store zip and the AAB. The texts, privacy answers and images are in
+   [store/README.md](store/README.md).
 
 ## Setup
 

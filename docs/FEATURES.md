@@ -135,6 +135,7 @@ Legend: ✓ done · `#n` missing, tracked in that issue · n/a not relevant, wit
 |---|---|---|---|
 | Screenshots blocked, allowed for a moment under Advanced settings | [CLI-4] | n/a (a browser page cannot block them) | ✓ |
 | Light and dark look following the system | | ✓ | ✓ |
+| Notice at setup and in Settings: not externally reviewed, no guarantee, keep a separate backup | | ✓ | ✓ |
 | Link to the [privacy policy](https://rootpass.56k.guru/privacy/) at setup and in Settings | | ✓ | ✓ |
 | Licenses of rootpass and of the software in the package, in Settings | | ✓ | ✓ |
 

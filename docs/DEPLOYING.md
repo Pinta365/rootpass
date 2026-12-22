@@ -1,9 +1,9 @@
 # rootpass: running rootpassd
 
-Neither client presets a server: a user gives the address of one they run or choose ([CLI-13]). A server holds ciphertext
-only ([SRV-1]), but rootpass is not externally reviewed: test data only. Identities with a master password and rootcard
-identities are both served by default, and either can be turned off (below). A user moves from one server to another
-under Sync, *Move to another server* ([CLI-14]).
+Neither client presets a server: a user gives the address of one they run or choose ([CLI-13]). A server holds
+ciphertext only ([SRV-1]), but rootpass is not externally reviewed and comes with no guarantee: back up the server's
+data. Identities with a master password and rootcard identities are both served by default, and either can be turned off
+(below). A user moves from one server to another under Sync, *Move to another server* ([CLI-14]).
 
 `rootpassd` speaks plain HTTP/1.1 on a loopback port and needs a TLS proxy in front of it (THREAT_MODEL.md AR-P11). The
 origin it is configured with is part of every sign-in ([SRV-5]) and proof ([SRV-3]); changing it signs every device out

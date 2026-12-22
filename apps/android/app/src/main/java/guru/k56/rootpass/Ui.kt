@@ -1,5 +1,7 @@
 package guru.k56.rootpass
 
+import android.view.WindowInsetsController
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -31,6 +33,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,7 +77,14 @@ private val Dark = darkColorScheme(
 
 @Composable
 fun Theme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) Dark else Light) {
+    val dark = isSystemInDarkTheme()
+    // The app draws behind the system bars: dark clock and icons on the light surface, light ones on the dark.
+    val window = LocalActivity.current?.window
+    SideEffect {
+        val bars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        window?.insetsController?.setSystemBarsAppearance(if (dark) 0 else bars, bars)
+    }
+    MaterialTheme(colorScheme = if (dark) Dark else Light) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) { content() }
     }
 }

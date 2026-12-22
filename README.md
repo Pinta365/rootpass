@@ -6,8 +6,8 @@ End-to-end encrypted password manager unlocked with a master password or your
 [rootcard](https://github.com/rootcard/rootcard) identity, together with a device you hold. Chrome/Edge extension, Android app, Rust core and an optional sync server that only sees ciphertext.
 
 > **Not externally reviewed.** rootpass works end to end, but nobody outside the project has reviewed the design or the
-> code. Internal reviews, for example by Claude Fable, are made continuously ([docs/reviews](docs/reviews/)). Do not store passwords
-> you cannot afford to lose or leak, and keep an export file.
+> code. Internal reviews, for example by Claude Fable, are made continuously ([docs/reviews](docs/reviews/)). rootpass comes
+> with no guarantee that it works, so keep a separate backup of your passwords.
 
 ## How it works
 
@@ -26,7 +26,7 @@ End-to-end encrypted password manager unlocked with a master password or your
 - **Features.** Logins, notes, cards, identities, SSH keys and PKI keys with certificates, autofill, one-time codes (TOTP), a password generator, password health (weak, reused and old, and a breach check when you start it), import from
   Bitwarden, Proton Pass, KeePassXC, Chrome and Firefox, encrypted export, and unencrypted export to Bitwarden JSON or CSV.
 
-## Install a test build
+## Install a build from CI
 
 Builds come from CI: open the newest successful run on `main` under
 [Actions → CI](https://github.com/rootcard/rootpass/actions/workflows/ci.yml) and download the artifact you need.
