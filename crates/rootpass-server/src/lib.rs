@@ -467,7 +467,7 @@ impl Server {
     /// `POST /v0/register` for a password identity ([SRV-21]): its first device, signed by that device's own `auth`
     /// key, which creates the identity; or a device recovering with the kit, signed by the identity's kit `auth` key
     /// ([KIT-5]). Nothing in it depends on the master password alone ([PW-4]).
-    fn register_password(&mut self, m: &Map, client: &str, now: i64, random: Random) -> ApiResult<Value> {
+    fn register_password(&mut self, m: &Map, client: Option<&str>, now: i64, random: Random) -> ApiResult<Value> {
         members(m, &["account", "device", "auth", "by", "nonce", "sig"])?;
         let account = string(m, "account")?.to_string();
         if self.check_kind(&account)? != Source::Password {
@@ -493,7 +493,7 @@ impl Server {
         rootpass::server::verify_register(&key, by, &account, &device, &auth, &nonce, &self.config.origin, &sig)
             .map_err(|_| UNAUTHORIZED)?;
         self.check_room(&account)?;
-        if by == Registrar::Device {
+        if let (Registrar::Device, Some(client)) = (by, client) {
             self.count_new(client, now)?;
         }
         let id = self
@@ -590,8 +590,14 @@ impl Server {
         self.store_mailbox(&auth, name, body, now, true)
     }
 
+    /// [`Server::register_from`] for an application that does not know the client's address: it limits new password
+    /// identities itself.
+    pub fn register(&mut self, body: &Value, now: i64, random: Random) -> ApiResult<Value> {
+        self.register_from(body, None, now, random)
+    }
+
     /// `POST /v0/register` ([SRV-3], [SRV-4]; [SRV-21] for a password identity).
-    pub fn register(&mut self, body: &Value, client: &str, now: i64, random: Random) -> ApiResult<Value> {
+    pub fn register_from(&mut self, body: &Value, client: Option<&str>, now: i64, random: Random) -> ApiResult<Value> {
         let m = obj(body)?;
         if m.get("log").is_none() {
             return self.register_password(m, client, now, random);

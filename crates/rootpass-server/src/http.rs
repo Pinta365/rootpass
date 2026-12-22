@@ -109,7 +109,7 @@ pub fn route(server: &mut Server, req: &Request, now: i64, random: Random) -> Re
     let open = match (method, parts.as_slice()) {
         ("POST", ["challenge"]) => Some((body().and_then(|b| server.challenge(&b, now, random)), false)),
         ("POST", ["register"]) => Some((
-            body().and_then(|b| server.register(&b, &rate_client(&req.client), now, random)),
+            body().and_then(|b| server.register_from(&b, Some(&rate_client(&req.client)), now, random)),
             true,
         )),
         ("POST", ["login"]) => {
