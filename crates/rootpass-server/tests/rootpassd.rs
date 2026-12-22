@@ -156,3 +156,74 @@ fn bad_switches_stop_the_start() {
         assert!(!status.success() && err.contains(env[0].0), "{env:?}: {err}");
     }
 }
+
+/// [SRV-10], [SRV-25]: a refusal is logged with the setting that raises the limit, once a minute, and names no
+/// identity.
+#[test]
+fn a_refusal_names_the_setting() {
+    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rootpassd"))
+        .env("ROOTPASSD_PORT", port.to_string())
+        .env("ROOTPASSD_MAX_IDENTITIES", "1")
+        .env_remove("ROOTPASSD_DATA")
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut log = child.stderr.take().unwrap();
+    let daemon = Daemon(child);
+    let addr = format!("127.0.0.1:{port}");
+    let started = Instant::now();
+    while TcpStream::connect(&addr).is_err() {
+        assert!(started.elapsed() < Duration::from_secs(10), "rootpassd did not start");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let post = |path: &str, body: &str| {
+        let mut s = TcpStream::connect(&addr).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        s.write_all(format!("POST {path} HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes())
+            .unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).unwrap();
+        out
+    };
+    let mut rng = rootcard::testing::TestRandom::new(b"rootpassd-refusal");
+    let origin = format!("http://127.0.0.1:{port}");
+    let mut register = || {
+        let account = rootpass::account::generate(&mut rng);
+        let dev = rootpass::device::DeviceKeys::new_device(&rng.bytes::<32>(), &rng.bytes::<32>(), &account, &mut rng)
+            .unwrap();
+        let answer = post("/v0/challenge", &format!("{{\"account\":\"{account}\"}}"));
+        let nonce = answer
+            .split("\"challenge\":\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap();
+        let n = rootcard::encoding::base64url_decode_fixed::<32>(nonce).unwrap();
+        let by = rootpass::server::Registrar::Device;
+        let input = rootpass::server::register_input(by, &account, &dev.id, &dev.auth_public, &n, &origin);
+        let id = rootcard::encoding::base64url_encode(&dev.id);
+        let auth = rootcard::keys::format_key(rootcard::keys::KeyType::Ed25519, &dev.auth_public);
+        let sig = rootcard::encoding::base64url_encode(&dev.sign(&input));
+        let body = format!(
+            "{{\"account\":\"{account}\",\"auth\":\"{auth}\",\"by\":\"device\",\"device\":\"{id}\",\"nonce\":\"{nonce}\",\"sig\":\"{sig}\"}}"
+        );
+        (account, post("/v0/register", &body))
+    };
+    let (_, first) = register();
+    assert!(first.starts_with("HTTP/1.1 200 "), "{first}");
+    let refused = [register(), register()];
+    for (_, answer) in &refused {
+        assert!(answer.starts_with("HTTP/1.1 507 "), "{answer}");
+    }
+    drop(daemon);
+    let mut text = String::new();
+    log.read_to_string(&mut text).unwrap();
+    assert_eq!(text.matches("ROOTPASSD_MAX_IDENTITIES").count(), 1, "{text}");
+    assert!(text.contains("holds 1 of 1 identities"), "{text}");
+    assert!(
+        refused.iter().all(|(account, _)| !text.contains(account.as_str())),
+        "{text}"
+    );
+}

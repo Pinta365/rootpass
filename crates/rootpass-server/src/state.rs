@@ -2,7 +2,7 @@
 //! sessions, mailboxes, signals and rate windows live in memory only, so a restart signs every device out.
 
 use rootcard::encoding::{base64url_decode_fixed, base64url_encode};
-use rootcard::json::{Map, Value};
+use rootcard::json::{Map, Value, canonical};
 use rootcard::keys::{KeyType, format_key, parse_key};
 use rootpass::head::{EpochRecord, Head};
 use rootpass::item::ItemRecord;
@@ -20,10 +20,26 @@ pub struct StoredStore {
     pub records: BTreeMap<[u8; 16], ItemRecord>,
 }
 
+/// The step in which the parts of a store and an identity that security changes add to are counted
+/// ([SRV-10], [SRV-25]).
+pub const STEP: usize = 16 * 1024;
+
+/// What an identity takes besides its stores: its rootcard log, counted four times since it is held parsed, and 8 KiB
+/// for its registered devices and keys, in whole [`STEP`]s.
+pub(crate) fn base_bytes(log: &[Value]) -> usize {
+    let log: usize = log.iter().map(|e| canonical(e).len()).sum();
+    (8 * 1024 + 4 * log).next_multiple_of(STEP)
+}
+
 impl StoredStore {
-    /// The bytes it takes, for quotas.
+    /// The bytes it takes, for quotas ([SRV-10], [SRV-25]): the encrypted body and records, and the rest of the head
+    /// (keys, signatures) with the epoch records in whole [`STEP`]s. A rotation or an enrollment adds a few hundred bytes to
+    /// that rest, so counted this way it takes no more room except when a step is full.
     pub fn bytes(&self) -> usize {
-        self.head.to_bytes().len() + self.records.values().map(|r| r.ct.len() + 128).sum::<usize>()
+        let body = self.head.body_ct.len();
+        let epochs: usize = self.epochs.iter().map(|e| canonical(&e.to_value()).len()).sum();
+        let rest = self.head.to_bytes().len().saturating_sub(body.div_ceil(3) * 4) + epochs;
+        body + rest.next_multiple_of(STEP) + self.records.values().map(|r| r.ct.len() + 128).sum::<usize>()
     }
 }
 
@@ -47,9 +63,14 @@ pub struct Identity {
 }
 
 impl Identity {
-    /// The bytes its stores take ([`StoredStore::bytes`]).
+    /// The bytes its stores take ([`StoredStore::bytes`]), for its own quota.
     pub fn bytes(&self) -> usize {
         self.stores.values().map(StoredStore::bytes).sum()
+    }
+
+    /// Everything durable it takes, for the limit of the whole server: its stores, log and devices.
+    pub fn held(&self) -> usize {
+        self.bytes() + base_bytes(&self.log)
     }
 }
 

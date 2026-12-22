@@ -2697,7 +2697,7 @@ async function runSync() {
     }
     await refreshSeen(s);
     const quota = refused.length === 0 ? '' : `; ${refused.length === 1 ? '1 store' : `${refused.length} stores`} not ` +
-      'synced: the server keeps no more for this identity (quota)';
+      'synced: the sync server is full, or keeps no more for this identity. Your changes stay on this device until it has room';
     syncState(`with ${cfg.url}: ${[...new Set(outcomes)].join(', ')}${quota} at ${new Date().toLocaleTimeString()}`);
     done();
     await settle();

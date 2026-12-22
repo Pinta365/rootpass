@@ -490,7 +490,7 @@ class Sync(private val db: Kv) {
         recordsIn: MutableMap<String, String>,
         replace: (Store) -> Unit,
     ): Result {
-        var store = storeIn
+        val store = storeIn
         var records = recordsIn
         val sid = unb64(storeId)
         val path = "/stores/$storeId"
@@ -503,8 +503,8 @@ class Sync(private val db: Kv) {
                 null
             }
 
-            fun push(head: String, recs: Map<String, String>, have: Map<String, String>?): String {
-                val present = listed(store).keyList()
+            fun push(head: String, recs: Map<String, String>, have: Map<String, String>?, from: Store = store): String {
+                val present = listed(from).keyList()
                 val send = JSONArray()
                 for (id in present) {
                     val r = JSONObject(recs[id] ?: throw SyncError("incomplete"))
@@ -687,18 +687,25 @@ class Sync(private val db: Kv) {
                 recs.putAll(rotated)
                 head = fresh.commit() ?: head
             }
+            // The open store is given up only once the server has the result: a refused upload (`quota`, [SRV-10]) or one
+            // that got no answer leaves the store and what is saved as they were, and the next sync merges again.
+            var kept = false
+            try {
+                if (head == remoteHead || push(head, recs, remoteRevs, fresh) == "ok") {
+                    agreed(storeId, head, remoteEpochs, recs)
+                    kept = true
+                }
+            } finally {
+                if (!kept) {
+                    fresh.erase()
+                    fresh.destroy()
+                }
+            }
+            if (!kept) return@repeat // someone wrote in between: go again from their head
             store.erase()
             store.destroy()
-            store = fresh
             replace(fresh)
             keys.use(opener)
-            records = recs
-            if (head != remoteHead && push(head, recs, remoteRevs) != "ok") {
-                // Someone wrote in between: keep the rebased state locally and go again.
-                keep(storeId, recs, head, base = remoteHead, epochs = canon(knownEpochs(storeId, head, remoteEpochs)))
-                return@repeat
-            }
-            agreed(storeId, head, remoteEpochs, recs)
             return Result(recs, "merged")
         }
         throw SyncError("busy")

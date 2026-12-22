@@ -15,9 +15,9 @@ use rootpass::device::DeviceKeys;
 use rootpass::item::ItemRecord;
 use rootpass::kit;
 use rootpass::server::{self, Registrar};
-use rootpass::store::OpenStore;
+use rootpass::store::{NewDevice, OpenStore};
 use rootpass_server::http::{Request, route};
-use rootpass_server::{Config, Server, State};
+use rootpass_server::{Config, Limit, Server, State};
 
 const ORIGIN: &str = "https://sync.example";
 const T0: i64 = 1_800_000_000;
@@ -896,7 +896,7 @@ fn quotas() {
     assert_eq!((s, code(&v)), (507, "quota"));
 
     // Bytes: a head with an item that does not fit is refused, and the stored head stays.
-    t.server.config.max_bytes = 4096;
+    t.server.config.max_bytes = 24 * 1024;
     let stored = parse_json(&first.head().to_bytes()).unwrap();
     let big = first.put_item(None, &item(&"x".repeat(8000)), &mut t.rng).unwrap();
     first.commit(&mut t.rng).unwrap();
@@ -907,7 +907,7 @@ fn quotas() {
     assert_eq!(v.as_object().unwrap().get("head").unwrap(), &stored);
 }
 
-/// [SRV-10]: limits of the whole server refuse new identities and stores and leave those it holds alone.
+/// [SRV-25]: limits of the whole server refuse new identities and stores, and deleting makes room again.
 #[test]
 fn server_limits() {
     let mut t = T::new(b"server-limits");
@@ -932,29 +932,21 @@ fn server_limits() {
     assert_eq!(t.server.state.identities.len(), 1);
     t.server.config.max_identities = None;
 
-    // Bytes: once the server is full, no new store and no new identity, but the store it holds still syncs.
-    let put = |t: &mut T, store: &OpenStore, records: &[ItemRecord]| {
-        let path = format!("/v0/stores/{}", base64url_encode(&store.head().store));
-        t.call("PUT", &path, Some(&token), Some(put_body(store, records)))
-    };
-    let mut first = OpenStore::create(&account, "One", &dev, "Laptop", false, None, T0, &mut t.rng).unwrap();
-    t.server.config.max_total_bytes = Some(1);
-    assert_eq!(put(&mut t, &first, &[]).0, 200);
-    let second = OpenStore::create(&account, "Two", &dev, "Laptop", false, None, T0, &mut t.rng).unwrap();
-    let (s, v) = put(&mut t, &second, &[]);
-    assert_eq!((s, code(&v)), (507, "quota"));
+    // Bytes: a full server takes no new identity.
+    t.server.config.max_total_bytes = Some(t.server.held());
     assert_eq!(create(&mut t).2, 507);
-    let record = first.put_item(None, &item("More"), &mut t.rng).unwrap();
-    first.commit(&mut t.rng).unwrap();
-    assert_eq!(put(&mut t, &first, &[record]).0, 200);
+    assert_eq!(t.server.take_refused(), Some(Limit::TotalBytes));
+    let first = OpenStore::create(&account, "One", &dev, "Laptop", false, None, T0, &mut t.rng).unwrap();
+    assert_eq!(put_store(&mut t, &token, &first, &[]), (507, "quota".into()));
+    assert!(t.server.state.identities[&account].stores.is_empty());
+    t.server.config.max_total_bytes = None;
+    assert_eq!(put_store(&mut t, &token, &first, &[]).0, 200);
 
-    // A restart counts what is there, and deleting the store makes room again.
-    let used = t.server.state.identities[&account].bytes();
+    // A restart counts the same, and deleting the store makes room again.
     let mut again = rootpass_server::Server::new(t.server.config.clone(), t.server.state.clone());
-    again.config.max_total_bytes = Some(used + 1);
-    std::mem::swap(&mut t.server, &mut again);
-    assert_eq!(create(&mut t).2, 200);
-    t.server.config.max_total_bytes = Some(used);
+    assert_eq!(again.held(), t.server.held());
+    again.config.max_total_bytes = Some(again.held());
+    t.server = again;
     assert_eq!(create(&mut t).2, 507);
     let path = format!("/v0/stores/{}/delete", base64url_encode(&first.head().store));
     let delete: Value = Map::new()
@@ -963,6 +955,120 @@ fn server_limits() {
         .into();
     assert_eq!(t.call("POST", &path, Some(&token), Some(delete)).0, 200);
     assert_eq!(create(&mut t).2, 200);
+}
+
+fn put_store(t: &mut T, token: &str, store: &OpenStore, records: &[ItemRecord]) -> (u16, String) {
+    let path = format!("/v0/stores/{}", base64url_encode(&store.head().store));
+    let (s, v) = t.call("PUT", &path, Some(token), Some(put_body(store, records)));
+    let code = if s == 200 { String::new() } else { code(&v).to_string() };
+    (s, code)
+}
+
+/// [SRV-10], [SRV-25]: at the limit of bytes, of the whole server or of the identity, also one lowered below what is
+/// held, what grows is refused and leaves the stored head; reading, editing, deleting and rotating go on. Once the limit is raised
+/// the refused head is taken.
+#[test]
+fn a_full_store_is_edited_and_rotated_but_does_not_grow() {
+    for whole in [true, false] {
+        let mut t = T::new(b"server-hard-limit");
+        let who = identity(&mut t.rng);
+        let (dev, _) = device(&mut t.rng, &who.account);
+        let (phone, _) = device(&mut t.rng, &who.account);
+        let (_, v) = t.register(&who, &dev);
+        let token = str_of(&v, "token").to_string();
+        let mut s = OpenStore::create(&who.account, "One", &dev, "Laptop", false, None, T0, &mut t.rng).unwrap();
+        let new = NewDevice::of(&phone, &who.account, "Phone", false).unwrap();
+        s.add_device(&new, Some(&dev.id), T0, &mut t.rng).unwrap();
+        let mut a = s.put_item(None, &item("Mail"), &mut t.rng).unwrap();
+        let b = s.put_item(None, &item(&"x".repeat(3000)), &mut t.rng).unwrap();
+        s.commit(&mut t.rng).unwrap();
+        assert_eq!(put_store(&mut t, &token, &s, &[a.clone(), b.clone()]).0, 200);
+        let limit = |t: &mut T, n: usize| {
+            if whole {
+                t.server.config.max_total_bytes = Some(n);
+            } else {
+                t.server.config.max_bytes = n;
+            }
+        };
+        limit(&mut t, 1);
+
+        // An edit of the same size, and removing a device ([ROT-1]) or a new store key ([ROT-3]), take no more room.
+        a = s.put_item(Some(a.id), &item("Post"), &mut t.rng).unwrap();
+        s.commit(&mut t.rng).unwrap();
+        assert_eq!(put_store(&mut t, &token, &s, &[a.clone()]).0, 200);
+        let mut records = vec![a, b];
+        for n in 0..10 {
+            let gone = if n == 0 { vec![phone.id] } else { vec![] };
+            records = s.rotate(&gone, &records, &mut t.rng).unwrap();
+            s.commit(&mut t.rng).unwrap();
+            assert_eq!(put_store(&mut t, &token, &s, &records).0, 200);
+        }
+        assert_eq!(s.head().epoch, 11);
+
+        // One more item does, and the stored head stays.
+        let stored = s.head().to_bytes();
+        let more = s.put_item(None, &item("More"), &mut t.rng).unwrap();
+        s.commit(&mut t.rng).unwrap();
+        t.server.take_refused();
+        assert_eq!(
+            put_store(&mut t, &token, &s, std::slice::from_ref(&more)),
+            (507, "quota".into())
+        );
+        let expected = if whole { Limit::TotalBytes } else { Limit::Bytes };
+        assert_eq!(t.server.take_refused(), Some(expected));
+        let path = format!("/v0/stores/{}", base64url_encode(&s.head().store));
+        let (status, v) = t.call("GET", &path, Some(&token), None);
+        assert_eq!(status, 200);
+        assert_eq!(
+            v.as_object().unwrap().get("head").unwrap(),
+            &parse_json(&stored).unwrap()
+        );
+
+        // Raised, also over a restart, the same head is taken as it is.
+        t.server = rootpass_server::Server::new(t.server.config.clone(), {
+            let mut state = rootpass_server::State::from_value(&t.server.state.to_value()).unwrap();
+            state.sessions = t.server.state.sessions.clone();
+            state
+        });
+        limit(&mut t, 64 * 1024 * 1024);
+        assert_eq!(put_store(&mut t, &token, &s, std::slice::from_ref(&more)).0, 200);
+
+        // Lowered again: removing an item is taken though the store is still over the limit.
+        limit(&mut t, 1);
+        assert!(s.remove_item(&more.id));
+        s.commit(&mut t.rng).unwrap();
+        assert_eq!(put_store(&mut t, &token, &s, &[]).0, 200);
+    }
+}
+
+/// [SRV-25]: a full server refuses a rootcard log that takes another step, keeps the one it has, and still forgets the
+/// identity with it.
+#[test]
+fn a_full_server_refuses_a_much_longer_log_but_not_forgetting() {
+    let mut t = T::new(b"server-log-limit");
+    let mut who = identity(&mut t.rng);
+    let (dev, _) = device(&mut t.rng, &who.account);
+    assert_eq!(t.register(&who, &dev).0, 200);
+    let held = t.server.held();
+    t.server.config.max_total_bytes = Some(held);
+    // The next instance fits the step already counted; many of them do not.
+    who = next_instance(&who, &mut t.rng);
+    let (s, v) = t.register(&who, &dev);
+    assert_eq!(s, 200);
+    let token = str_of(&v, "token").to_string();
+    assert_eq!(t.server.held(), held);
+    let kept = who.log.len();
+    while 4 * who.log.iter().map(|e| canonical(e).len()).sum::<usize>() <= 8 * 1024 + 4096 {
+        who = next_instance(&who, &mut t.rng);
+    }
+    let (s, v) = t.register(&who, &dev);
+    assert_eq!((s, code(&v)), (507, "quota"));
+    assert_eq!(t.server.state.identities[&who.account].log.len(), kept);
+    let c = t.challenge(&who.account);
+    let proof = prove(&who.state, ProofBy::Account, &who.seed, &c, ORIGIN).unwrap();
+    let body: Value = Map::new().with("log", who.log.clone()).with("proof", proof).into();
+    assert_eq!(t.call("POST", "/v0/forget", Some(&token), Some(body)).0, 200);
+    assert_eq!(t.server.held(), 0);
 }
 
 /// [SRV-10]: the addresses of one IPv6 /64 share a limit; another /64 and IPv4 addresses have their own.
