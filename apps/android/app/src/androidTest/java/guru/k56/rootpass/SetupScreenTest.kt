@@ -4,6 +4,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Rule
 import org.junit.Test
@@ -22,10 +23,16 @@ class SetupScreenTest {
     fun freshInstallShowsSetup() {
         rule.onNodeWithText("Start a new Rootpass").assertIsDisplayed()
         rule.onNodeWithText("Create Rootpass").assertExists()
-        rule.onNodeWithText("Recover with the emergency kit").performClick()
+        // [CLI-13]: only on this phone unless the user chooses a server, whose address is not filled in.
+        rule.onNodeWithText("Sync server").assertDoesNotExist()
+        rule.onNodeWithText("Sync with a server").performScrollTo().performClick()
+        rule.onNodeWithText("Sync server").assertExists()
+        rule.onNodeWithText("Only on this phone").performScrollTo().performClick()
+        rule.onNodeWithText("Sync server").assertDoesNotExist()
+        rule.onNodeWithText("Recover with the emergency kit").performScrollTo().performClick()
         rule.onNodeWithText("Kit code").assertExists()
         rule.onNodeWithText("Recover").assertExists()
-        rule.onNodeWithText("Add this phone").performClick()
+        rule.onNodeWithText("Add this phone").performScrollTo().performClick()
         rule.onNodeWithText("Continue").assertExists()
     }
 }

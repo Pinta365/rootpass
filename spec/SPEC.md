@@ -1038,6 +1038,13 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   on. A device that holds the kit `auth` key ([KIT-5]) sets it again after a server refused its sign-in, because
   that server may have forgotten the identity.
 
+  **At setup:** the setup of an identity's first device asks the same choice, with *Only on this device* chosen until
+  the user picks Sync and gives an address. With Sync, the device registers before the kit is shown ([KIT-2]), with
+  the rootcard session or the new password identity's own key, so that a refusal ends the setup while nothing exists;
+  the store is uploaded at the first sync. Where the server already holds a store of the identity, or in `direct`
+  mode another device, the client removes its registration ([SRV-23]), creates nothing and tells the user to add the
+  device instead: a second first store would share nothing with the one in use.
+
   **Turning sync off** asks which of two things the user means, and does nothing before the answer:
   - *Keep it for my other devices:* the device stops syncing and changes nothing at the server; its registration
     stays, and turning sync on again signs it in.

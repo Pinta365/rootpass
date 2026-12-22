@@ -425,6 +425,37 @@ try {
       const shown = await text(a, tabA, 'account-id');
       check('the vault shows the account id for a new device', shown === account, shown);
 
+      // [CLI-13]: a new rootpass that syncs from the start: a server that cannot be reached ends the setup before a kit
+      // is shown; with one that can, the first unlock sends the store and nothing has to be turned on.
+      {
+        const n = launch();
+        browsers.push(n);
+        const { id: idN } = await n.send('Extensions.loadUnpacked', { path: ext });
+        const tabN = await n.page(`chrome-extension://${idN}/src/setup.html`);
+        await n.authenticator(tabN);
+        const startWith = (url) => n.evaluate(tabN, `(() => { const f = document.getElementById('signin');
+          f.querySelector('input[value=password]').click(); f.querySelector('input[value=sync]').click();
+          f.master.value = ${JSON.stringify(master)}; f.confirm.value = ${JSON.stringify(master)};
+          f.server.value = ${JSON.stringify(url)}; f.requestSubmit(); })()`);
+        const local = await n.evaluate(tabN, "document.getElementById('signin').where.value === 'local' && document.getElementById('server-row').hidden && document.getElementById('signin').server.value === ''");
+        check('a new rootpass stays on the device unless a server is chosen', local === true, String(local));
+        await startWith('http://127.0.0.1:9');
+        const lost = await n.waitFor(tabN, "/^Setup failed/.test(document.getElementById('status').textContent) && document.getElementById('kit').hidden && 'y'", 60000);
+        check('a server that cannot be reached ends the setup before the kit', lost === 'y', await text(n, tabN));
+        await startWith(pwServer);
+        const ready = await n.waitFor(tabN, "!document.getElementById('kit').hidden && 'y'", 60000);
+        await n.evaluate(tabN, "document.getElementById('kit-confirm').requestSubmit()");
+        const synced = await n.waitFor(tabN, "!document.getElementById('done-sync').hidden && document.getElementById('done-local').hidden && 'y'", 30000);
+        check('setup with a server says that sync is on', ready === 'y' && synced === 'y', await text(n, tabN));
+        await n.send('Page.navigate', { url: `chrome-extension://${idN}/src/vault.html` }, tabN);
+        await sleep(1500);
+        await n.evaluate(tabN, "document.getElementById('unlock').requestSubmit()");
+        const sent = await n.waitFor(tabN, "/uploaded|failed|could not/.test(document.getElementById('sync-state').textContent) && document.getElementById('sync-state').textContent", 60000);
+        check('the first unlock sends the new store', /uploaded/.test(sent ?? ''), sent);
+        const ka = await n.evaluate(tabN, "import('./db.js').then((d) => d.get('meta', 'kitauth')).then((k) => k.sent)");
+        check('the server has the kit auth key', ka === new URL(pwServer).origin, String(ka));
+      }
+
       // [ENR-3], [PW-5], [SRV-22]: a second browser joins with the account id and the master password.
       const join = async (pw, label) => {
         const b = launch();
@@ -1011,6 +1042,15 @@ try {
         const { id: idD } = await d.send('Extensions.loadUnpacked', { path: ext });
         const tabD = await d.page(`chrome-extension://${idD}/src/setup.html`);
         await d.authenticator(tabD);
+        // [CLI-13]: a second new rootpass beside the one the server holds is refused before a kit is shown.
+        await d.evaluate(tabD, `(() => { const f = document.getElementById('signin');
+          f.base.value = ${JSON.stringify(host)}; f.handle.value = ${JSON.stringify(handle)};
+          f.password.value = ${JSON.stringify(password)}; f.querySelector('input[value=sync]').click();
+          f.server.value = ${JSON.stringify(syncUrl)}; f.requestSubmit(); })()`);
+        const taken = await d.waitFor(tabD, "/failed/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 60000);
+        check('a new rootpass is not started where the identity has one', /already has a rootpass/.test(taken ?? '')
+          && await d.evaluate(tabD, "document.getElementById('kit').hidden"), taken);
+        await d.evaluate(tabD, "document.getElementById('status').textContent = ''");
         const wrongKit = kit.slice(0, -1) + (kit.endsWith('0') ? '1' : '0');
         await d.evaluate(tabD, `(() => { const f = document.getElementById('signin');
           f.base.value = ${JSON.stringify(host)}; f.handle.value = ${JSON.stringify(handle)};

@@ -162,6 +162,30 @@ export function rotateStore(store, revoke, records) {
 }
 
 /**
+ * [CLI-13]: a new rootpass starts at a server only where the identity has none yet; a second one beside it would share
+ * nothing with it. Otherwise this device's registration is taken back ([SRV-23]) and the user is told what to choose.
+ */
+export async function claimServer(api, { account, device }) {
+  const { stores } = await api.call('GET', '/stores');
+  let taken = stores.length > 0;
+  if (!taken && (await api.call('GET', '/settings')).mode === 'direct') {
+    // [SRV-16]: the server keeps no copy, so other devices are the only sign of a rootpass in use.
+    taken = (await api.call('GET', '/devices')).devices.length > 1;
+  }
+  if (!taken) return;
+  try {
+    const id = b64(device.id);
+    const { challenge } = await api.call('POST', '/challenge', { account });
+    await api.call('POST', `/devices/${id}/remove`, {
+      nonce: challenge, sig: b64(device.signRemove(account, device.id, unb64(challenge), api.origin)),
+    });
+  } catch {
+    // The registration of a key that no longer exists opens nothing.
+  }
+  throw new Error('This server already has a rootpass for this identity. Choose to add this device to it, or Only on this device.');
+}
+
+/**
  * Tell the server to forget revoked devices once the rotation is uploaded ([SRV-4]); clears the pending list. Each
  * removal is signed by this device over a fresh challenge ([SRV-23]): `signer` is `{ account, device, origin }`.
  */
