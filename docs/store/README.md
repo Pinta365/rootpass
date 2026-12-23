@@ -3,7 +3,7 @@
 The texts, answers and images for the Chrome Web Store, Firefox Add-ons and Google Play, kept here so that they say the same as
 each other and as the [privacy policy](https://rootpass.56k.guru/privacy/). The owner enters them in each store's
 console; nothing here is sent anywhere by itself. A change to what a client sends, stores or asks permission for changes
-this file in the same commit. Checked against version 0.6.3 and the stores' rules on 2026-12-22.
+this file in the same commit. Checked against version 0.7.0 and the stores' rules on 2026-12-23.
 
 Both descriptions say that rootpass is not externally reviewed and recommend a separate backup, as the clients do
 (DECISIONS.md, [#131](https://github.com/rootcard/rootpass/issues/131)).

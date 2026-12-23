@@ -393,7 +393,7 @@ dependencies = [
 
 [[package]]
 name = "rootpass"
-version = "0.7.0-rc.1"
+version = "0.7.0"
 dependencies = [
  "rootcard",
  "unicode-normalization",
@@ -412,7 +412,7 @@ dependencies = [
 
 [[package]]
 name = "rootpass-server"
-version = "0.7.0-rc.1"
+version = "0.7.0"
 dependencies = [
  "getrandom",
  "rootcard",
