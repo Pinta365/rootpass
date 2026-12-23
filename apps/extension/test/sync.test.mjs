@@ -693,7 +693,15 @@ test('[CLI-15] 5: an accepted store gets a device every open store lists, and al
 test('[CLI-15] 5: a device id listed with other keys than the open stores\' is replaced (AR-P7)', async () => {
   const { account, r, device, phone, first, phoneId } = await twoStores();
   // Another device under the phone's id: listed by id in every open store, but not with these keys.
-  const impostor = rp.Device.derive(r, rand(32), account, phone.id);
+  // About one auth seed in 256 is unusable ([DEV-5]): then another device half.
+  let impostor;
+  while (!impostor) {
+    try {
+      impostor = rp.Device.derive(r, rand(32), account, phone.id);
+    } catch (e) {
+      if (e.message !== 'bad_key') throw e;
+    }
+  }
   const other = rp.Store.create(account, 'Other', impostor, 'Phone', false, new Uint8Array(), now, random);
   const w = madeElsewhere(account, device, [[phoneId, other]]);
   rp.Store.open(w.head(), impostor).free();

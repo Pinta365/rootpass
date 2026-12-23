@@ -121,7 +121,7 @@ class MultiStoreTest {
     fun anAcceptedStoreDoesNotKeepAnotherDeviceUnderAKnownId() {
         val (first, _) = twoStores()
         val id = b64(b.id())
-        val impostor = Device.derive(r, ByteArray(32) { 9 }, account, b.id())
+        val impostor = deviceWithId(r, account, b.id())
         val other = Store.create(account, "Other", impostor, "B", false, ByteArray(0), now())
         other.commit()
         val w = madeElsewhere(listOf(id to other))
