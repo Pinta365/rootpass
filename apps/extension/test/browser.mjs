@@ -454,7 +454,7 @@ try {
       // A screen lock while an unlock is running stops it (#121).
       await a.evaluate(tabA, "document.getElementById('unlock').requestSubmit(); 0");
       await a.lockScreen();
-      const stopped = await a.waitFor(tabA, "/screen locked during|Locked w/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 15000);
+      const stopped = await a.waitFor(tabA, "/was locked during|Locked w/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 15000);
       await sleep(1000);
       check('a screen lock during an unlock is not lost', !!stopped && await a.evaluate(tabA, "document.getElementById('open').hidden"), String(stopped));
       // [IMP-1], [CLI-3]: a lock takes a new kit's code from the page.
