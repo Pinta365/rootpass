@@ -75,8 +75,7 @@ class PasswordIdentityTest {
         Http.loopbackForTests = true
         val account = accountGenerate()
         val r = seedFromPassword(password, account)
-        var kit = kitGenerate()
-        while (runCatching { kitAuth(kit, r, account) }.isFailure) kit = kitGenerate()
+        val kit = usableKit(r, account)
 
         // The first device creates the identity at the server with its own key ([SRV-21]) and sets the kit key ([SRV-22]).
         val a = Device.create(r, ByteArray(32) { 1 }, account)
@@ -128,7 +127,7 @@ class PasswordIdentityTest {
         verifyHead(head, "", canon(copy.getJSONArray("epochs")), account, unb64(sid))
         val opened = Store.openWithKit(head, kit, r.copyOf(), account)
         assertEquals(2, JSONObject(opened.body()).getJSONObject("devices").length())
-        val otherKit = runCatching { SyncServer(url).registerWithKit(account, c, kitGenerate(), r) }.exceptionOrNull()
+        val otherKit = runCatching { SyncServer(url).registerWithKit(account, c, usableKit(r, account), r) }.exceptionOrNull()
         assertTrue("$otherKit", otherKit is HttpError && otherKit.code == "unauthorized")
 
         // [CLI-13]: one device has the server delete everything, signed with its own key ([SRV-9]). The other devices

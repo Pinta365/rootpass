@@ -3,9 +3,7 @@ package guru.k56.rootpass
 import guru.k56.rootpass.core.Device
 import guru.k56.rootpass.core.Store
 import guru.k56.rootpass.core.accountGenerate
-import guru.k56.rootpass.core.kitAuth
 import guru.k56.rootpass.core.kitBox
-import guru.k56.rootpass.core.kitGenerate
 import guru.k56.rootpass.core.seedCacheOpen
 import guru.k56.rootpass.core.seedFromPassword
 import guru.k56.rootpass.core.seedPin
@@ -98,11 +96,13 @@ class ChangeTest {
         val account = accountGenerate()
         val r = seedFromPassword("the old master password", account)
         val r2 = seedFromPassword("the new master password", account)
-        var kit = kitGenerate()
-        while (runCatching { kitAuth(kit, r, account) }.isFailure) kit = kitGenerate()
+        val kit = usableKit(r, account)
+        // A device keeps its id through the change, so the id must be usable with both passwords.
+        val idA = usableId(b(1), account, r, r2)
+        val idB = usableId(b(2), account, r, r2)
 
         // Two devices of one password identity share the server's copy.
-        val a = Device.derive(r, ByteArray(32) { 1 }, account, ByteArray(16) { 1 })
+        val a = Device.derive(r, b(1), account, idA)
         val store = Store.create(account, "Personal", a, "A", false, kitBox(kit, r, account), now())
         val sid = JSONObject(store.head()).getString("store")
         val item = store.putItem(ByteArray(0), """{"v":1,"type":"note","created":1,"modified":1,"fields":{"title":"Kept"}}""")
@@ -115,7 +115,7 @@ class ChangeTest {
         val syncA = Sync(kvA)
         assertEquals("uploaded", syncA.syncStore(apiA, a, account, sid, store, recs) {}.outcome)
 
-        val bOld = Device.derive(r, ByteArray(32) { 2 }, account, ByteArray(16) { 2 })
+        val bOld = Device.derive(r, b(2), account, idB)
         val t = guru.k56.rootpass.core.enrollmentCode()
         store.addDevice(t, bOld.enrollmentRequest(t, account, "B", false), a.id(), now())
         kvA.put("heads", sid, store.commit()!!)
@@ -130,9 +130,8 @@ class ChangeTest {
         var recsB = syncB.recordsOf(sid)
 
         // [PW-10]: A changes the password: one head with the rotation, its new keys, the new kit and the new seed.
-        val aNew = Device.derive(r2, ByteArray(32) { 1 }, account, ByteArray(16) { 1 })
-        var kit2 = kitGenerate()
-        while (runCatching { kitAuth(kit2, r2, account) }.isFailure) kit2 = kitGenerate()
+        val aNew = Device.derive(r2, b(1), account, idA)
+        val kit2 = usableKit(r2, account)
         val all = JSONArray().apply { for (v in recs.values) put(JSONObject(v)) }
         val out = JSONArray(store.changePassword(a, aNew, kitBox(kit2, r2, account), now(), canon(all)))
         val newRecs = mutableMapOf<String, String>()
@@ -157,7 +156,7 @@ class ChangeTest {
         val bodyB = JSONObject(storeB.body())
         assertEquals(1, bodyB.getJSONObject("items").length())
         assertEquals("ask", Change.nextStep(unb64(bodyB.getString("seed")), bOld.seedPin(), null))
-        val bNew = Device.derive(r2, ByteArray(32) { 2 }, account, ByteArray(16) { 2 })
+        val bNew = Device.derive(r2, b(2), account, idB)
         val epoch = JSONObject(storeB.head()).getLong("epoch")
         storeB.rekey(bOld, bNew)
         syncB.saveChange(sid, storeB.commit(), emptyMap())
