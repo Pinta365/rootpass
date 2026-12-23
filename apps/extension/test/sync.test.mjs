@@ -399,6 +399,70 @@ test('[CLI-8] a sync that ends half-way leaves a store that unlocks, before or a
   }
 });
 
+/** `honest`, but it refuses every upload with `quota` while `full.is` is true, as a server without room ([SRV-10]). */
+const withLimit = (honest, full) => ({
+  call: async (method, path, body) => {
+    if (method === 'PUT' && full.is) throw new SyncError('quota', 507);
+    return honest.call(method, path, body);
+  },
+});
+
+test('[SRV-10] changes refused by a full server stay, and sync once the limit is raised', async () => {
+  const { ctx, device, honest } = await deviceWithLocalChange();
+  const full = { is: true };
+  const api = withLimit(honest, full);
+  const before = honest.state().head;
+  // Refused more than once, with another edit in between: nothing here or there changes.
+  await assert.rejects(syncStore(api, ctx), (e) => e.code === 'quota');
+  await save(ctx, undefined, item('new', 'pw-new', now + 20));
+  await assert.rejects(syncStore(api, ctx), (e) => e.code === 'quota');
+  assert.equal(honest.state().head, before);
+  const all = [...expected, 'pw-new'].sort();
+  assert.deepEqual(passwords(await unlock(device)), all);
+  full.is = false;
+  const r = await syncStore(api, ctx);
+  assert.equal(r.outcome, 'pushed');
+  assert.equal(honest.state().head, r.store.head());
+  assert.equal(honest.state().records.size, 5);
+});
+
+test('[SRV-10] a merge refused by a full server leaves the open store usable, and is made once the limit is raised', async () => {
+  const { ctx, device, honest } = await deviceWithLocalChange();
+  await otherDeviceWrites(honest, device, 3);
+  const full = { is: true };
+  const api = withLimit(honest, full);
+  await assert.rejects(syncStore(api, ctx), (e) => e.code === 'quota');
+  // The open store still takes edits, and what is saved opens.
+  await save(ctx, undefined, item('new', 'pw-new', now + 20));
+  assert.deepEqual(passwords(await unlock(device)), [...expected, 'pw-new'].sort());
+  await assert.rejects(syncStore(api, ctx), (e) => e.code === 'quota');
+  full.is = false;
+  const r = await syncStore(api, ctx);
+  assert.equal(r.outcome, 'merged');
+  // Everything from both sides, once each: the refused tries left no conflict copies.
+  const all = [...expected, 'pw-new', 'pw-other-0', 'pw-other-1', 'pw-other-2'].sort();
+  assert.deepEqual(passwords(await unlock(device)), all);
+  assert.equal(honest.state().head, r.store.head());
+});
+
+test('[CLI-8] a merge that loses to another upload is made again from the newer head', async () => {
+  const { ctx, device, honest } = await deviceWithLocalChange();
+  await otherDeviceWrites(honest, device, 1);
+  let raced = false;
+  const r = await syncStore({
+    call: async (method, path, body) => {
+      if (method === 'PUT' && !raced) {
+        raced = true;
+        await otherDeviceWrites(honest, device, 1);
+      }
+      return honest.call(method, path, body);
+    },
+  }, ctx);
+  assert.equal(r.outcome, 'merged');
+  assert.deepEqual(passwords(await unlock(device)), [...expected, 'pw-other-0', 'pw-other-0'].sort());
+  assert.equal(honest.state().head, r.store.head());
+});
+
 test('[HED-11] a record the device lacks is taken from the server where it matches the device\'s head (SY5)', async () => {
   const { ctx, device } = await deviceWithLocalChange();
   const honest = honestServer();
@@ -629,7 +693,15 @@ test('[CLI-15] 5: an accepted store gets a device every open store lists, and al
 test('[CLI-15] 5: a device id listed with other keys than the open stores\' is replaced (AR-P7)', async () => {
   const { account, r, device, phone, first, phoneId } = await twoStores();
   // Another device under the phone's id: listed by id in every open store, but not with these keys.
-  const impostor = rp.Device.derive(r, rand(32), account, phone.id);
+  // About one auth seed in 256 is unusable ([DEV-5]): then another device half.
+  let impostor;
+  while (!impostor) {
+    try {
+      impostor = rp.Device.derive(r, rand(32), account, phone.id);
+    } catch (e) {
+      if (e.message !== 'bad_key') throw e;
+    }
+  }
   const other = rp.Store.create(account, 'Other', impostor, 'Phone', false, new Uint8Array(), now, random);
   const w = madeElsewhere(account, device, [[phoneId, other]]);
   rp.Store.open(w.head(), impostor).free();
@@ -739,4 +811,32 @@ test('[UNL-4] recovery takes every store that can be recovered and counts the ot
   assert.throws(() => recoveredText({ n: 0, other: 0, failed: 1 }, 'this kit'), /^Error: 1 store could not be recovered/);
   const gone = { call: async () => { throw new SyncError('timeout'); } };
   await assert.rejects(recover(rp, gone, [good, last], how, random), (e) => e.code === 'timeout');
+});
+
+// [CLI-13]: a new rootpass starts only where the identity has none, and a refused start takes its registration back.
+test('a server that holds the identity\'s stores is not claimed for a new one', async () => {
+  const { claimServer } = await import('../src/sync.js');
+  const account = 'MSWAQRX4DSKWMQ503P8J2NYWB34Q9BT7VJDDPN9NMX72A2NWJ36G';
+  const device = rp.Device.create(rand(32), rand(32), account, random);
+  const at = (stores, mode, devices) => {
+    const calls = [];
+    const api = {
+      origin: 'https://sync.example',
+      call: async (method, path) => {
+        calls.push(`${method} ${path}`);
+        if (path === '/challenge') return { challenge: b64(rand(32)) };
+        return { stores, mode, devices };
+      },
+    };
+    return { calls, run: () => claimServer(api, { account, device }) };
+  };
+  const removal = `POST /devices/${b64(device.id)}/remove`;
+  for (const free of [at([], 'copy', [{}, {}]), at([], 'direct', [{}])]) {
+    await free.run();
+    assert.ok(!free.calls.includes(removal));
+  }
+  for (const taken of [at([{}], 'copy', [{}]), at([], 'direct', [{}, {}])]) {
+    await assert.rejects(taken.run(), /already has a Rootpass/);
+    assert.ok(taken.calls.includes(removal));
+  }
 });

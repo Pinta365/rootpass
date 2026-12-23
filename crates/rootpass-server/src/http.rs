@@ -1,7 +1,7 @@
 //! The HTTP binding ([SRV-11]–[SRV-15]) as a framework-independent router: a request in, a response out.
 
-use crate::{ApiError, ApiResult, MAX_BODY, Random, Server};
-use rootcard::json::{Value, canonical, parse_limited};
+use crate::{ApiError, ApiResult, MAX_BODY, MAX_STORE_BODY, Random, Server};
+use rootcard::json::{Map, Value, canonical, parse_limited};
 
 /// An HTTP request.
 #[derive(Debug, Clone, Default)]
@@ -16,10 +16,17 @@ pub struct Request {
     pub client: String,
     /// The body.
     pub body: Vec<u8>,
+    /// Set to ask, before a large body is read, whether one of this many bytes would be: only the session and the length
+    /// are checked ([SRV-26]), and nothing is changed.
+    pub announced: Option<usize>,
 }
 
+/// The most `[`, `{` and `,` in a body ([SRV-26]). Parsed, a body of tiny values takes over 40 times its size; the
+/// largest store ([LIM-1]) has about 100 000 of them.
+pub const MAX_PARTS: usize = 500_000;
+
 /// An HTTP response.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Response {
     /// The status.
     pub status: u16,
@@ -29,6 +36,16 @@ pub struct Response {
     pub headers: Vec<(String, String)>,
     /// Whether the request changed durable state, so the application stores it.
     pub changed: bool,
+}
+
+/// The largest body of a request ([SRV-11]).
+pub fn body_limit(method: &str, path: &str) -> usize {
+    let path = path.split('?').next().unwrap_or("");
+    if method == "PUT" && path.starts_with("/v0/stores/") {
+        MAX_STORE_BODY
+    } else {
+        MAX_BODY
+    }
 }
 
 fn headers() -> Vec<(String, String)> {
@@ -60,6 +77,26 @@ fn answer(r: ApiResult<Value>, changes: bool) -> Response {
     }
 }
 
+/// The answer to a request refused before it is handled, such as one there is no memory for ([SRV-26]).
+pub fn refusal(status: u16, code: &'static str) -> Response {
+    answer(Err(ApiError::new(status, code)), false)
+}
+
+/// Whom a request counts against ([SRV-10]): the IPv4 address, or the /64 network of an IPv6 address, since one
+/// connection commonly has a whole /64 to choose addresses from. Anything else (from a proxy header) is cut to 64
+/// characters rather than kept whole as a key.
+fn rate_client(client: &str) -> String {
+    use std::net::{IpAddr, Ipv6Addr};
+    match client.parse::<IpAddr>().map(|a| a.to_canonical()) {
+        Ok(IpAddr::V6(a)) => {
+            let s = a.segments();
+            format!("{}/64", Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0))
+        }
+        Ok(a) => a.to_string(),
+        Err(_) => client.chars().take(64).collect(),
+    }
+}
+
 /// Route a request. `now` is the time in seconds; `random` fills buffers from a secure generator.
 pub fn route(server: &mut Server, req: &Request, now: i64, random: Random) -> Response {
     if req.method == "OPTIONS" {
@@ -77,27 +114,30 @@ pub fn route(server: &mut Server, req: &Request, now: i64, random: Random) -> Re
     };
     let parts: Vec<&str> = rest.split('/').collect();
     let body = || -> ApiResult<Value> {
-        if req.body.len() > MAX_BODY {
+        let limit = body_limit(&req.method, &req.path);
+        if req.body.len() > limit {
             return Err(ApiError::new(413, "too_large"));
         }
-        Ok(parse_limited(&req.body, MAX_BODY)?)
+        if req.body.iter().filter(|b| matches!(b, b'[' | b'{' | b',')).count() > MAX_PARTS {
+            return Err(ApiError::new(413, "too_large"));
+        }
+        Ok(parse_limited(&req.body, limit)?)
     };
     let method = req.method.as_str();
-    // Sign-in endpoints are rate limited per address ([SRV-10]); an address is at most 45 characters, so a longer
-    // client string (from a proxy header) is cut rather than kept whole as a key.
+    // Sign-in endpoints are rate limited per address ([SRV-10]).
     if matches!(
         parts.as_slice(),
         ["challenge"] | ["register"] | ["login"] | ["forget"] | ["accounts", ..]
-    ) {
-        let client: String = req.client.chars().take(64).collect();
-        let key = format!("client:{client}");
-        if let Err(e) = server.rate(&key, now) {
-            return answer(Err(e), false);
-        }
+    ) && let Err(e) = server.rate(&format!("client:{}", rate_client(&req.client)), now)
+    {
+        return answer(Err(e), false);
     }
     let open = match (method, parts.as_slice()) {
         ("POST", ["challenge"]) => Some((body().and_then(|b| server.challenge(&b, now, random)), false)),
-        ("POST", ["register"]) => Some((body().and_then(|b| server.register(&b, now, random)), true)),
+        ("POST", ["register"]) => Some((
+            body().and_then(|b| server.register_from(&b, Some(&rate_client(&req.client)), now, random)),
+            true,
+        )),
         ("POST", ["login"]) => {
             let r = body().and_then(|b| server.login(&b, now, random));
             // A sign-in changes durable state only when it moves the device's last sign-in to a new hour ([SRV-24]).
@@ -110,6 +150,9 @@ pub fn route(server: &mut Server, req: &Request, now: i64, random: Random) -> Re
         _ => None,
     };
     if let Some((r, changes)) = open {
+        if changes && r.is_ok() {
+            server.measure();
+        }
         return answer(r, changes);
     }
     let auth = match server.session(req.bearer.as_deref(), now) {
@@ -130,6 +173,15 @@ pub fn route(server: &mut Server, req: &Request, now: i64, random: Random) -> Re
             return answer(Err(if known { e } else { ApiError::new(404, "not_found") }), false);
         }
     };
+    // A store's length is checked against the identity's quota before the body is parsed ([SRV-26]).
+    if let ("PUT", ["stores", s]) = (method, parts.as_slice())
+        && let Err(e) = server.check_store_length(&auth, s, req.announced.unwrap_or(req.body.len()))
+    {
+        return answer(Err(e), false);
+    }
+    if req.announced.is_some() {
+        return answer(Ok(Map::new().into()), false);
+    }
     let (r, changes) = match (method, parts.as_slice()) {
         ("POST", ["logout"]) => (Ok(server.logout(&auth)), false),
         ("GET", ["devices"]) => (server.devices(&auth), false),
@@ -150,5 +202,8 @@ pub fn route(server: &mut Server, req: &Request, now: i64, random: Random) -> Re
         ("GET", ["ice"]) => (Ok(server.ice()), false),
         _ => (Err(ApiError::new(404, "not_found")), false),
     };
+    if changes && r.is_ok() {
+        server.measure();
+    }
     answer(r, changes)
 }

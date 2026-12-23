@@ -1700,13 +1700,14 @@ object Vault {
         db.put("meta", "kitauth", JSONObject().put("key", ka.getString("key")).put("sent", a.origin).toString())
     }
 
-    /** [SRV-10]: the server holds no more for this identity; the stores it refused were not synced. */
+    /** [SRV-10]: the server is full, or holds no more for this identity; the stores it refused were not synced. */
     private fun quotaNote(n: Int) = (if (n == 1) "1 store was" else "$n stores were") +
-        " not synced: the server keeps no more for this identity (quota). Will try again later."
+        " not synced: the sync server is full, or keeps no more for this identity. Your changes stay on this phone until it has room."
 
     private fun syncFailed(code: String) = when (code) {
         "fetch_failed" -> "Could not reach the server. Will try again later."
         "busy" -> "The server was busy. Will try again later."
+        "not_allowed" -> friendly(SyncError(code))
         else -> "Sync failed ($code). Will try again later."
     }
 

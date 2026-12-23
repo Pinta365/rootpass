@@ -243,6 +243,51 @@ class SyncHostileServerTest {
         assertEquals("current", p.sync(server))
     }
 
+    /** `server`, but it refuses every upload with `quota` while [full], as a server without room ([SRV-10]). */
+    private class Limited(private val server: Honest) : StoreApi {
+        var full = true
+        override fun call(method: String, path: String, body: String?): JSONObject {
+            if (method == "PUT" && full) throw HttpError("quota", 507)
+            return server.call(method, path, body)
+        }
+    }
+
+    @Test
+    fun changesRefusedByAFullServerSyncOnceTheLimitIsRaised() {
+        val (p, server, _) = phoneWithLocalChangeOnHonest()
+        val api = Limited(server)
+        val before = server.head
+        assertEquals("quota", assertThrows(HttpError::class.java) { p.sync(api) }.code)
+        p.put(null, "new", "pw-new", 210)
+        assertEquals("quota", assertThrows(HttpError::class.java) { p.sync(api) }.code)
+        assertEquals(before, server.head)
+        assertEquals((expected + "pw-new").sorted(), p.savedPasswords())
+        api.full = false
+        assertEquals("pushed", p.sync(api))
+        assertEquals(p.store.head(), server.head)
+        assertEquals(5, server.records.size)
+    }
+
+    @Test
+    fun aMergeRefusedByAFullServerLeavesTheOpenStoreAsItWas() {
+        // [SRV-10]: the open store must not move on to a merged head whose records were never saved.
+        val (p, server, _) = phoneWithLocalChangeOnHonest()
+        server.otherDeviceWrites(p.device, 3)
+        val api = Limited(server)
+        val mine = p.store.head()
+        assertEquals("quota", assertThrows(HttpError::class.java) { p.sync(api) }.code)
+        assertEquals(mine, p.store.head())
+        // The next edit is saved on top of it, and what is saved opens.
+        p.put(null, "new", "pw-new", 210)
+        assertEquals((expected + "pw-new").sorted(), p.savedPasswords())
+        assertEquals("quota", assertThrows(HttpError::class.java) { p.sync(api) }.code)
+        api.full = false
+        assertEquals("merged", p.sync(api))
+        // Everything from both sides, once each: the refused tries left no conflict copies.
+        assertEquals((expected + others + "pw-new").sorted(), p.savedPasswords())
+        assertEquals("current", p.sync(api))
+    }
+
     @Test
     fun aPhoneWithNothingPendingStillFastForwards() {
         val (p, server, _) = phoneWithLocalChangeOnHonest()

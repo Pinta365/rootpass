@@ -1,9 +1,10 @@
 # rootpass: guide for the external review
 
 Issue [#4](https://github.com/rootcard/rootpass/issues/4): an external review of the spec and the core. None has
-been done yet. Internal reviews, for example by Claude Fable, are made continuously ([Internal reviews](#internal-reviews)). This
-page tells a reviewer what to read, what is in scope and what we most want checked. Findings that are not fixed at
-once become `security` issues and go into THREAT_MODEL.md (AGENTS.md rule 7).
+been done, and nothing waits for one (owner, 2026-12-22): rootpass says that it is not externally reviewed. Internal
+reviews, for example by Claude Fable, are made continuously ([Internal reviews](#internal-reviews)). This page tells a
+reviewer what to read, what is in scope and what we most want checked. Findings that are not fixed at once become
+`security` issues and go into THREAT_MODEL.md (AGENTS.md rule 7).
 
 The review is of one commit: the owner names it in #4 once the spec is frozen (the list of what is left before that is
 in #4). Changes made during the review are listed against that commit, so the reviewer can see what moved.
@@ -38,7 +39,7 @@ unnoticed. The goals, attackers and accepted risks are in [THREAT_MODEL.md](THRE
 | Items, padding | `crates/rootpass/src/item.rs`, `pad.rs` | ITM-1…ITM-5, PAD-1 | AES-256-GCM with aad over the record |
 | Enrollment | `crates/rootpass/src/enroll.rs`, `store.rs` | ENR-1…ENR-4, SRV-8 | 128-bit code, sealed request through a mailbox |
 | Export and import | `crates/rootpass/src/export.rs`, `import.rs`, `plain.rs`, `plain_export.rs` | EXP-1…EXP-7, LIM-1 | Import parses other managers' plaintext exports and is fuzzed; plaintext export needs the rootcard or master password first |
-| Server | `crates/rootpass-server/` (`lib.rs`, `http.rs`, `bin/rootpassd.rs`) | SRV-1…SRV-24 | Untrusted by design; check that the clients do not need to trust it. `rootpassd` reads each connection on its own thread and handles requests one at a time (AR-P11) |
+| Server | `crates/rootpass-server/` (`lib.rs`, `http.rs`, `bin/rootpassd.rs`) | SRV-1…SRV-26 | Untrusted by design; check that the clients do not need to trust it. `rootpassd` reads each connection on its own thread and handles requests one at a time (AR-P11) |
 | Direct sync | `crates/rootpass/src/peer.rs`, `apps/extension/src/peer.js`, `sync.js` (`acceptPut`); Android `peer/` (`Rtc.kt` with `assets/rtc.html`, `Link.kt`, `Peers.kt`), `Sync.kt` (`acceptPut`) | PER-1…PER-4, SRV-16…SRV-18 | Signed WebRTC descriptions through the server, a data channel between unlocked devices; each side checks heads as from a server |
 | TOTP | `crates/rootpass/src/totp.rs`, `apps/extension/src/totp.js` | TOT-1…TOT-3 | URI parsing and truncation in the core; HMAC from the platform, the one primitive outside rootcard CRY-1 |
 | WASM binding | `crates/rootpass-wasm/src/lib.rs` | CLI-1 | Randomness from WebCrypto through a callback, checked non-zero |
@@ -96,14 +97,14 @@ the core does not hold, AR-P10), [EXP-2] (backup reminder UI), [CNV-4], [SRV-2] 
 - The repository at the commit named in #4, public; no access to anything else is needed. The rootcard repository at
   the release the core uses (`Cargo.lock`) for the dependency.
 - The documents above, the test vectors, the fuzz targets and the end-to-end test, all runnable on Linux with the
-  commands in [AGENTS.md](../AGENTS.md). A test build of each client is on the
+  commands in [AGENTS.md](../AGENTS.md). A build of each client is on the
   [releases page](https://github.com/rootcard/rootpass/releases).
 - The internal reviews below and their status, so that known findings are not reported again.
 - A test server, if wanted: `rootpassd` runs locally with no setup ([DEPLOYING.md](DEPLOYING.md)), and the CI job
   `extension` shows how to start it with a rootcard dev host.
 
 What we ask back: a report we can publish in [reviews/](reviews/), with each finding's severity, the rule ids or files
-it touches and a way to reproduce it. Anything that could hurt someone using a test build goes to the owner first, as
+it touches and a way to reproduce it. Anything that could hurt someone using rootpass goes to the owner first, as
 [SECURITY.md](../SECURITY.md) says.
 
 ## Known weaknesses

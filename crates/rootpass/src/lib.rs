@@ -81,6 +81,26 @@ pub const LABELS: &[(&str, &str)] = &[
         "Reserved and unused: there is no password-protected export (§17 question 6)",
     ),
     ("rootpass/peer/signal/v1", "A device's signal for direct sync"),
+    // Sharing between identities (SPEC §18, a draft): reserved until it is implemented.
+    ("rootpass/share/box/v1", "Share box key from share_secret (draft)"),
+    ("rootpass/share/sign/v1", "Share sign key from share_secret (draft)"),
+    (
+        "rootpass/share/fingerprint/v1",
+        "Fingerprint of a share key set (draft)",
+    ),
+    (
+        "rootpass/share/commit/v1",
+        "Commitment to a box key in a shared body (draft)",
+    ),
+    ("rootpass/share/wrap/v1", "Wrapping VK to a member (draft)"),
+    (
+        "rootpass/share/roster/v1",
+        "The owner's signature on a shared store's roster (draft)",
+    ),
+    (
+        "rootpass/server/member/v1",
+        "A signed change of a shared store's member list at the server (draft)",
+    ),
 ];
 
 #[cfg(test)]

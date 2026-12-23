@@ -32,6 +32,7 @@ rootpass builds on the rootcard specification (`rootcard/spec/SPEC.md`, format v
 15. [Error codes](#15-error-codes)
 16. [Test vectors](#16-test-vectors)
 17. [Open questions](#17-open-questions-informative)
+18. [Sharing between identities](#18-sharing-between-identities-draft-not-implemented) *(draft)*
 
 ---
 
@@ -144,6 +145,13 @@ format, and an export file is a third (§12). The head chain (`rev`, `prev`) and
   | `rootpass/server/remove/v1` | A signed request to remove a device at the server | §11.2 |
   | `rootpass/export/v1` | Reserved and unused: there is no password-protected export (§17 question 6) | §12 |
   | `rootpass/peer/signal/v1` | A device's signal for direct sync | §11.5 |
+  | `rootpass/share/box/v1` | Share box key from `share_secret` (draft) | §18.1 |
+  | `rootpass/share/sign/v1` | Share sign key from `share_secret` (draft) | §18.1 |
+  | `rootpass/share/fingerprint/v1` | Fingerprint of a share key set (draft) | §18.1 |
+  | `rootpass/share/commit/v1` | Commitment to a box key in a shared body (draft) | §18.2 |
+  | `rootpass/share/wrap/v1` | Wrapping `VK` to a member (draft) | §18.2 |
+  | `rootpass/share/roster/v1` | The owner's signature on a shared store's roster (draft) | §18.3 |
+  | `rootpass/server/member/v1` | A signed change of a shared store's member list at the server (draft) | §18.4 |
 
 ---
 
@@ -153,7 +161,8 @@ format, and an export file is a third (§12). The head chain (`rev`, `prev`) and
   of a rootcard identity (this section), or a master password (§3.1). The source is chosen once, when the identity's
   first store is created, and never changes: there is no conversion in place, since the account id is part of every key
   derivation, wrap and signature. A user who wants the other source sets up a new identity and moves the items with an
-  export and an import (§12). Every client knows both sources, whichever it can create.
+  export and an import (§12). Every client knows both sources, whichever it can create. A client that can create both
+  preselects the master password and asks for the rootcard host, handle and password only once the user picks rootcard.
 - **[S1-2]** **The account id tells the source.** A rootcard identity's account id is 52 characters of rootcard's base32
   (rootcard [ID-3]); a password identity's is `U` followed by 26 ([PW-1]). `U` is not in that alphabet and the lengths
   differ, so no id is both. A client or server decides the source from the id and from nothing else, and applies only
@@ -304,7 +313,8 @@ since. THREAT_MODEL.md T-P28 and AR-P30.
 - **[DEV-2]** **Extension.** `D` is the output of the WebAuthn PRF extension (`prf`, from `hmac-secret`) of a passkey
   created for the device, with `userVerification: "required"` and the evaluation input `first =
   SHA-256(frame("rootpass/device/prf/v1", canonical({ "account": …, "device": … })))`. The PRF output is used as `D`
-  directly. A client MUST check that the authenticator reported user verification.
+  directly. It MAY be evaluated when the passkey is created or with an assertion; either way a client MUST check that
+  the authenticator reported user verification in that same ceremony.
 - **[DEV-3]** **Extension fallback.** Where PRF is unavailable, a client MAY generate `D` at random and store it
   encrypted under a non-extractable WebCrypto AES-GCM key kept in IndexedDB. This has no user verification and protects
   only against copying the profile's files; such a device is marked `weak` in the head body ([HED-6]) and the client
@@ -522,7 +532,8 @@ A failed tag → `bad_item`. Each encryption uses a fresh nonce.
 - **[ITM-3]** The decrypted item has the schema `{ "v": 1, "type": <type>, "created": t, "modified": t, "folder"?:
   "<folder id>", "favorite"?: true, "fields": { … } }` (`favorite` is accepted for items of earlier clients and ignored,
   [FLD-8]), with `type` one of `login`, `note`, `card`, `identity`,
-  `ssh_key`, `pki_key`, `passkey`. The fields of each type are defined in [docs/ITEMS.md](../docs/ITEMS.md) (rules [FLD-1]–[FLD-5]), which is
+  `ssh_key`, `pki_key`, `passkey`, and `share_key` and `contact`, which are reserved for sharing (§18, a draft). The
+  fields of each type are defined in [docs/ITEMS.md](../docs/ITEMS.md) (rules [FLD-1]–[FLD-5]), which is
   normative. Unknown types and fields are kept and synced unchanged but not shown. → `bad_item`
   for a schema error.
 - **[ITM-4]** A `login` item's addresses are a list of `{ "url": "<absolute https URL, or http for a saved http site>",
@@ -672,9 +683,12 @@ THREAT_MODEL.md AR-P2.
   drops every registration and every session of the identity; each device then signs in again with a rootcard proof
   ([RC-6]). Removing a device at the server needs a session ([SRV-5]) and its device's signature ([SRV-23]). The server keeps at most 32 devices per
   identity; a new device beyond that → 507 `quota`, while a registered one may sign in again.
-- **[SRV-20]** **Password identities are the operator's choice.** A server accepts account ids of password identities
-  ([S1-2]) only if its operator has turned that on → 403 `not_allowed`. It is off by default, so a server that has
-  not been told otherwise serves rootcard identities exactly as before.
+- **[SRV-20]** **Which kinds of identity a server serves is the operator's choice.** The operator can turn off password
+  identities, or rootcard identities ([S1-2]); both are on by default, and at least one stays on. An account id of a
+  kind that is turned off is refused at every endpoint, also when the server already holds the identity → 403
+  `not_allowed`. Turning a kind off deletes nothing: what the server holds of it stays and is served again if the kind
+  is turned on, so an identity's owner cannot delete it there ([SRV-9]) in the meantime. A client tells the user that
+  the server does not accept this kind of identity.
 - **[SRV-21]** **Registering without a session (password identities).** There is no rootcard proof, and the server must
   not be given anything that tests a guess of the master password ([PW-4]). `POST /v0/register` with `{ account,
   device, auth, by, nonce, sig }`, where `nonce` is a fresh challenge and `sig` signs `frame("rootpass/server/register/v1",
@@ -745,20 +759,57 @@ THREAT_MODEL.md AR-P2.
   the other signed server messages. It is bound to one head (its `rev`), so it cannot be replayed after a write, and
   replaying it needs a session of the identity at a server that holds that very head; it is kept as it is (review S8).
 - **[SRV-10]** The server rate limits the sign-in endpoints (challenges, registrations, sign-ins, the mailbox without a
-  session, forgetting) per client address. It charges no identity for a request that proves nothing, such as a
-  challenge, a failed sign-in or a mailbox without a session, so that whoever knows an account id cannot stop that
-  identity's sign-ins. Behind the operator's own proxy the client address is the last element of `X-Forwarded-For`, the
-  one that proxy added. The server enforces quotas per identity
-  on stores and on bytes of heads and records, set by the operator (by default 16 stores and 64 MiB) → 507 `quota`,
-  and never logs request bodies. It keeps no replaced head and no dropped record ([SRV-7], §17 question 5).
+  session, forgetting) per client address, counting the addresses of an IPv6 /64 as one, and more strictly new password
+  identities ([SRV-21]) per client address (by default 10 an hour). It charges no identity for a request that proves
+  nothing, such as a challenge, a failed sign-in or a mailbox without a session, so that whoever knows an account id
+  cannot stop that identity's sign-ins. Behind the operator's own proxy the client address is the last element of
+  `X-Forwarded-For`, the one that proxy added. The server enforces quotas per identity on stores and on bytes of heads
+  and records, set by the operator (by default 16 stores and 64 MiB) → 507 `quota`, and never logs request bodies. It keeps no
+  replaced head and no dropped record ([SRV-7], §17 question 5).
+- **[SRV-25]** **Limits of the whole server.** The server MAY limit the identities and the bytes it holds in all. At the
+  limit of identities it refuses new ones → 507 `quota`. The limit of bytes is hard: the server refuses whatever would
+  take it past the limit → 507 `quota`: a new identity, a new store, a head write that makes its store larger, and a
+  registration ([SRV-3]) whose rootcard log makes the identity larger. At a limit of bytes, of the server or of the
+  identity ([SRV-10]), it never refuses for that reason a read, a sign-in ([SRV-5]), removing a device, deleting a store,
+  forgetting, or a head write that makes its store no larger, also when the operator has lowered the limit below what is
+  held.
+  - A store is counted as its encrypted body, its records (128 bytes added to each ciphertext) and, rounded up to whole
+    16 KiB together, the rest of its head and its epoch records. An identity adds its rootcard log four times (it is held
+    parsed) and 8 KiB for its devices, rounded up to whole 16 KiB together; this part counts only for the whole server.
+  - The operator can raise a limit at any time without losing data. A client that was refused keeps its changes, its
+    open store and its last agreed head as they were, and uploads or merges ([CLI-8]) at its next sync.
+
+  *Rationale:* a limit that stores already held may grow past does not protect the server's memory, and running out of
+  it stops sync for everyone. Padding ([PAD-1]) keeps an edit within a size class at the same size, and the rounding
+  leaves room for the keys, signatures and epoch records that a rotation ([ROT-1]) or an approval ([ENR-4]) adds, so
+  a full server does not hold up revoking a device, except in the rare case that a step is just full or that the same
+  upload carries larger changes. Also then the device is removed at the server at once ([CLI-15] item 1).
+
+- **[SRV-26]** **Memory in flight.** The server bounds what it holds only for a moment, apart from [SRV-25]:
+  - The bytes of request bodies being read or handled and of answers being written share a budget of the whole server,
+    set by the operator; what does not fit → 503 `busy`, and the client tries again at its next sync. A body counts as it
+    arrives. Requests and answers up to 64 KiB are not counted, and one alone may be larger than the budget.
+  - A body over 64 KiB is read only for a store ([SRV-6]) and for forgetting ([SRV-9]), after checking the session, and
+    for a first sign-in with a rootcard log ([SRV-3]) → 413 `too_large` elsewhere. A body with more than 500 000 of
+    `[`, `{` and `,` is refused before it is parsed → 413 `too_large`. A request arrives within 120 s; a head write
+    gets 15 s more for each MiB that has arrived past the first 8, and a client waits at least as long for the size it sends.
+  - A head write that cannot fit in the identity's quota of bytes ([SRV-10]) is refused by its length, before it is
+    read → 507 `quota`: one over 8 MiB that is larger than one and a half times the quota, or than one and a half
+    times what the server holds of that store if that is more. Requests are parsed and handled one at a time.
+  - Signals ([SRV-17]) take at most 16 MiB and mailbox messages ([SRV-8]) at most 8 MiB in all, 256 bytes added to
+    each → 429 `rate_limited`.
+
+  *Rationale:* without this anyone who reaches the server could use up its memory without signing in.
 
 ### 11.4 HTTP binding
 
 - **[SRV-11]** The server has a base URL, `https` (a client MAY allow `http` to this machine for development, and
   follows no redirect); every endpoint is under `<base>/v0` and its origin is the `recipient` of
   rootcard proofs ([SRV-3]) and the `url` of sign-ins ([SRV-5]). Bodies are canonical JSON (rootcard [CJ-1]) of at most
-  8 MiB, checked before parsing → `too_large`. Binary values are base64url. Responses carry `Cache-Control: no-store`
-  and allow any origin (no cookies: a session is a bearer token).
+  8 MiB, and for a head write ([SRV-6]) 64 MiB, checked before parsing → `too_large`. *Rationale:* a first upload, an
+  import and a rotation ([ROT-1]) carry every record, and a store of 10 000 small items ([LIM-1]) takes 9 to 16 MiB; one
+  request keeps the write atomic, and 64 MiB is what a client reads of a store at most. Binary values are
+  base64url. Responses carry `Cache-Control: no-store` and allow any origin (no cookies: a session is a bearer token).
 - **[SRV-12]** **Sessions.** A session token is 32 random bytes, sent as `Authorization: Bearer <base64url>`. The server
   keeps only its SHA-256, binds it to the identity, the device and the rootcard instance, and ends it after 12 hours,
   when the device is removed, or at a newer instance ([SRV-4]) → `unauthorized`.
@@ -795,8 +846,8 @@ THREAT_MODEL.md AR-P2.
   and the stored `head` and `epochs`, so the device can adopt and retry ([HED-3]).
 - **[SRV-15]** Errors are `{code}` with a status: 400 for a malformed request and rootcard or rootpass verification codes,
   401 `unauthorized`, 403 `not_allowed` ([SRV-20], [SRV-22]), 404 `not_found`, 409 `stale` and `fork`, 409 `direct` (a head write in direct mode), 409 `taken` (a mailbox already holds another message, [SRV-8]) and
-  `not_empty` ([SRV-16]), 413 `too_large`, 429 `rate_limited`, 507 `quota` (more than the server's per-identity limit of
-  stores or bytes).
+  `not_empty` ([SRV-16]), 413 `too_large`, 429 `rate_limited`, 503 `busy` ([SRV-26]), 507 `quota` (more than a limit of the
+  identity, [SRV-10], or of the server, [SRV-25]).
 - **[SRV-19]** **Durable state.** The server keeps each identity's log, devices (with their last sign-in, [SRV-24]), kit `auth` key, mode, stores, epochs and records durably
   and makes a change durable before it answers; sessions, challenges, mailboxes and signals may live in memory only. A
   server that serves many identities keeps them apart, so that a change rewrites only the identity it touched and
@@ -1035,6 +1086,13 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   on. A device that holds the kit `auth` key ([KIT-5]) sets it again after a server refused its sign-in, because
   that server may have forgotten the identity.
 
+  **At setup:** the setup of an identity's first device asks the same choice, with *Only on this device* chosen until
+  the user picks Sync; the client asks for an address only then. With Sync, the device registers before the kit is shown
+  ([KIT-2]), with the rootcard session or the new password identity's own key, so that a refusal ends the setup while
+  nothing exists; the store is uploaded at the first sync. Where the server already holds a store of the identity, or in
+  `direct` mode another device, the client removes its registration ([SRV-23]), creates nothing and tells the user to
+  add the device instead: a second first store would share nothing with the one in use.
+
   **Turning sync off** asks which of two things the user means, and does nothing before the answer:
   - *Keep it for my other devices:* the device stops syncing and changes nothing at the server; its registration
     stays, and turning sync on again signs it in.
@@ -1075,7 +1133,7 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
      unlock fails only when no store opens. A device change for every store (item 4) is recorded for it as well and
      made once it opens. A removal is recorded for every store the device holds, whether it lists the device or not. Autofill ([CLI-5], [CLI-9], [CLI-10]) answers from the
      items of every open store, and names an item by its store id and its item id. It syncs every open store
-     ([CLI-8]); a store the server refuses over its quota (`quota`, [SRV-10]) does not stop the others, and the client
+     ([CLI-8]); a store the server refuses over a limit (`quota`, [SRV-10], [SRV-25]) does not stop the others, and the client
      says how many stores were not synced. A move to another server ([CLI-14]) checks and uploads every store, and
      deletes the old server's copy only when that server holds no store the device lacks. A device removed from a
      store the server refuses over its quota is still removed at the server ([SRV-4]); the store's rotation is
@@ -1180,6 +1238,7 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   | Enrollment code lifetime | 10 min |
   | Server challenge lifetime | 60 s |
   | Import file | 64 MiB |
+  | A request to the server ([SRV-11]) | 8 MiB, a head write 64 MiB → `too_large` |
   | A response a client reads from the server or the home | 64 MiB → `too_large` |
   | A server or home that sends nothing | 30 s, then the call fails |
   | A breach-check range response ([BRE-2]) | 2 MiB → `too_large` |
@@ -1249,7 +1308,8 @@ the file alone. A second implementation passes both files.
 4. **Concurrent edits.** *Decided (owner, 2026-12-18):* the later edit wins and the other is kept as a visibly marked
    conflict copy ([CLI-8], [FLD-6]).
 5. **Quotas and retention.** *Decided (2026-12-19):* quotas are the operator's setting, by default 16 stores and
-   64 MiB per identity ([SRV-10]). The server keeps only the current head and the records it lists: replaced heads,
+   64 MiB per identity ([SRV-10]), and a hard limit of the whole server if the operator sets one ([SRV-25],
+   2026-12-22). The server keeps only the current head and the records it lists: replaced heads,
    dropped records and deleted stores are gone at once, and data stays until the owner deletes it or forgets the
    identity ([SRV-9]), with no expiry. Recovery from a mistaken delete is the export ([EXP-1]) and the copies on the
    other devices, not the server: old heads kept there would keep items the user removed, such as a leaked password,
@@ -1280,3 +1340,288 @@ the file alone. A second implementation passes both files.
    The misled device writes under the false key only until it meets the real head: it then sees `fork` ([HED-2]) and the
    owner moves the items from a trusted device, as for AR-P2. A device that is lost or stolen is revoked from another
    device at once ([ROT-1], [SRV-23]), and the device list shows when each device last signed in ([SRV-24]).
+
+---
+
+## 18. Sharing between identities *(draft, not implemented)*
+
+*Status:* the design agreed in #31, written as rules for review. Nothing here is implemented. Clients and servers of
+format version 1 reject a shared head (`bad_field`: a key entry of kind `member`, a `roster`), so a store shared
+before every device is updated fails closed ([SHR-18]).
+
+Terms: the **owner** of a store is the identity whose account id is the head's `account`. A **member** is another
+identity that the owner wraps the store's `VK` to. A **shared store** is one whose first head carries a `roster`
+([SHR-6]); every other store is a **private store**. The first version shares only between rootcard identities, owner
+and members alike (#91), only when the member's sync server is the owner's (#92), never in direct mode ([SRV-16]),
+and every member can read and edit items (#93). Only whole stores are shared; an item moves between stores by being
+re-encrypted under the target store's keys.
+
+- **[SHR-20]** **A store is named by its owner and its id.** Store ids are unique per identity only, so wherever a
+  client or the server keeps, compares or names a store once sharing is supported (saved heads, the agreed head and
+  pending changes of [CLI-8], the newest roster counter [SHR-11], the stores that did not open and the marks of
+  [CLI-15], item names in autofill, the server's storage and endpoints [SHR-17]), it uses the pair (`account`,
+  `store`). A store id that is already held for another account is a different store.
+
+### 18.1 Share key
+
+- **[SHR-1]** **Share key set.** An identity that shares, or is shared with, has one current `share_secret`, 32 random
+  bytes. With `ctx = canonical({ "account": <the identity's account id> })`:
+  ```
+  share_box_secret = HKDF(share_secret, "", frame("rootpass/share/box/v1",  ctx))    X25519  → "box"
+  share_sign_seed  = HKDF(share_secret, "", frame("rootpass/share/sign/v1", ctx))    Ed25519 → "sign"
+  ```
+  If `share_sign_seed` is unusable (rootcard [CRY-9]), the device draws a new `share_secret`. `box` receives the wraps
+  of stores shared to the identity ([SHR-9]); `sign` signs the rosters of the stores it owns ([SHR-10]).
+- **[SHR-2]** **Where it lives.** `share_secret` is kept only in the identity's private stores, as an item of type
+  `share_key` (docs/ITEMS.md) with `fields: { "secret": "<b64u 32 bytes>", "gen": g, "created": t, "published"?: true,
+  "retired"?: [ { "secret", "gen" }, … ] }`, one in each private store. `gen` is the key's generation, 1 for the first;
+  `retired` holds earlier secrets that may still be needed to unwrap ([SHR-5]). A client never shows it as an item,
+  never reads or adopts one from a shared store, never moves or copies one into a shared store → `bad_item`, and never
+  writes one into a plaintext export ([EXP-3]). A new private store gets it as the others hold it.
+  **Which one is current.** Where the private stores hold different `share_key` items, the one with the greater `gen`
+  is current and is written to every private store; a device never takes a lower `gen` than one it has held. Two keys
+  of the same `gen` (two devices that made or replaced it at the same time): the one whose `box` is published
+  ([SHR-3]) wins, else the one with the smaller `sign` key bytes; the other goes into `retired`. *Rationale:* an item
+  rather than a body field, because a client of format version 1 keeps an item of an unknown type and does not show it
+  ([ITM-3]), while it rejects a body with an unknown member.
+- **[SHR-3]** **Publishing.** The identity publishes `app.rootpass.share = { "v": 1, "gen": g, "box": "x25519:…",
+  "sign": "ed25519:…" }` in its rootcard public profile, which needs its account key: the client asks for the rootcard
+  password to publish. A current key that is not yet published lacks `published`; the client sets it once the profile
+  holds the key, and until then asks for the password at every unlock and neither shares a store nor accepts one. It
+  publishes again after a new rootcard instance (rootcard [VER-6]). A client reads another identity's profile only
+  verified (rootcard [DAT-2]) and never older than one it has seen (rootcard [DAT-3]). At every unlock a client compares
+  the published keys with its current `share_secret`: a published `gen` lower than its own, or the same with other keys,
+  is published again; a greater one, or one it does not hold, is a warning to the user, and the client never adopts a
+  key from the profile.
+- **[SHR-4]** **Fingerprints and pins.** The fingerprint of a share key set is `fp =
+  SHA-256(frame("rootpass/share/fingerprint/v1", canonical({ "account", "box", "sign" })))`, shown as its first 16 bytes
+  in Crockford base32 (26 characters, grouped as the client likes). A client takes another identity's share keys only
+  from that identity's public profile, shows the fingerprint, and keeps them after the user confirms as an item of type
+  `contact` (docs/ITEMS.md) with `fields: { "account", "handle", "gen", "box", "sign", "confirmed": t }` in a private
+  store, under the same rules as [SHR-2]. Where the private stores hold different `contact` items for one account, the
+  one with the greater `gen`, and of the same `gen` the later `confirmed`, wins and is written to every private store.
+  The owner wraps only to a pinned `box`, never to one read from a body; a member verifies rosters only with a pinned
+  `sign`. A pinned identity whose published keys change is used again only after the user confirms the new
+  fingerprint; nothing follows a new key by itself, and a lower `gen` than the pin's is never confirmed.
+- **[SHR-5]** **Replacing the share key.** Revoking a device ([ROT-1]) of an identity that has a share key, and
+  replacing its kit because the old one may be exposed ([KIT-4]), also replace the share key: whoever held the device
+  or the kit can read it from the private stores. The client asks for the rootcard password ([SHR-3]), records the
+  replacement with the revocation or the kit ([CLI-15] 4), and writes a new `share_secret` with `gen + 1` to every
+  private store, the old one moving to `retired`; it then publishes the new key. The rotation that the revocation or
+  the new kit makes in each store the identity owns carries a roster signed with the new `sign` key ([SHR-10]), and so
+  does every later roster.
+  1. **The identity's own devices** unwrap with the current secret or a retired one, so a store shared to the identity
+     keeps opening until its owner wraps it to the new `box`. A retired secret only unwraps: it never signs, and an
+     owner device accepts a roster signed with a retired key of its own only when it is the roster of the head it
+     already holds for the store, or at a first contact that [CLI-15] 5 aligns and so signs again. A roster signed with
+     an own `sign` key the device does not hold leaves the store unopened ([CLI-15] 1) until its private stores have
+     synced, never rejected for good: the device syncs its private stores before the shared ones. A retired secret is
+     dropped once every store shared to the identity that the device holds opens with the current one; a store that is
+     wrapped only to a dropped secret is offered again only after the owner shares it again. When the server's head of
+     a store the identity owns carries a roster signed with a retired own key that is not the one of the device's held
+     head (a device that had not yet learned of the replacement uploaded it, or the losing key of two made at the same
+     time signed it), the device shows the store's members and devices as that head lists them and, after the user
+     confirms them, aligns the store with a private store as in [SHR-19] 3, which always gives it a new `VK` ([ROT-3])
+     since the revoked device may know this one, and signs the roster with the current key at `n + 1` on top of that
+     head; until then the store stays unopened ([CLI-15] 1). Members accept the new roster as any other ([SHR-11]).
+  2. **Owners.** An owner's client that sees a member's published `box` change rotates that store ([ROT-1]) after the
+     user confirms the member's new fingerprint, and wraps to the new `box`. A member accepts a roster signed with the
+     owner's new key only after the user confirms the owner's new fingerprint ([SHR-4]).
+
+  *Rationale:* a new key endorsed by the old `sign` key would let a revoked device, which holds the old one, endorse a
+  key of its own; until each owner rotates, the revoked device can still open the stores shared to the identity
+  (THREAT_MODEL.md AR-P33).
+
+### 18.2 Shared stores
+
+- **[SHR-6]** **Created as shared.** A shared store carries `roster` ([SHR-10]) from its first head (epoch 1, rev 1) and
+  on every later head; a private store never carries one. A head without a `roster` → `bad_roster` if the verifier holds
+  the store as shared, if `keys` has a member entry, or if `account` is not the verifier's own identity (a member never
+  opens a store as private); a head with a `roster` → `bad_roster` if the verifier holds the store as private. *Note:* a
+  member who removes the roster and the member entries cannot make a private body that the owner's devices open, since
+  it knows only commitments to their box keys ([SHR-8]). *Rationale:* owner devices that are not updated never held the
+  store and only fail to open it; no `share_key` or `contact` has to be moved out; and members never see a store's
+  history from before it was shared. A client's *Share folder* creates a shared store and moves the folder's items into
+  it.
+- **[SHR-7]** **Head and body.** `keys` ([HED-5]) gains entries `{ "id": "<member account id>", "kind": "member",
+  "wrap": Wrap }`, one per member. Members count towards the 32 entries, and a shared head still has at least one
+  device entry. The id of a device entry is 22 characters (16 bytes, [DEV-1]), of a member entry a rootcard account
+  id of 52 characters (rootcard [ID-3]), and no member is the owner → `bad_keys`. A shared body ([HED-6]) differs as
+  follows, → `bad_body`:
+  ```
+  Body { "v": 1, "name", "items", "folders"?,
+         "devices": { "<device id>": { "box_c": "<b64u>", "auth": "ed25519:…" }, ... },
+         "kit"?:    { "box_c": "<b64u>", "added": t },
+         "members": { "<account id>": { "handle": "<rootcard handle>", "box": "x25519:…", "added": t }, ... } }
+  ```
+  It has no `seed`, and a device entry has no `label`, `by`, `weak` or `added`: members learn neither the owner's
+  device names nor which device approved which, or which are weaker. The owner's devices take those from the same
+  entries in the owner's private stores. Every member entry in `keys` has an entry in `members` and no other identity
+  does.
+- **[SHR-8]** **Commitments to box keys.** In a shared body the owner's device and kit box keys appear only as
+  `box_c = b64u(SHA-256(frame("rootpass/share/commit/v1", box)))`, where `box` is the raw 32-byte X25519 public key,
+  so members never learn them ([HED-12]). The last step of unwrapping ([HED-8]) compares the commitment of the
+  unwrapping key's `B` with `box_c`. The owner's devices take the box keys they wrap to from the same entries in the
+  owner's private stores, where every device of the identity is enrolled ([ENR-4]).
+- **[SHR-9]** **Wrapping to a member.** As [HED-8], with the label `rootpass/share/wrap/v1`, `id` the member's
+  account id, `account` the owner's account id and `B` the member's pinned `box` ([SHR-4]). The member unwraps with
+  `share_box_secret` (current or retired, [SHR-5]), checks `members[id].box` against the `box` it unwrapped with
+  → `unlock_failed`, and opens the store as a device does from there ([UNL-1] step 4). Every device of the member
+  identity opens it this way with the `share_secret` of its private stores; a member's devices have no entries of
+  their own, so enrolling or revoking one changes nothing in the stores shared to it (revoking one replaces the share
+  key, [SHR-5]).
+
+### 18.3 The roster
+
+- **[SHR-10]** **Signed roster.** Every head of a shared store carries `"roster": { "n": n, "sig": "<b64u>" }`, with
+  ```
+  sig = Ed25519.sign(owner's share sign key, frame("rootpass/share/roster/v1", canonical({
+          "account", "store", "epoch", "n", "key", "rotated"?: <the head's rotated, when present>,
+          "keys": <the head's keys, wraps included>,
+          "body": "<b64u SHA-256(canonical({ devices, kit?, members, name } of the body))>" })))
+  ```
+  Every client verifies it on every head of a shared store, after [HED-2] and once the body is decrypted: `sig`
+  verifies strictly with the owner's `sign` key (an owner device's own key, [SHR-5] 1, or the key a member pinned), and
+  the signed `account`, `store`, `epoch`, `key`, `rotated` and `keys` equal the head's and the hash equals the
+  decrypted body's → `bad_roster`. `roster` is a member of the head, so the head signature ([HED-1]) covers it as
+  well, and the schema check of [HED-2] accepts it only in this form. *Rationale:* [HED-2] checks `rotated` only when
+  the verifier enters the epoch; without the roster over it, a member could replace it within the epoch and lock out
+  every device that missed the rotation.
+- **[SHR-11]** **Roster counter.** `n` is 1 at rev 1 and increases by one with every change to what the roster signs
+  (a member or device added or removed, a new kit, a new epoch, a new name), across epochs; a head that changes none of
+  it keeps `roster` byte for byte. A client keeps, per shared store, the `n` of the last head it and the server agreed
+  on ([CLI-8]), and of an imported head ([EXP-6]), and rejects a head from the server, a peer or a file whose `n` is
+  lower, or equal with another `sig` → `bad_roster`. Its own heads that the server has not taken do not count: when the
+  server's head changed since the agreed head, the owner's device makes its roster changes again on top ([CLI-8]),
+  with `n` = the server's `n` + 1, and signs again. The server cannot verify a roster; it refuses only a head whose
+  `n` is lower than the stored head's ([SHR-17]). *Rationale:* changes that do not rotate the store key leave older
+  rosters valid within an epoch; without the counter a member could write a head that carries one, and bring back a
+  member who left or drop a new one.
+- **[SHR-12]** **Who changes what.** Only the owner's devices write a head that changes the roster, the epoch, `rotated`
+  or `keys`. A member's head keeps `epoch`, `key`, `rotated`, `keys` and `roster` byte for byte and changes only items
+  and folders; `name` is bound by the roster, so a member cannot rename the store. A member's device cannot sign a
+  roster, so anything else fails [SHR-10] at every other client, and a client does not offer a member to rename the
+  store, give it a new store key ([ROT-3]) or change its devices, kit or members.
+- **[SHR-13]** **Bounded revisions.** A member holds `VK`, so it could write a head or an item at `rev` 2³² and leave
+  the store without a successor ([HED-4], [ITM-1]). Every upload of a shared store the server already holds is one head
+  on top of the server's: the client makes it as [CLI-8] re-applies changes, also when the server's head has not
+  changed, so it has `rev` = the server's `rev` + 1, and each item record it changes has the stored record's `rev` + 1,
+  or 1 for a new item. In a head that starts a new epoch ([ROT-1]), a record that is only re-encrypted keeps the stored
+  `rev`, and one that was also edited has the stored `rev` + 1. The server refuses anything else → 409 `stale`
+  ([SHR-17]). A member and a server together can still end a store this way (THREAT_MODEL.md AR-P35).
+- **[SHR-21]** **A head that verifies but does not open.** The server cannot see a body, so a member can upload a head
+  that keeps `epoch`, `key`, `rotated`, `keys` and `roster` but whose body does not decrypt or does not match the roster
+  (`bad_body`, `bad_roster`), or whose body lists an item at another `rev` than its record has. In a shared store a
+  device checks, as part of [HED-11], that every listed `rev` equals its record's → `bad_item`. The server can also
+  cause an item to fail, by damaging or withholding its record (`bad_item`, `incomplete`). When the server's head of a
+  shared store verifies ([HED-2]) but its body or a listed item fails, the device **repairs** the store if 1 and 2 allow
+  it for everything that fails, and otherwise waits (3).
+  1. **What a repair is.** The device makes a head on top of the server's (`rev` + 1, `prev` = its hash), re-applies its
+     own changes as [CLI-8] does, uploads it, and tells the user which store was repaired. When the body opens, its
+     folders and every listed item that passes its checks are kept, and only the failed items are replaced; `devices`,
+     `kit`, `members` and `name` come from the last good state if they do not match the roster. When the body does not
+     open, everything comes from the last good state. A body that does not open or does not match the roster is repaired
+     only by a device whose last good head has the same `epoch`, `key`, `rotated`, `keys` and `roster`, byte for byte,
+     since that roster signs the same `devices`, `kit`, `members` and `name`. A record the server holds unchanged stays
+     as it is; any other the repair restores is encrypted again as a changed item ([SHR-13]).
+  2. **When a device repairs by itself.** Only when that cannot undo a change it has not seen:
+     - a failed item whose listed `rev` and `hash` are those of the record the device holds is restored from that record;
+     - a body that does not open, and an item whose record has the listed `hash` but fails otherwise, are the work of
+       whoever wrote the head, since the head's signature covers them. They are replaced from the last good state if the
+       head's `prev` is the hash of the device's last good head; an item that is not in that state is left out;
+     - a body that opens and whose items all pass, but that does not match the roster, needs no item from the last good
+       state and is always repaired.
+  3. **Otherwise the device waits.** It may lack newer changes, and an item whose record is missing or does not have the
+     listed `hash` may be the server's doing. It keeps its last good state and its own changes, uploads nothing to the
+     store, tells the user, and tries again at every sync, so that a device that holds the newer version can repair the
+     store. If 1 allows a repair, the user can choose to repair from this device instead, after the client has said
+     which items (or, when the body does not open, that the whole store) go back to this device's version, from when
+     that is, and that newer changes on other devices are lost; a failed item this device does not hold is left out.
+
+  The owner then decides whether to remove the member who broke the store ([SHR-16]); a store that keeps being broken
+  this way is recovered into a new shared store (AR-P35). *Rationale:* a device that was offline for long verifies the
+  newest head but holds older items. If it repaired every failure from its own state, a server that damages one record
+  could have it sign an older version as the newest, a rollback that every other device would accept (T-P5).
+
+### 18.4 Members
+
+- **[SHR-14]** **Adding a member.** The owner's client finds the identity by handle or account id (rootcard
+  `GET /id/lookup`, `GET /id/{account}/public`), shows its handle, full account id and fingerprint, and pins it
+  ([SHR-4]) after the user confirms. It adds the key entry and the `members` entry in a new head with `n + 1`, signs
+  the roster, and sets the server's member list ([SHR-17]).
+- **[SHR-15]** **Accepting.** A client finds a store shared to its identity in the server's list ([SRV-13], with
+  `account`). It verifies it as a first contact ([HED-2] with `account` the owner's id), opens it ([SHR-9]), checks the
+  roster ([SHR-10]) and shows the store's name, the owner's handle and fingerprint from the owner's public profile, and
+  the full account id. It keeps the store only after the user confirms ([HED-12]), and pins the owner then ([SHR-4]).
+  A store the user declines is removed from the server's member list as when leaving ([SHR-16]), and so is not offered
+  again. Share box keys are public, so anyone can wrap a store to a member and sign a roster with a key of their own:
+  this confirmation, with the owner's fingerprint, and the server's member list ([SHR-17]) are what keep a store of an
+  attacker's choosing out (T-P11). A store shared at another server than the client's own is not offered (#92).
+- **[SHR-16]** **Removing and leaving.** The owner removes a member with a rotation ([ROT-1]) that drops the key entry
+  and the `members` entry, and sets the server's member list without it. A member that leaves or declines deletes its
+  copy and removes itself from the store's member list at the server. The owner's client sees the member list lack a
+  member the roster still holds, and asks the owner before it rotates the member out: the server's word alone removes
+  nobody's entry. Until then the member's wrap stays in the head, as for a device that is revoked offline.
+- **[SHR-17]** **Server.** The server names a shared store by (`account`, `store`) ([SHR-20]) and keeps a member list
+  for it.
+  1. **Endpoints.** `GET /v0/stores` ([SRV-13]) lists, with `account`, the identity's own stores and those it is a
+     member of. A member reads and writes a store shared to it at `/v0/accounts/<owner>/stores/<store>`, with the
+     requests and answers of `/v0/stores/<store>`, and leaves with `POST /v0/accounts/<owner>/stores/<store>/leave`. The
+     owner sets the complete member list with `PUT /v0/stores/<store>/members` and `{ members: [<account ids>], nonce,
+     sig }`, `sig = Ed25519.sign(device auth, frame("rootpass/server/member/v1", canonical({ "account", "device",
+     "members", "nonce", "store", "url" })))` on a fresh challenge, as [SRV-23] → `unauthorized`.
+  2. **What a member may write.** A member's session reads and writes only the stores it is a member of, and deletes
+     none ([SRV-9]); a head it writes keeps `epoch`, `key`, `rotated`, `keys` and `roster` of the stored head byte for
+     byte → 403 `not_allowed`. Every head of a shared store, from the owner or a member, is the stored `rev` + 1, its
+     changed item records each the stored record's `rev` + 1 or 1, or the stored `rev` in a new epoch ([SHR-13]), and
+     its `roster.n` not lower than the stored head's ([SHR-11]) → 409 `stale`.
+  3. **Quota and lifetime.** Shared stores count towards the owner's quota ([SRV-10]) under a limit of their own, by
+     default a quarter of it, so members cannot stop the sync of the owner's private stores → 507 `quota`. Forgetting
+     the owner's identity ([SRV-9]) deletes the stores it owns with their member lists; a member's copy then stays on
+     its devices and is offered for export. Switching to direct mode while the identity owns or is a member of a
+     shared store → 409 `shared`.
+- **[SHR-18]** **Recovery, export and rollout.** No identity recovers another's access: a member that lost every
+  device recovers its private stores with its own kit ([UNL-4]), and with them `share_secret` and the stores shared to
+  it. An export file ([EXP-1]) carries `roster` with the head; importing a shared store verifies it ([SHR-10],
+  [SHR-11]) and takes the owner's `sign` key only from a pin. Items of type `share_key` and `contact` are never offered
+  from an export ([EXP-6]), so an old file brings back neither an exposed key nor an outdated pin. Before the first
+  share, the client tells the user that every device of the identity must run a version that supports sharing, since
+  older ones cannot open shared stores.
+
+### 18.5 With several stores
+
+- **[SHR-19]** **Stores shared to the identity among its own** ([CLI-15]). A device holds the stores shared to its
+  identity as it holds its own: it opens them at unlock, autofill and the store selector use them (the selector marks
+  shared stores), it syncs them, and it offers a new one by [SHR-15] instead of [CLI-15] 5; such a store is never
+  aligned with the identity's own. Everything else in [CLI-15] concerns only the stores the identity **owns**:
+  1. A new store ([CLI-15] 3) gets the devices that every open store the identity owns lists, with their box keys and
+     the kit from a private store; a store shared to the identity never lends it a device or the kit.
+  2. Device changes ([CLI-15] 4) are made, recorded and caught up in the stores the identity owns, with the box keys of
+     its private stores. A store shared to it has no entries for its devices ([SHR-9]) and is never changed by them;
+     revoking a device replaces the share key instead ([SHR-5]). The device list shows the devices of the private
+     stores.
+  3. **A shared store the identity owns that a device has not held** ([CLI-15] 5), made on another of its devices, is
+     shown as shared and owned by the identity instead of by the device that created it, since a shared body names no
+     approver ([SHR-7]); its roster must verify with an own `sign` key ([SHR-5] 1). The confirmation also shows its
+     member list, and says that a member the identity has not pinned ([SHR-4]) is dropped when it is aligned, since a
+     roster signed with a retired key may not be the owner's own list. It is aligned with a private
+     store, never with a store shared to the identity: the selected store if it is private, else the first private store
+     by id. Devices and the kit are compared and carried in by `box_c` and `auth` against that store's entries, and the
+     new `VK` it always gets comes with a roster signed with the current key at `n + 1`.
+  4. A kit unlock ([UNL-4]) enrolls the new device in the stores the identity owns; the stores shared to it open with
+     the `share_secret` of the recovered private stores ([SHR-18]).
+  5. A move to another server ([CLI-14]) while the identity owns or is a member of a shared store → `shared`: members
+     must use the owner's server (#92).
+  6. The stores shared to the identity count towards the 64 stores a device holds ([LIM-1]).
+
+Codes this section adds (to §15 once implemented):
+
+| Code | Meaning |
+|---|---|
+| `bad_roster` | A shared store's roster is missing, does not verify, does not match the head or body, or is older than one already verified |
+
+The server adds 403 `not_allowed` and 409 `shared` ([SHR-17]); a client refuses a move to another server with
+`shared` ([SHR-19]).
+
+*Note:* member account ids appear in the clear in `keys`, and the server holds each store's member list, so the
+server learns who shares with whom (THREAT_MODEL.md AR-P3).

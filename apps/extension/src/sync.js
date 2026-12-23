@@ -30,8 +30,14 @@ export function serverUrlAllowed(url) {
   }
 }
 
-/** The largest response read ([LIM-1]), and how long a call waits without an answer or more of it, in ms. */
+/**
+ * The largest response read ([LIM-1]), how long a call waits without an answer or more of it, and how long an upload of
+ * up to 8 MiB may take, in ms.
+ */
 export const LIMITS = { response: 64 * 1024 * 1024, quiet: 30_000, upload: 120_000 };
+
+/** How long an upload of `size` bytes may take: past 8 MiB in proportion, as the server allows ([SRV-26]). */
+export const uploadTime = (size, limits = LIMITS) => limits.upload * Math.max(1, size / (8 * 1024 * 1024));
 
 /** A client for one server origin ([SRV-11]). */
 export function server(url, limits = LIMITS) {
@@ -50,14 +56,15 @@ export function server(url, limits = LIMITS) {
       clearTimeout(timer);
       timer = setTimeout(() => ctl.abort(), ms);
     };
+    const sent = body === undefined ? undefined : canonicalString(body);
     let res;
     let text;
     try {
-      wait(body === undefined ? limits.quiet : limits.upload);
+      wait(sent === undefined ? limits.quiet : uploadTime(sent.length, limits));
       res = await fetch(`${origin}/v0${path}`, {
         // A redirect would send the session token and the request to another address: refused, not followed.
         method, headers, credentials: 'omit', cache: 'no-store', redirect: 'error', signal: ctl.signal,
-        body: body === undefined ? undefined : canonicalString(body),
+        body: sent,
       });
       wait(limits.quiet);
       text = await readCapped(res, limits.response, () => wait(limits.quiet)); // [LIM-1]
@@ -159,6 +166,30 @@ export function rotateStore(store, revoke, records) {
   const out = new Map();
   for (const r of JSON.parse(store.rotate(ids, all, random))) out.set(r.id, canonicalString(r));
   return out;
+}
+
+/**
+ * [CLI-13]: a new rootpass starts at a server only where the identity has none yet; a second one beside it would share
+ * nothing with it. Otherwise this device's registration is taken back ([SRV-23]) and the user is told what to choose.
+ */
+export async function claimServer(api, { account, device }) {
+  const { stores } = await api.call('GET', '/stores');
+  let taken = stores.length > 0;
+  if (!taken && (await api.call('GET', '/settings')).mode === 'direct') {
+    // [SRV-16]: the server keeps no copy, so other devices are the only sign of a rootpass in use.
+    taken = (await api.call('GET', '/devices')).devices.length > 1;
+  }
+  if (!taken) return;
+  try {
+    const id = b64(device.id);
+    const { challenge } = await api.call('POST', '/challenge', { account });
+    await api.call('POST', `/devices/${id}/remove`, {
+      nonce: challenge, sig: b64(device.signRemove(account, device.id, unb64(challenge), api.origin)),
+    });
+  } catch {
+    // The registration of a key that no longer exists opens nothing.
+  }
+  throw new Error('This server already has a Rootpass for this identity. Choose to add this device to it, or Only on this device.');
 }
 
 /**
@@ -439,7 +470,8 @@ function listedRecords(store, sent, held) {
  */
 export async function syncStore(api, ctx) {
   const { core, device, account, storeId } = ctx;
-  let { store, records } = ctx;
+  const { store } = ctx;
+  let { records } = ctx;
   const sid = unb64(storeId);
   const path = `/stores/${storeId}`;
   for (let attempt = 0; attempt < 4; attempt++) {
@@ -450,8 +482,8 @@ export async function syncStore(api, ctx) {
     } catch (e) {
       if (e.code !== 'not_found') throw e;
     }
-    const push = async (head, recs, have) => {
-      const body = JSON.parse(store.body()).items;
+    const push = async (head, recs, have, from = store) => {
+      const body = JSON.parse(from.body()).items;
       const present = Object.keys(body);
       // A record the server lacks, or holds at another revision or epoch (a rotation re-encrypts at the same rev).
       if (present.some((id) => !recs.has(id))) throw new SyncError('incomplete');
@@ -626,17 +658,23 @@ export async function syncStore(api, ctx) {
       for (const [id, r] of rotated) recs.set(id, r);
       head = fresh.commit(random);
     }
-    store.free();
-    store = fresh;
-    records = recs;
-    if (head !== remoteHead && (await push(head, recs, remoteRevs)) !== true) {
-      // Someone wrote in between: keep the rebased state locally and go again.
-      const kept = await knownEpochs(core, storeId, head, remote.epochs);
-      await keep(storeId, recs, head, { base: remoteHead, epochs: kept });
+    // The open store is given up only once the server has the result: a refused upload (`quota`, [SRV-10]) or one that
+    // got no answer leaves the store and what is saved as they were, and the next sync merges again.
+    let taken = true;
+    try {
+      if (head !== remoteHead) taken = (await push(head, recs, remoteRevs, fresh)) === true;
+      if (taken) await agreed(core, storeId, head, remote.epochs, recs);
+    } catch (e) {
+      fresh.free();
+      throw e;
+    }
+    if (!taken) {
+      // Someone wrote in between: go again from their head.
+      fresh.free();
       continue;
     }
-    await agreed(core, storeId, head, remote.epochs, recs);
-    return { store, opener, records, outcome: 'merged' };
+    store.free();
+    return { store: fresh, opener, records: recs, outcome: 'merged' };
   }
   throw new SyncError('busy');
 }

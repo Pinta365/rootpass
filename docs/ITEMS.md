@@ -16,6 +16,8 @@ the fields below when they write an item and show only fields they know. Rule id
 | `ssh_key` | `public_key` (OpenSSH one-line form), `private_key` (OpenSSH or PEM block), `passphrase`, `fingerprint` | `private_key`, `passphrase` |
 | `pki_key` | `certificate` (PEM), `chain` (PEM certificates), `private_key` (PEM block), `passphrase` | `private_key`, `passphrase` |
 | `passkey` | reserved for v2 (#24); kept and synced unchanged, not shown | all |
+| `share_key` | draft, SPEC [SHR-2] (#31): `secret` (b64u, 32 bytes), `gen` (a number, the key's generation), `created` (a number, seconds), `published` (true once the profile holds it), `retired` (a list of earlier `{secret, gen}`); `title` is `Share key`. Kept only in private stores; not shown, never in a plaintext export, never offered from an export file | all |
+| `contact` | draft, SPEC [SHR-4] (#31): `account`, `handle`, `gen` (a number), `box` (`x25519:…`), `sign` (`ed25519:…`), `confirmed` (a number, seconds); `title` is the handle. A pinned share key, kept only in private stores; shown only where sharing asks for it, never offered from an export file | none |
 
 - **[FLD-3]** `custom` is an optional list of `{ "name": <string>, "value": <string>, "secret"?: true }` on every type,
   at most 64 entries with a non-empty name of at most 256 characters. Clients let the user add, edit, mark as secret

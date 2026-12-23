@@ -15,9 +15,9 @@ use rootpass::device::DeviceKeys;
 use rootpass::item::ItemRecord;
 use rootpass::kit;
 use rootpass::server::{self, Registrar};
-use rootpass::store::OpenStore;
+use rootpass::store::{NewDevice, OpenStore};
 use rootpass_server::http::{Request, route};
-use rootpass_server::{Config, Server, State};
+use rootpass_server::{Config, Limit, Server, State};
 
 const ORIGIN: &str = "https://sync.example";
 const T0: i64 = 1_800_000_000;
@@ -128,6 +128,7 @@ impl T {
             bearer: token.map(str::to_string),
             client: self.client.clone(),
             body: body.map(|b| canonical(&b)).unwrap_or_default(),
+            announced: None,
         };
         let rng = &mut self.rng;
         let res = route(&mut self.server, &req, self.now, &mut |b| rng.fill(b));
@@ -151,7 +152,12 @@ impl T {
 
     fn register(&mut self, who: &Who, dev: &DeviceKeys) -> (u16, Value) {
         let c = self.challenge(&who.account);
-        let proof = prove(&who.state, ProofBy::Account, &who.seed, &c, ORIGIN).unwrap();
+        self.register_with(who, dev, &c)
+    }
+
+    /// Register with a challenge issued before.
+    fn register_with(&mut self, who: &Who, dev: &DeviceKeys, c: &[u8; 32]) -> (u16, Value) {
+        let proof = prove(&who.state, ProofBy::Account, &who.seed, c, ORIGIN).unwrap();
         self.call(
             "POST",
             "/v0/register",
@@ -491,7 +497,6 @@ fn mailbox() {
 #[test]
 fn mailbox_first_write_wins() {
     let mut t = T::new(b"server-mailbox-first");
-    t.server.config.password_accounts = true;
     let account = rootpass::account::generate(&mut t.rng);
     let (a, _) = device(&mut t.rng, &account);
     let (s, v) = register_password(&mut t, Registrar::Device, &account, &a, |m| a.sign(m));
@@ -892,7 +897,7 @@ fn quotas() {
     assert_eq!((s, code(&v)), (507, "quota"));
 
     // Bytes: a head with an item that does not fit is refused, and the stored head stays.
-    t.server.config.max_bytes = 4096;
+    t.server.config.max_bytes = 24 * 1024;
     let stored = parse_json(&first.head().to_bytes()).unwrap();
     let big = first.put_item(None, &item(&"x".repeat(8000)), &mut t.rng).unwrap();
     first.commit(&mut t.rng).unwrap();
@@ -901,6 +906,220 @@ fn quotas() {
     let path = format!("/v0/stores/{}", base64url_encode(&first.head().store));
     let (_, v) = t.call("GET", &path, Some(&token), None);
     assert_eq!(v.as_object().unwrap().get("head").unwrap(), &stored);
+}
+
+/// [SRV-25]: limits of the whole server refuse new identities and stores, and deleting makes room again.
+#[test]
+fn server_limits() {
+    let mut t = T::new(b"server-limits");
+    let create = |t: &mut T| {
+        let account = rootpass::account::generate(&mut t.rng);
+        let (dev, _) = device(&mut t.rng, &account);
+        let (s, v) = register_password(t, Registrar::Device, &account, &dev, |m| dev.sign(m));
+        (account, dev, s, v)
+    };
+    let (account, dev, s, v) = create(&mut t);
+    assert_eq!(s, 200);
+    let token = str_of(&v, "token").to_string();
+
+    // Identities: the second is refused, by password and by rootcard; the first still signs in.
+    t.server.config.max_identities = Some(1);
+    let (_, _, s, v) = create(&mut t);
+    assert_eq!((s, code(&v)), (507, "quota"));
+    let who = identity(&mut t.rng);
+    let (rc, _) = device(&mut t.rng, &who.account);
+    let (s, v) = t.register(&who, &rc);
+    assert_eq!((s, code(&v)), (507, "quota"));
+    assert_eq!(t.server.state.identities.len(), 1);
+    t.server.config.max_identities = None;
+
+    // Bytes: a full server takes no new identity.
+    t.server.config.max_total_bytes = Some(t.server.held());
+    assert_eq!(create(&mut t).2, 507);
+    assert_eq!(t.server.take_refused(), Some(Limit::TotalBytes));
+    let first = OpenStore::create(&account, "One", &dev, "Laptop", false, None, T0, &mut t.rng).unwrap();
+    assert_eq!(put_store(&mut t, &token, &first, &[]), (507, "quota".into()));
+    assert!(t.server.state.identities[&account].stores.is_empty());
+    t.server.config.max_total_bytes = None;
+    assert_eq!(put_store(&mut t, &token, &first, &[]).0, 200);
+
+    // A restart counts the same, and deleting the store makes room again.
+    let mut again = rootpass_server::Server::new(t.server.config.clone(), t.server.state.clone());
+    assert_eq!(again.held(), t.server.held());
+    again.config.max_total_bytes = Some(again.held());
+    t.server = again;
+    assert_eq!(create(&mut t).2, 507);
+    let path = format!("/v0/stores/{}/delete", base64url_encode(&first.head().store));
+    let delete: Value = Map::new()
+        .with("rev", first.head().rev as i64)
+        .with("sig", base64url_encode(&first.delete_request()))
+        .into();
+    assert_eq!(t.call("POST", &path, Some(&token), Some(delete)).0, 200);
+    assert_eq!(create(&mut t).2, 200);
+}
+
+fn put_store(t: &mut T, token: &str, store: &OpenStore, records: &[ItemRecord]) -> (u16, String) {
+    let path = format!("/v0/stores/{}", base64url_encode(&store.head().store));
+    let (s, v) = t.call("PUT", &path, Some(token), Some(put_body(store, records)));
+    let code = if s == 200 { String::new() } else { code(&v).to_string() };
+    (s, code)
+}
+
+/// [SRV-10], [SRV-25]: at the limit of bytes, of the whole server or of the identity, also one lowered below what is
+/// held, what grows is refused and leaves the stored head; reading, editing, deleting and rotating go on. Once the limit is raised
+/// the refused head is taken.
+#[test]
+fn a_full_store_is_edited_and_rotated_but_does_not_grow() {
+    for whole in [true, false] {
+        let mut t = T::new(b"server-hard-limit");
+        let who = identity(&mut t.rng);
+        let (dev, _) = device(&mut t.rng, &who.account);
+        let (phone, _) = device(&mut t.rng, &who.account);
+        let (_, v) = t.register(&who, &dev);
+        let token = str_of(&v, "token").to_string();
+        let mut s = OpenStore::create(&who.account, "One", &dev, "Laptop", false, None, T0, &mut t.rng).unwrap();
+        let new = NewDevice::of(&phone, &who.account, "Phone", false).unwrap();
+        s.add_device(&new, Some(&dev.id), T0, &mut t.rng).unwrap();
+        let mut a = s.put_item(None, &item("Mail"), &mut t.rng).unwrap();
+        let b = s.put_item(None, &item(&"x".repeat(3000)), &mut t.rng).unwrap();
+        s.commit(&mut t.rng).unwrap();
+        assert_eq!(put_store(&mut t, &token, &s, &[a.clone(), b.clone()]).0, 200);
+        let limit = |t: &mut T, n: usize| {
+            if whole {
+                t.server.config.max_total_bytes = Some(n);
+            } else {
+                t.server.config.max_bytes = n;
+            }
+        };
+        limit(&mut t, 1);
+
+        // An edit of the same size, and removing a device ([ROT-1]) or a new store key ([ROT-3]), take no more room.
+        a = s.put_item(Some(a.id), &item("Post"), &mut t.rng).unwrap();
+        s.commit(&mut t.rng).unwrap();
+        assert_eq!(put_store(&mut t, &token, &s, &[a.clone()]).0, 200);
+        let mut records = vec![a, b];
+        for n in 0..10 {
+            let gone = if n == 0 { vec![phone.id] } else { vec![] };
+            records = s.rotate(&gone, &records, &mut t.rng).unwrap();
+            s.commit(&mut t.rng).unwrap();
+            assert_eq!(put_store(&mut t, &token, &s, &records).0, 200);
+        }
+        assert_eq!(s.head().epoch, 11);
+
+        // One more item does, and the stored head stays.
+        let stored = s.head().to_bytes();
+        let more = s.put_item(None, &item("More"), &mut t.rng).unwrap();
+        s.commit(&mut t.rng).unwrap();
+        t.server.take_refused();
+        assert_eq!(
+            put_store(&mut t, &token, &s, std::slice::from_ref(&more)),
+            (507, "quota".into())
+        );
+        let expected = if whole { Limit::TotalBytes } else { Limit::Bytes };
+        assert_eq!(t.server.take_refused(), Some(expected));
+        let path = format!("/v0/stores/{}", base64url_encode(&s.head().store));
+        let (status, v) = t.call("GET", &path, Some(&token), None);
+        assert_eq!(status, 200);
+        assert_eq!(
+            v.as_object().unwrap().get("head").unwrap(),
+            &parse_json(&stored).unwrap()
+        );
+
+        // Raised, also over a restart, the same head is taken as it is.
+        t.server = rootpass_server::Server::new(t.server.config.clone(), {
+            let mut state = rootpass_server::State::from_value(&t.server.state.to_value()).unwrap();
+            state.sessions = t.server.state.sessions.clone();
+            state
+        });
+        limit(&mut t, 64 * 1024 * 1024);
+        assert_eq!(put_store(&mut t, &token, &s, std::slice::from_ref(&more)).0, 200);
+
+        // Lowered again: removing an item is taken though the store is still over the limit.
+        limit(&mut t, 1);
+        assert!(s.remove_item(&more.id));
+        s.commit(&mut t.rng).unwrap();
+        assert_eq!(put_store(&mut t, &token, &s, &[]).0, 200);
+    }
+}
+
+/// [SRV-25]: a full server refuses a rootcard log that takes another step, keeps the one it has, and still forgets the
+/// identity with it.
+#[test]
+fn a_full_server_refuses_a_much_longer_log_but_not_forgetting() {
+    let mut t = T::new(b"server-log-limit");
+    let mut who = identity(&mut t.rng);
+    let (dev, _) = device(&mut t.rng, &who.account);
+    assert_eq!(t.register(&who, &dev).0, 200);
+    let held = t.server.held();
+    t.server.config.max_total_bytes = Some(held);
+    // The next instance fits the step already counted; many of them do not.
+    who = next_instance(&who, &mut t.rng);
+    let (s, v) = t.register(&who, &dev);
+    assert_eq!(s, 200);
+    let token = str_of(&v, "token").to_string();
+    assert_eq!(t.server.held(), held);
+    let kept = who.log.len();
+    while 4 * who.log.iter().map(|e| canonical(e).len()).sum::<usize>() <= 8 * 1024 + 4096 {
+        who = next_instance(&who, &mut t.rng);
+    }
+    let (s, v) = t.register(&who, &dev);
+    assert_eq!((s, code(&v)), (507, "quota"));
+    assert_eq!(t.server.state.identities[&who.account].log.len(), kept);
+    let c = t.challenge(&who.account);
+    let proof = prove(&who.state, ProofBy::Account, &who.seed, &c, ORIGIN).unwrap();
+    let body: Value = Map::new().with("log", who.log.clone()).with("proof", proof).into();
+    assert_eq!(t.call("POST", "/v0/forget", Some(&token), Some(body)).0, 200);
+    assert_eq!(t.server.held(), 0);
+}
+
+/// [SRV-10]: the addresses of one IPv6 /64 share a limit; another /64 and IPv4 addresses have their own.
+#[test]
+fn rate_limit_counts_an_ipv6_network() {
+    let mut t = T::new(b"server-rate-v6");
+    t.server.config.rate_limit = 1;
+    let who = identity(&mut t.rng);
+    let mut from = |client: &str| {
+        t.client = client.into();
+        let body: Value = Map::new().with("account", who.account.as_str()).into();
+        t.call("POST", "/v0/challenge", None, Some(body)).0
+    };
+    assert_eq!(from("2001:db8:0:1::1"), 200);
+    assert_eq!(from("2001:db8:0:1:ffff::2"), 429);
+    assert_eq!(from("2001:db8:0:2::1"), 200);
+    assert_eq!(from("203.0.113.1"), 200);
+    assert_eq!(from("::ffff:203.0.113.1"), 429);
+    assert_eq!(from("203.0.113.2"), 200);
+}
+
+/// [SRV-10]: one address makes only so many password identities an hour; other addresses and existing identities are
+/// not held back by it.
+#[test]
+fn new_password_identities_are_limited() {
+    let mut t = T::new(b"server-new-identities");
+    let create = |t: &mut T| {
+        let account = rootpass::account::generate(&mut t.rng);
+        let (dev, _) = device(&mut t.rng, &account);
+        register_password(t, Registrar::Device, &account, &dev, |m| dev.sign(m))
+    };
+    t.client = "2001:db8::1".into();
+    for _ in 0..rootpass_server::RATE_LIMIT / 3 {
+        assert_eq!(create(&mut t).0, 200);
+    }
+    t.now += rootpass_server::RATE_WINDOW;
+    let known = t.server.state.identities.len();
+    t.client = "2001:db8::2".into();
+    let (s, v) = create(&mut t);
+    assert_eq!((s, code(&v)), (429, "rate_limited"));
+    assert_eq!(t.server.state.identities.len(), known);
+    // A rootcard identity needs a rootcard proof and is not counted.
+    let who = identity(&mut t.rng);
+    let (dev, _) = device(&mut t.rng, &who.account);
+    assert_eq!(t.register(&who, &dev).0, 200);
+    t.client = "203.0.113.1".into();
+    assert_eq!(create(&mut t).0, 200);
+    t.client = "2001:db8::1".into();
+    t.now += rootpass_server::NEW_WINDOW;
+    assert_eq!(create(&mut t).0, 200);
 }
 
 /// A password identity's request to register `auth` for `device`, signed by `sign` ([SRV-21], [SRV-22]).
@@ -934,7 +1153,79 @@ fn register_password(
     t.call("POST", "/v0/register", None, Some(m.into()))
 }
 
-/// [SRV-20], [SRV-21], [SRV-22], [SRV-9], [KIT-5]: a password identity is created by its first device, grows through
+/// [SRV-20]: both kinds of identity are served by default; one the operator turns off is refused at every way in, also
+/// for an identity the server already holds, while the other kind goes on. Turned on again, its data is still there.
+#[test]
+fn kinds_of_identity_can_be_turned_off() {
+    let mut t = T::new(b"server-kinds");
+    let pw = rootpass::account::generate(&mut t.rng);
+    let (a, _) = device(&mut t.rng, &pw);
+    let who = identity(&mut t.rng);
+    let (b, _) = device(&mut t.rng, &who.account);
+    let (s, v) = register_password(&mut t, Registrar::Device, &pw, &a, |m| a.sign(m));
+    assert_eq!(s, 200);
+    let token = str_of(&v, "token").to_string();
+    assert_eq!(t.register(&who, &b).0, 200);
+
+    let challenge = |t: &mut T, account: &str| {
+        let body: Value = Map::new().with("account", account).into();
+        let (s, v) = t.call("POST", "/v0/challenge", None, Some(body));
+        (s, code(&v).to_string())
+    };
+    let refused = (403, "not_allowed".to_string());
+    let login = |t: &mut T, account: &str, dev: &DeviceKeys, nonce: &[u8; 32]| {
+        let sig = dev.sign(&server::login_input(account, &dev.id, nonce, ORIGIN));
+        let body: Value = Map::new()
+            .with("account", account)
+            .with("device", base64url_encode(&dev.id))
+            .with("nonce", base64url_encode(nonce))
+            .with("sig", base64url_encode(&sig))
+            .into();
+        let (s, v) = t.call("POST", "/v0/login", None, Some(body));
+        (
+            s,
+            v.as_object()
+                .unwrap()
+                .get("code")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+        )
+    };
+
+    // Master passwords off: no challenge, no sign-in with one issued before, no session opened before, no open
+    // mailbox. rootcard goes on.
+    let nonce = t.challenge(&pw);
+    t.server.config.password_accounts = false;
+    assert_eq!(challenge(&mut t, &pw), refused);
+    assert_eq!(login(&mut t, &pw, &a, &nonce), refused);
+    let (s, v) = t.call("GET", "/v0/stores", Some(&token), None);
+    assert_eq!((s, code(&v)), (403, "not_allowed"));
+    let open = format!("/v0/accounts/{pw}/mailbox/{}", base64url_encode(&[7u8; 32]));
+    let msg: Value = Map::new().with("msg", base64url_encode(b"request")).into();
+    let (s, v) = t.call("PUT", &open, None, Some(msg));
+    assert_eq!((s, code(&v)), (403, "not_allowed"));
+    let nonce = t.challenge(&who.account);
+    assert_eq!(login(&mut t, &who.account, &b, &nonce).0, 200);
+
+    // rootcard off: the same for it, and master passwords are served again.
+    let nonce = t.challenge(&who.account);
+    let proof_nonce = t.challenge(&who.account);
+    t.server.config.password_accounts = true;
+    t.server.config.rootcard_accounts = false;
+    assert_eq!(challenge(&mut t, &who.account), refused);
+    assert_eq!(login(&mut t, &who.account, &b, &nonce), refused);
+    let (s, v) = t.register_with(&who, &b, &proof_nonce);
+    assert_eq!((s, code(&v)), (403, "not_allowed"));
+    let nonce = t.challenge(&pw);
+    assert_eq!(login(&mut t, &pw, &a, &nonce).0, 200);
+
+    t.server.config.rootcard_accounts = true;
+    let nonce = t.challenge(&who.account);
+    assert_eq!(login(&mut t, &who.account, &b, &nonce).0, 200);
+}
+
+/// [SRV-21], [SRV-22], [SRV-9], [KIT-5]: a password identity is created by its first device, grows through
 /// an enrolled device's signed request or the kit key, and never through a session token or a claim alone.
 #[test]
 fn password_identity() {
@@ -943,12 +1234,6 @@ fn password_identity() {
     let (a, r) = device(&mut t.rng, &account);
     let (b, _) = device(&mut t.rng, &account);
     let (c, _) = device(&mut t.rng, &account);
-
-    // [SRV-20]: off unless the operator allows it.
-    let body: Value = Map::new().with("account", account.as_str()).into();
-    let (s, v) = t.call("POST", "/v0/challenge", None, Some(body));
-    assert_eq!((s, code(&v)), (403, "not_allowed"));
-    t.server.config.password_accounts = true;
 
     // An open mailbox exists only for an identity the server knows.
     let name = base64url_encode(&[7u8; 32]);
@@ -1079,7 +1364,6 @@ fn remove_body(t: &mut T, account: &str, by: &DeviceKeys, signer: &DeviceKeys, r
 #[test]
 fn remove_needs_signature() {
     let mut t = T::new(b"server-remove");
-    t.server.config.password_accounts = true;
     let account = rootpass::account::generate(&mut t.rng);
     let (a, _) = device(&mut t.rng, &account);
     let (b, _) = device(&mut t.rng, &account);
@@ -1173,6 +1457,7 @@ fn last_seen() {
             bearer: None,
             client: t.client.clone(),
             body: canonical(&body),
+            announced: None,
         };
         t.server.take_touched();
         let rng = &mut t.rng;
@@ -1209,7 +1494,6 @@ fn last_seen() {
 #[test]
 fn password_change_replaces_auth() {
     let mut t = T::new(b"server-password-change");
-    t.server.config.password_accounts = true;
     let account = rootpass::account::generate(&mut t.rng);
     let r = t.rng.bytes::<32>();
     let d = t.rng.bytes::<32>();
@@ -1246,4 +1530,99 @@ fn password_change_replaces_auth() {
     };
     assert_eq!(login(&mut t, &a), 401);
     assert_eq!(login(&mut t, &a2), 200);
+}
+
+/// [SRV-26]: signals and mailbox messages are bounded for the whole server, each on its own, and have room again once
+/// they expire.
+#[test]
+fn signals_and_mailboxes_are_bounded_in_all() {
+    let mut t = T::new(b"server-transient");
+    let account = rootpass::account::generate(&mut t.rng);
+    let (a, _) = device(&mut t.rng, &account);
+    let (s, v) = register_password(&mut t, Registrar::Device, &account, &a, |m| a.sign(m));
+    assert_eq!(s, 200);
+    let token = str_of(&v, "token").to_string();
+    let to = [7; 16];
+    let id = t.server.state.identities.get_mut(&account).unwrap();
+    id.devices.insert(to, a.auth_public);
+    let msg = || -> Value { Map::new().with("msg", base64url_encode(b"hello")).into() };
+    let signal = format!("/v0/signals/{}", base64url_encode(&to));
+    let mailbox = |n: u8| format!("/v0/mailbox/{}", base64url_encode(&[n; 32]));
+
+    // Other identities fill the signals: refused, while a mailbox still takes a message.
+    let full = rootpass_server::state::Signal {
+        from: [1; 16],
+        msg: vec![0; rootpass_server::MAX_SIGNAL_BYTES - 256],
+        expires: t.now + 60,
+    };
+    t.server.state.signals.insert(("other".into(), [1; 16]), vec![full]);
+    let (s, v) = t.call("POST", &signal, Some(&token), Some(msg()));
+    assert_eq!((s, code(&v)), (429, "rate_limited"));
+    assert_eq!(t.call("PUT", &mailbox(1), Some(&token), Some(msg())).0, 200);
+
+    // The same for mailboxes.
+    let full = rootpass_server::state::Mailbox {
+        msg: vec![0; rootpass_server::MAX_MAILBOX_BYTES - 256],
+        expires: t.now + 60,
+        open: true,
+    };
+    t.server.state.mailboxes.insert(("other".into(), [1; 32]), full);
+    let (s, v) = t.call("PUT", &mailbox(2), Some(&token), Some(msg()));
+    assert_eq!((s, code(&v)), (429, "rate_limited"));
+
+    t.now += 60;
+    assert_eq!(t.call("POST", &signal, Some(&token), Some(msg())).0, 200);
+    assert_eq!(t.call("PUT", &mailbox(2), Some(&token), Some(msg())).0, 200);
+}
+
+/// [SRV-26]: a body of very many tiny values is refused before it is parsed; as many as the largest store has are not.
+#[test]
+fn a_body_of_many_tiny_values_is_refused() {
+    let mut t = T::new(b"server-parts");
+    let mut send = |n: usize| {
+        let log = vec![Value::from(0i64); n];
+        let (s, v) = t.call("POST", "/v0/register", None, Some(Map::new().with("log", log).into()));
+        (s, code(&v).to_string())
+    };
+    assert_eq!(send(rootpass_server::http::MAX_PARTS), (413, "too_large".into()));
+    assert_eq!(send(100_000), (400, "bad_field".into()));
+}
+
+/// [SRV-11]: a store of more than 8 MiB goes up in one request, first and again when a device is removed ([ROT-1]), and
+/// comes back whole in what a client reads (#137). Few large items stand in for the 10 000 small ones it may list.
+#[test]
+fn a_store_over_8_mib_is_uploaded_and_rotated() {
+    let mut t = T::new(b"server-largest-store");
+    let who = identity(&mut t.rng);
+    let (dev, _) = device(&mut t.rng, &who.account);
+    let (phone, _) = device(&mut t.rng, &who.account);
+    let (_, v) = t.register(&who, &dev);
+    let token = str_of(&v, "token").to_string();
+    let mut s = OpenStore::create(&who.account, "One", &dev, "Laptop", false, None, T0, &mut t.rng).unwrap();
+    let new = NewDevice::of(&phone, &who.account, "Phone", false).unwrap();
+    s.add_device(&new, Some(&dev.id), T0, &mut t.rng).unwrap();
+    // Padded to 64 KiB.
+    let note = item(&"x".repeat(40_000));
+    let mut records: Vec<ItemRecord> = (0..150).map(|_| s.put_item(None, &note, &mut t.rng).unwrap()).collect();
+    s.commit(&mut t.rng).unwrap();
+    let size = canonical(&put_body(&s, &records)).len();
+    assert!(size > rootpass_server::MAX_BODY, "{size}");
+    assert_eq!(put_store(&mut t, &token, &s, &records), (200, String::new()));
+
+    // A quota lowered since does not hold up the rotation, but the same size as another store is refused by its length
+    // ([SRV-26]).
+    t.server.config.max_bytes = 1024 * 1024;
+    let other = format!("/v0/stores/{}", base64url_encode(&[9; 16]));
+    let (status, v) = t.call("PUT", &other, Some(&token), Some(put_body(&s, &records)));
+    assert_eq!((status, code(&v)), (507, "quota"));
+    assert_eq!(t.server.take_refused(), Some(Limit::Bytes));
+    records = s.rotate(&[phone.id], &records, &mut t.rng).unwrap();
+    s.commit(&mut t.rng).unwrap();
+    assert_eq!(put_store(&mut t, &token, &s, &records), (200, String::new()));
+    let path = format!("/v0/stores/{}", base64url_encode(&s.head().store));
+    let (status, v) = t.call("GET", &path, Some(&token), None);
+    assert_eq!(status, 200);
+    assert!(canonical(&v).len() < rootpass_server::MAX_STORE_BODY);
+    let got = v.as_object().unwrap().get("records").unwrap().as_array().unwrap();
+    assert_eq!(got.len(), records.len());
 }

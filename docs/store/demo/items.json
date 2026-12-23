@@ -1,0 +1,157 @@
+{
+ "encrypted": false,
+ "folders": [],
+ "items": [
+  {
+   "type": 1,
+   "name": "Web mail",
+   "notes": "Main address, used for account recovery.",
+   "creationDate": "2026-03-02T08:00:00.000Z",
+   "revisionDate": "2026-11-14T09:12:00.000Z",
+   "login": {
+    "username": "astra@example.com",
+    "password": "vK7#tqLw2!mZr9Xe",
+    "totp": "otpauth://totp/Mail:astra?secret=JBSWY3DPEHPK3PXP&issuer=Mail",
+    "uris": [
+     {
+      "uri": "https://mail.example.com"
+     }
+    ]
+   }
+  },
+  {
+   "type": 1,
+   "name": "Bank",
+   "notes": null,
+   "creationDate": "2026-03-02T08:00:00.000Z",
+   "revisionDate": "2026-11-14T09:12:00.000Z",
+   "login": {
+    "username": "astra.berg",
+    "password": "pR4$hYx8&cNu6WdQ",
+    "totp": "otpauth://totp/Bank:astra.berg?secret=KRSXG5CTMVRXEZLU&issuer=Bank",
+    "uris": [
+     {
+      "uri": "https://bank.example.com"
+     }
+    ]
+   }
+  },
+  {
+   "type": 1,
+   "name": "Code hosting",
+   "notes": null,
+   "creationDate": "2026-03-02T08:00:00.000Z",
+   "revisionDate": "2026-11-14T09:12:00.000Z",
+   "login": {
+    "username": "astra-dev",
+    "password": "tG9!sBf3*kJm7VzA",
+    "totp": "otpauth://totp/Code:astra-dev?secret=MFRGGZDFMZTWQ2LK&issuer=Code",
+    "uris": [
+     {
+      "uri": "https://code.example.net"
+     }
+    ]
+   }
+  },
+  {
+   "type": 1,
+   "name": "Photo library",
+   "notes": null,
+   "creationDate": "2026-03-02T08:00:00.000Z",
+   "revisionDate": "2026-11-14T09:12:00.000Z",
+   "login": {
+    "username": "astra@example.com",
+    "password": "wN5@dHq1%yCv8LpS",
+    "totp": null,
+    "uris": [
+     {
+      "uri": "https://photos.example.org"
+     }
+    ]
+   }
+  },
+  {
+   "type": 1,
+   "name": "Train tickets",
+   "notes": null,
+   "creationDate": "2026-03-02T08:00:00.000Z",
+   "revisionDate": "2026-11-14T09:12:00.000Z",
+   "login": {
+    "username": "astra@example.com",
+    "password": "summer2024",
+    "totp": null,
+    "uris": [
+     {
+      "uri": "https://trains.example.com"
+     }
+    ]
+   }
+  },
+  {
+   "type": 1,
+   "name": "Book club",
+   "notes": null,
+   "creationDate": "2026-03-02T08:00:00.000Z",
+   "revisionDate": "2026-11-14T09:12:00.000Z",
+   "login": {
+    "username": "astra",
+    "password": "summer2024",
+    "totp": null,
+    "uris": [
+     {
+      "uri": "https://books.example.org"
+     }
+    ]
+   }
+  },
+  {
+   "type": 1,
+   "name": "Home router",
+   "notes": null,
+   "creationDate": "2026-03-02T08:00:00.000Z",
+   "revisionDate": "2026-11-14T09:12:00.000Z",
+   "login": {
+    "username": "admin",
+    "password": "zE6^jUa4#oRk2TiB",
+    "totp": null,
+    "uris": [
+     {
+      "uri": "https://router.example.net"
+     }
+    ]
+   }
+  },
+  {
+   "type": 3,
+   "name": "Travel card",
+   "card": {
+    "cardholderName": "Astra Berg",
+    "brand": "Visa",
+    "number": "4111 1111 1111 1111",
+    "expMonth": "3",
+    "expYear": "2029",
+    "code": "123"
+   }
+  },
+  {
+   "type": 4,
+   "name": "Home address",
+   "identity": {
+    "firstName": "Astra",
+    "lastName": "Berg",
+    "address1": "1 Example Street",
+    "city": "Exampleville",
+    "postalCode": "12345",
+    "email": "astra@example.com"
+   }
+  },
+  {
+   "type": 2,
+   "name": "Alarm instructions",
+   "notes": "Panel by the door. Call the service desk if it beeps twice.",
+   "secureNote": {
+    "type": 0
+   }
+  }
+ ]
+}

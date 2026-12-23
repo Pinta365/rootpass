@@ -119,4 +119,32 @@ mod tests {
         assert_ne!(prf_input(ACCOUNT, &k.id), prf_input(ACCOUNT, &id2));
         assert_ne!(*cache_key(&d, ACCOUNT, &k.id), *cache_key(&d, ACCOUNT, &id2));
     }
+
+    /// [DEV-5]: an unusable auth seed (about one id in 256) is refused with `bad_key`, and setting up a device draws
+    /// another id.
+    #[test]
+    fn an_unusable_auth_seed_draws_another_id() {
+        /// Gives `first` as the first draw, then the seeded bytes.
+        struct First(Option<DeviceId>, TestRandom);
+        impl crate::Random for First {
+            fn fill(&mut self, out: &mut [u8]) {
+                match self.0.take() {
+                    Some(id) => out.copy_from_slice(&id),
+                    None => self.1.fill(out),
+                }
+            }
+        }
+        let (r, d) = ([1u8; 32], [2u8; 32]);
+        let mut rng = TestRandom::new(b"unusable");
+        let bad = (0..10_000)
+            .map(|_| rng.bytes::<16>())
+            .find(|id| DeviceKeys::derive(&r, &d, ACCOUNT, *id).is_err())
+            .unwrap();
+        assert_eq!(
+            DeviceKeys::derive(&r, &d, ACCOUNT, bad).err(),
+            Some(Error::Rootcard(rootcard::Error::BadKey))
+        );
+        let k = DeviceKeys::new_device(&r, &d, ACCOUNT, &mut First(Some(bad), rng)).unwrap();
+        assert_ne!(k.id, bad);
+    }
 }

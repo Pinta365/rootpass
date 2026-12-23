@@ -40,17 +40,30 @@ pub const MAILBOX_LIMIT: usize = rootpass::enroll::REQUEST_LIMIT;
 pub const SIGNAL_SECONDS: i64 = 60;
 /// Signals queued per receiving device ([SRV-17]).
 pub const SIGNAL_QUEUE: usize = 16;
-/// Largest request body ([SRV-11]).
+/// Largest request body, except for a store ([SRV-11]).
 pub const MAX_BODY: usize = 8 * 1024 * 1024;
+/// Largest body of a head write ([SRV-11]): what a client reads at most of a store ([LIM-1]), since a first upload and a
+/// rotation carry every record of it.
+pub const MAX_STORE_BODY: usize = 64 * 1024 * 1024;
 /// Rate limit window and the requests per window per address for sign-in endpoints ([SRV-10]). An identity is never
 /// charged for a request that proves nothing, so that whoever knows an account id cannot lock it out.
 pub const RATE_WINDOW: i64 = 60;
 /// See [`RATE_WINDOW`].
 pub const RATE_LIMIT: u32 = 30;
+/// Seconds over which new password identities per address are counted ([SRV-10]).
+pub const NEW_WINDOW: i64 = 3600;
 /// Most devices an identity registers ([SRV-21], [SRV-22], [SRV-4]): as many as a head has key entries ([HED-5]).
 pub const MAX_DEVICES: usize = 32;
 /// Most mailboxes an identity's sessions hold at once ([SRV-8]); enrollment needs one or two.
 pub const MAX_MAILBOXES: usize = 8;
+
+/// Bytes of signals, and apart from them of mailbox messages, that the whole server holds at once ([SRV-26]); each entry
+/// counts [`ENTRY`] bytes more than its message.
+pub const MAX_SIGNAL_BYTES: usize = 16 * 1024 * 1024;
+/// See [`MAX_SIGNAL_BYTES`].
+pub const MAX_MAILBOX_BYTES: usize = 8 * 1024 * 1024;
+/// What an entry takes besides its message.
+const ENTRY: usize = 256;
 
 /// The server's configuration.
 #[derive(Debug, Clone)]
@@ -65,10 +78,17 @@ pub struct Config {
     pub max_bytes: usize,
     /// STUN and TURN servers for direct sync, as WebRTC `RTCIceServer` objects ([SRV-18]).
     pub ice: Vec<Value>,
-    /// Whether password identities may be created here ([SRV-20]). Off unless the operator turns it on.
+    /// Whether identities with a master password are served here ([SRV-20]). On unless the operator turns it off.
     pub password_accounts: bool,
+    /// Whether rootcard identities are served here ([SRV-20]). On unless the operator turns it off.
+    pub rootcard_accounts: bool,
     /// Sign-in requests per address per [`RATE_WINDOW`] ([SRV-10]); [`RATE_LIMIT`] unless the operator sets another.
     pub rate_limit: u32,
+    /// Identities on the whole server; a new one beyond it is refused with `quota` ([SRV-25]). None: no limit.
+    pub max_identities: Option<usize>,
+    /// Bytes the whole server holds at most, counted as [`Identity::held`] does: a request that would take more is
+    /// refused with `quota` ([SRV-25]), one that takes no more than before never is. None: no limit.
+    pub max_total_bytes: Option<usize>,
 }
 
 impl Config {
@@ -80,10 +100,26 @@ impl Config {
             max_stores: 16,
             max_bytes: 64 * 1024 * 1024,
             ice: Vec::new(),
-            password_accounts: false,
+            password_accounts: true,
+            rootcard_accounts: true,
             rate_limit: RATE_LIMIT,
+            max_identities: None,
+            max_total_bytes: None,
         }
     }
+}
+
+/// The operator's limit a request was refused over ([SRV-10], [SRV-25]), for the operator's log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Limit {
+    /// [`Config::max_stores`].
+    Stores,
+    /// [`Config::max_bytes`].
+    Bytes,
+    /// [`Config::max_identities`].
+    Identities,
+    /// [`Config::max_total_bytes`].
+    TotalBytes,
 }
 
 /// An error answer: an HTTP status and a stable code ([SRV-15]).
@@ -173,6 +209,13 @@ pub struct Server {
     pub state: State,
     /// Identities whose durable state may have changed since [`Server::take_touched`] ([SRV-19]).
     touched: std::collections::BTreeSet<String>,
+    /// The bytes each identity holds and their sum, for the limit of the whole server ([`Server::measure`]).
+    sizes: BTreeMap<String, usize>,
+    total: usize,
+    /// The limit the last refused request met, until [`Server::take_refused`].
+    refused: Option<Limit>,
+    /// New password identities by client address in the current [`NEW_WINDOW`]: address → (window, count).
+    created: BTreeMap<String, (i64, u32)>,
 }
 
 fn obj(v: &Value) -> ApiResult<&Map> {
@@ -210,11 +253,67 @@ fn value_of(bytes: &[u8]) -> Value {
 impl Server {
     /// A server over `state`.
     pub fn new(config: Config, state: State) -> Server {
+        let sizes: BTreeMap<String, usize> = state.identities.iter().map(|(a, i)| (a.clone(), i.held())).collect();
         Server {
             config,
+            total: sizes.values().sum(),
+            sizes,
             state,
+            refused: None,
             touched: Default::default(),
+            created: Default::default(),
         }
+    }
+
+    /// Count the touched identities' bytes again, after a change.
+    pub(crate) fn measure(&mut self) {
+        for account in &self.touched {
+            let old = match self.state.identities.get(account) {
+                Some(id) => {
+                    let bytes = id.held();
+                    self.total += bytes;
+                    self.sizes.insert(account.clone(), bytes)
+                }
+                None => self.sizes.remove(account),
+            };
+            self.total -= old.unwrap_or(0);
+        }
+    }
+
+    /// The bytes the whole server holds, as [`Config::max_total_bytes`] counts them.
+    pub fn held(&self) -> usize {
+        self.total
+    }
+
+    /// The operator's limit a request was refused over since the last call, if any.
+    pub fn take_refused(&mut self) -> Option<Limit> {
+        self.refused.take()
+    }
+
+    fn refuse(&mut self, limit: Limit) -> ApiError {
+        self.refused = Some(limit);
+        ApiError::new(507, "quota")
+    }
+
+    /// Refuse what would grow from `old` to `new` bytes when the whole server has no room for the difference
+    /// ([SRV-25]). What does not grow always passes, also when the operator lowered the limit. → 507 `quota`
+    fn check_total(&mut self, old: usize, new: usize) -> ApiResult<()> {
+        let max = self.config.max_total_bytes.unwrap_or(usize::MAX);
+        if new > old && self.total.saturating_add(new - old) > max {
+            return Err(self.refuse(Limit::TotalBytes));
+        }
+        Ok(())
+    }
+
+    /// Refuse a new identity, or a longer log of one held here, when the whole server is at one of the operator's
+    /// limits ([SRV-25]). → 507 `quota`
+    fn check_room(&mut self, account: &str, log: &[Value]) -> ApiResult<()> {
+        let old = self.state.identities.get(account).map(|id| state::base_bytes(&id.log));
+        let max = self.config.max_identities.unwrap_or(usize::MAX);
+        if old.is_none() && self.state.identities.len() >= max {
+            return Err(self.refuse(Limit::Identities));
+        }
+        self.check_total(old.unwrap_or(0), state::base_bytes(log))
     }
 
     /// The identities whose durable state may have changed since the last call, so that an application that stores
@@ -246,6 +345,21 @@ impl Server {
         Ok(())
     }
 
+    /// Count a new password identity from `client`: an hour allows a third of what the rate limit allows a minute, 10
+    /// by default, so that one address cannot fill the server with them ([SRV-10]). → `rate_limited`
+    fn count_new(&mut self, client: &str, now: i64) -> ApiResult<()> {
+        let window = now.div_euclid(NEW_WINDOW);
+        let e = self.created.entry(client.to_string()).or_insert((window, 0));
+        if e.0 != window {
+            *e = (window, 0);
+        }
+        if e.1 >= (self.config.rate_limit / 3).max(1) {
+            return Err(ApiError::new(429, "rate_limited"));
+        }
+        e.1 += 1;
+        Ok(())
+    }
+
     /// Drop expired challenges, sessions, mailboxes and rate windows.
     pub fn sweep(&mut self, now: i64) {
         let s = &mut self.state;
@@ -258,13 +372,19 @@ impl Server {
         s.signals.retain(|_, q| !q.is_empty());
         let window = now.div_euclid(RATE_WINDOW);
         s.rates.retain(|_, (w, _)| *w == window);
+        let window = now.div_euclid(NEW_WINDOW);
+        self.created.retain(|_, (w, _)| *w == window);
     }
 
-    /// The kind of `account`, refusing password identities where the operator has not allowed them ([SRV-20]).
+    /// The kind of `account`, refusing a kind the operator has turned off ([SRV-20]).
     /// → `bad_field`, 403 `not_allowed`
     fn check_kind(&self, account: &str) -> ApiResult<Source> {
         let source = rootpass::account::source(account)?;
-        if source == Source::Password && !self.config.password_accounts {
+        let allowed = match source {
+            Source::Password => self.config.password_accounts,
+            Source::Rootcard => self.config.rootcard_accounts,
+        };
+        if !allowed {
             return Err(ApiError::new(403, "not_allowed"));
         }
         Ok(source)
@@ -300,7 +420,10 @@ impl Server {
     /// Verify a log and a rootcard account proof against the newest log the server knows ([SRV-3], rootcard [VER-4],
     /// [PRF-4]), and keep the newer log. Drops registrations and sessions at a newer instance ([SRV-4]). Returns the
     /// account.
-    fn check_proof(&mut self, m: &Map, now: i64) -> ApiResult<String> {
+    ///
+    /// With `keep_room` a log too long for the server's limit is refused ([SRV-25]); forgetting passes `false`, so that
+    /// a full server never stops a deletion.
+    fn check_proof(&mut self, m: &Map, now: i64, keep_room: bool) -> ApiResult<String> {
         let log = field(m, "log")?.as_array().ok_or(BAD_FIELD)?.clone();
         let proof = field(m, "proof")?;
         let pm = obj(proof)?;
@@ -308,6 +431,7 @@ impl Server {
             return Err(BAD_FIELD);
         }
         let account = string(pm, "account")?.to_string();
+        self.check_kind(&account)?;
         let challenge = fixed::<32>(string(pm, "challenge")?)?;
         self.take_challenge(&challenge, &account, now)?;
         let options = self.options(now);
@@ -329,6 +453,9 @@ impl Server {
             .as_ref()
             .map(|i| i.hash)
             .ok_or(rootcard::Error::NoInstance)?;
+        if keep_room {
+            self.check_room(&account, &newest)?;
+        }
         self.touched.insert(account.clone());
         let id = self
             .state
@@ -399,7 +526,7 @@ impl Server {
     /// `POST /v0/register` for a password identity ([SRV-21]): its first device, signed by that device's own `auth`
     /// key, which creates the identity; or a device recovering with the kit, signed by the identity's kit `auth` key
     /// ([KIT-5]). Nothing in it depends on the master password alone ([PW-4]).
-    fn register_password(&mut self, m: &Map, now: i64, random: Random) -> ApiResult<Value> {
+    fn register_password(&mut self, m: &Map, client: Option<&str>, now: i64, random: Random) -> ApiResult<Value> {
         members(m, &["account", "device", "auth", "by", "nonce", "sig"])?;
         let account = string(m, "account")?.to_string();
         if self.check_kind(&account)? != Source::Password {
@@ -424,6 +551,10 @@ impl Server {
         };
         rootpass::server::verify_register(&key, by, &account, &device, &auth, &nonce, &self.config.origin, &sig)
             .map_err(|_| UNAUTHORIZED)?;
+        self.check_room(&account, &[])?;
+        if let (Registrar::Device, Some(client)) = (by, client) {
+            self.count_new(client, now)?;
+        }
         let id = self
             .state
             .identities
@@ -510,6 +641,7 @@ impl Server {
         {
             return Err(NOT_FOUND);
         }
+        self.check_kind(account)?;
         let auth = Auth {
             account: account.to_string(),
             device: [0; 16],
@@ -518,16 +650,22 @@ impl Server {
         self.store_mailbox(&auth, name, body, now, true)
     }
 
-    /// `POST /v0/register` ([SRV-3], [SRV-4]; [SRV-21] for a password identity).
+    /// [`Server::register_from`] for an application that does not know the client's address: it limits new password
+    /// identities itself.
     pub fn register(&mut self, body: &Value, now: i64, random: Random) -> ApiResult<Value> {
+        self.register_from(body, None, now, random)
+    }
+
+    /// `POST /v0/register` ([SRV-3], [SRV-4]; [SRV-21] for a password identity).
+    pub fn register_from(&mut self, body: &Value, client: Option<&str>, now: i64, random: Random) -> ApiResult<Value> {
         let m = obj(body)?;
         if m.get("log").is_none() {
-            return self.register_password(m, now, random);
+            return self.register_password(m, client, now, random);
         }
         members(m, &["log", "proof", "device", "auth"])?;
         let device = fixed::<16>(string(m, "device")?)?;
         let auth = parse_key(string(m, "auth")?, KeyType::Ed25519)?;
-        let account = self.check_proof(m, now)?;
+        let account = self.check_proof(m, now, true)?;
         if let Some(id) = self.state.identities.get_mut(&account) {
             if id.devices.len() >= MAX_DEVICES && !id.devices.contains_key(&device) {
                 return Err(ApiError::new(507, "quota"));
@@ -543,7 +681,7 @@ impl Server {
         let m = obj(body)?;
         members(m, &["account", "device", "nonce", "sig"])?;
         let account = string(m, "account")?.to_string();
-        rootpass::account::source(&account)?;
+        self.check_kind(&account)?;
         let device = fixed::<16>(string(m, "device")?)?;
         let nonce = fixed::<32>(string(m, "nonce")?)?;
         let sig = fixed::<64>(string(m, "sig")?)?;
@@ -560,7 +698,7 @@ impl Server {
         Ok(self.open_session(&account, device, now, random))
     }
 
-    /// Check a bearer token ([SRV-12]). → `unauthorized`
+    /// Check a bearer token ([SRV-12]). → `unauthorized`, 403 `not_allowed` ([SRV-20])
     pub fn session(&self, token: Option<&str>, now: i64) -> ApiResult<Auth> {
         let token = fixed::<32>(token.ok_or(UNAUTHORIZED)?).map_err(|_| UNAUTHORIZED)?;
         let token_hash = sha256(&token);
@@ -569,6 +707,7 @@ impl Server {
         if s.expires <= now || id.instance != s.instance || !id.devices.contains_key(&s.device) {
             return Err(UNAUTHORIZED);
         }
+        self.check_kind(&s.account)?;
         Ok(Auth {
             account: s.account.clone(),
             device: s.device,
@@ -665,6 +804,23 @@ impl Server {
         Ok(Self::store_answer(s).with("records", records).into())
     }
 
+    /// Whether a head write of `length` bytes may be read and parsed ([SRV-26]). One that cannot fit in the identity's
+    /// quota is refused before it takes any memory: a store's JSON is under one and a half times what the quota counts.
+    /// What the server holds of the store counts too, so that a store over a quota lowered since can still be rotated
+    /// ([SRV-25]). → 413 `too_large`, 507 `quota`
+    pub fn check_store_length(&mut self, auth: &Auth, store: &str, length: usize) -> ApiResult<()> {
+        if length > MAX_STORE_BODY {
+            return Err(ApiError::new(413, "too_large"));
+        }
+        let store: StoreId = fixed::<16>(store).map_err(|_| NOT_FOUND)?;
+        let held = self.identity(auth)?.stores.get(&store).map_or(0, StoredStore::bytes);
+        let most = self.config.max_bytes.max(held);
+        if length > MAX_BODY.max(most.saturating_add(most / 2)) {
+            return Err(self.refuse(Limit::Bytes));
+        }
+        Ok(())
+    }
+
     /// `PUT /v0/stores/<store>` ([SRV-6], [SRV-7], [SRV-14]).
     pub fn put_store(&mut self, auth: &Auth, store: &str, body: &Value) -> ApiResult<Value> {
         let store_id: StoreId = fixed::<16>(store).map_err(|_| NOT_FOUND)?;
@@ -702,13 +858,14 @@ impl Server {
         }
         let (max_stores, max_bytes) = (self.config.max_stores, self.config.max_bytes);
         let id = self.identity(auth)?;
+        let held = id.stores.get(&store_id).map_or(0, StoredStore::bytes);
         let used: usize = id
             .stores
             .iter()
             .filter(|(k, _)| **k != store_id)
             .map(|(_, s)| s.bytes())
             .sum();
-        let (mut epochs, old_records) = match id.stores.get(&store_id) {
+        let (mut epochs, mut old_records) = match id.stores.get(&store_id) {
             Some(stored) => {
                 let mut known = stored.epochs.clone();
                 for e in &epochs_sent {
@@ -728,11 +885,19 @@ impl Server {
                     }
                     Err(e) => return Err(e.into()),
                 }
-                (stored.epochs.clone(), stored.records.clone())
+                // Only what the new head keeps and the device did not send: a rotation sends all of it, and a store can
+                // be tens of MiB.
+                let kept = stored
+                    .records
+                    .iter()
+                    .filter(|(k, _)| present.contains(*k) && !sent.contains_key(*k))
+                    .map(|(k, r)| (*k, r.clone()))
+                    .collect();
+                (stored.epochs.clone(), kept)
             }
             None => {
                 if id.stores.len() >= max_stores {
-                    return Err(ApiError::new(507, "quota"));
+                    return Err(self.refuse(Limit::Stores));
                 }
                 // A store that was created and changed offline arrives at a later rev; its chain before the first upload
                 // is the devices' to check ([HED-3]). A later epoch (a store uploaded again after direct sync,
@@ -778,16 +943,20 @@ impl Server {
         for item in &present {
             let r = sent
                 .remove(item)
-                .or_else(|| old_records.get(item).cloned())
+                .or_else(|| old_records.remove(item))
                 .ok_or(rootpass::Error::Incomplete)?;
             records.insert(*item, r);
         }
         let next = StoredStore { head, epochs, records };
-        if used + next.bytes() > max_bytes {
-            return Err(ApiError::new(507, "quota"));
+        // [SRV-10], [SRV-25]: only what grows is refused, so that at a limit, also one lowered since, the owner can
+        // still edit, delete and rotate.
+        let bytes = next.bytes();
+        if bytes > held && used + bytes > max_bytes {
+            return Err(self.refuse(Limit::Bytes));
         }
+        self.check_total(held, bytes)?;
         let rev = next.head.rev;
-        id.stores.insert(store_id, next);
+        self.identity(auth)?.stores.insert(store_id, next);
         Ok(Map::new().with("rev", rev).into())
     }
 
@@ -849,6 +1018,10 @@ impl Server {
                 return Err(ApiError::new(429, "rate_limited"));
             }
         }
+        let held: usize = self.state.mailboxes.values().map(|x| x.msg.len() + ENTRY).sum();
+        if held + msg.len() + ENTRY > MAX_MAILBOX_BYTES {
+            return Err(ApiError::new(429, "rate_limited"));
+        }
         self.state.mailboxes.insert(
             key,
             Mailbox {
@@ -888,7 +1061,7 @@ impl Server {
             if string(obj(field(m, "proof")?)?, "account")? != auth.account {
                 return Err(UNAUTHORIZED);
             }
-            self.check_proof(m, now)?
+            self.check_proof(m, now, false)?
         };
         if account != auth.account {
             return Err(UNAUTHORIZED);
@@ -931,6 +1104,10 @@ impl Server {
         }
         if to == auth.device || !self.identity(auth)?.devices.contains_key(&to) {
             return Err(NOT_FOUND);
+        }
+        let held: usize = self.state.signals.values().flatten().map(|x| x.msg.len() + ENTRY).sum();
+        if held + msg.len() + ENTRY > MAX_SIGNAL_BYTES {
+            return Err(ApiError::new(429, "rate_limited"));
         }
         let q = self.state.signals.entry((auth.account.clone(), to)).or_default();
         if q.len() >= SIGNAL_QUEUE {

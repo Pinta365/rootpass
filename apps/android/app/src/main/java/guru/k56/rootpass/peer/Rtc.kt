@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.webkit.WebMessage
 import android.webkit.WebMessagePort
 import android.webkit.WebResourceRequest
@@ -123,6 +124,8 @@ class Rtc private constructor(private val web: WebView, private val port: WebMes
             "open" -> opened[cid]?.complete(m.optString("label"))
             "data" -> pipes[cid]?.onFrame?.invoke(Base64.getDecoder().decode(m.getString("data")))
             "error", "closed" -> {
+                // The operation and the exception's name only: no description, address or data.
+                if (m.optString("ev") == "error") Log.w("rootpass", "rtc: ${m.optString("op")} failed: ${m.optString("msg")}")
                 sdps.remove(cid)?.completeExceptionally(SyncError("unreachable"))
                 opened.remove(cid)?.completeExceptionally(SyncError("unreachable"))
                 pipes.remove(cid)?.onClose?.invoke()

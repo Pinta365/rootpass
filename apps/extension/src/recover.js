@@ -86,5 +86,5 @@ export function recoveredText({ n, other, failed }, opens) {
       + 'Keep the kit and any export file, and try another copy.');
   }
   if (n === 0) throw new Error(notes.length > 0 ? notes.join(' ') : 'There is no store in that copy.');
-  return [`Recovered ${stores(n)}.`, ...notes, 'Open rootpass and remove the lost devices under Settings → Devices.'].join(' ');
+  return [`Recovered ${stores(n)}.`, ...notes, 'Open Rootpass and remove the lost devices under Settings → Devices.'].join(' ');
 }

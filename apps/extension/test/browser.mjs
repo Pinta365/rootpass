@@ -7,72 +7,9 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { launch, sleep } from './chrome.mjs';
 
 const ext = fileURLToPath(new URL('..', import.meta.url));
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-/** A headless Chrome with its own profile, driven over the DevTools pipe. */
-function launch() {
-  const profile = mkdtempSync(join(tmpdir(), 'rootpass-chrome-'));
-  const chrome = spawn(process.argv[2] ?? 'google-chrome', [
-    '--headless=new', '--no-sandbox', '--remote-debugging-pipe', '--enable-unsafe-extension-debugging',
-    // Host candidates as addresses rather than mDNS names, so two headless browsers on one machine can connect
-    // directly without STUN ([PER-2]).
-    '--disable-features=WebRtcHideLocalIpsWithMdns',
-    `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', 'about:blank',
-  ], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
-  const [, , , toChrome, fromChrome] = chrome.stdio;
-  let next = 0;
-  const pending = new Map();
-  let buf = '';
-  fromChrome.on('data', (d) => {
-    buf += d;
-    for (let i; (i = buf.indexOf('\0')) >= 0; buf = buf.slice(i + 1)) {
-      const m = JSON.parse(buf.slice(0, i));
-      pending.get(m.id)?.(m);
-      pending.delete(m.id);
-    }
-  });
-  const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
-    const id = ++next;
-    pending.set(id, (m) => (m.error ? reject(new Error(`${method}: ${m.error.message}`)) : resolve(m.result)));
-    toChrome.write(`${JSON.stringify({ id, method, params, sessionId })}\0`);
-  });
-  const evaluate = async (s, expression) =>
-    (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true, userGesture: true }, s)).result.value;
-  const page = async (url) => {
-    const { targetId } = await send('Target.createTarget', { url });
-    const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
-    await sleep(1500);
-    return sessionId;
-  };
-  const waitFor = async (s, expr, ms = 30000) => {
-    for (let t = 0; t < ms; t += 250) {
-      const v = await evaluate(s, expr);
-      if (v) return v;
-      await sleep(250);
-    }
-    return evaluate(s, expr);
-  };
-  const authenticator = (s) => send('WebAuthn.enable', {}, s).then(() => send('WebAuthn.addVirtualAuthenticator', {
-    options: {
-      protocol: 'ctap2', ctap2Version: 'ctap2_1', transport: 'internal', hasResidentKey: true,
-      hasUserVerification: true, isUserVerified: true, hasPrf: true, automaticPresenceSimulation: true,
-    },
-  }, s));
-  const close = async () => {
-    const exited = new Promise((r) => chrome.once('exit', r));
-    chrome.kill();
-    await exited;
-    // Chrome's helper processes can still be writing to the profile; its cleanup is best effort and not a result.
-    try {
-      rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-    } catch (e) {
-      console.log(`note - temporary profile not removed: ${e.code}`);
-    }
-  };
-  return { send, evaluate, page, waitFor, authenticator, close };
-}
 
 const browsers = [launch()];
 const { send, evaluate, page, waitFor } = browsers[0];
@@ -105,7 +42,7 @@ try {
     await sleep(250);
     out = await evaluate(prf, "document.getElementById('out').textContent");
   }
-  check('WebAuthn PRF from an extension page', out.includes('RESULT: PRF works'), out.trim().split('\n').pop());
+  check('WebAuthn PRF from an extension page', out.includes('RESULT: PRF works'), out.trim().split('\n').slice(1).join('; '));
 
   // The page functions that fill and read forms ([CLI-5], [CLI-10], [CLI-11], [TOT-2]), on pages served from
   // 127.0.0.1. Two ports are two origins of one site, so every frame stays in the page's process. Each function runs
@@ -263,7 +200,7 @@ try {
   }
 
   // A password identity (SPEC §3.1), in browsers of its own: no rootcard host is needed. The sync steps need a
-  // rootpassd that accepts password identities (ROOTPASSD_PASSWORD_ACCOUNTS=1) at ROOTPASS_TEST_PW_SERVER.
+  // rootpassd that accepts password identities (the default) at ROOTPASS_TEST_PW_SERVER.
   {
     const master = 'correct horse battery staple';
     const a = launch();
@@ -272,6 +209,15 @@ try {
     const tabA = await a.page(`chrome-extension://${idA}/src/setup.html`);
     await a.authenticator(tabA);
     const text = (b, t, el = 'status') => b.evaluate(t, `document.getElementById('${el}').textContent`);
+    // The first choices ([S1-1], [CLI-13]): a master password, only on this device; a server is asked for only with the
+    // choice that needs it.
+    const shownFor = await a.evaluate(tabA, `(() => { const f = document.getElementById('signin');
+      const see = () => ['s1-password', 's1-rootcard', 'server-row'].filter((x) => !document.getElementById(x).hidden).join('+');
+      const out = [see()];
+      for (const v of ['rootcard', 'sync', 'password', 'local', 'join', 'new']) { f.querySelector('input[value=' + v + ']').click(); out.push(see()); }
+      return out.join(' '); })()`);
+    check('setup starts with a master password and shows a server only where it is needed', shownFor
+      === 's1-password s1-rootcard s1-rootcard+server-row s1-password+server-row s1-password s1-password+server-row s1-password', shownFor);
     await a.evaluate(tabA, `(() => { const f = document.getElementById('signin');
       f.querySelector('input[value=password]').click(); f.master.value = ${JSON.stringify(master)};
       f.confirm.value = 'another password 123'; f.requestSubmit(); })()`);
@@ -290,7 +236,7 @@ try {
     const groups = await a.evaluate(tabA, "[...document.querySelectorAll('.kit-group')].every((l) => l.hidden)");
     check('no kit groups are retyped in a password identity', groups === true, String(groups));
     await a.evaluate(tabA, "document.getElementById('kit-confirm').requestSubmit()");
-    const made = await a.waitFor(tabA, "document.getElementById('status').textContent.startsWith('rootpass is set up') && 'yes'");
+    const made = await a.waitFor(tabA, "document.getElementById('status').textContent.startsWith('Rootpass is set up') && 'yes'");
     check('password setup creates the store', made === 'yes', await text(a, tabA));
     // [PW-4]: nothing on the device tests a guess of the password without the passkey.
     const meta = await a.evaluate(tabA, "import('./db.js').then((d) => d.get('meta', 'device'))");
@@ -416,7 +362,7 @@ try {
 
     const pwServer = process.env.ROOTPASS_TEST_PW_SERVER;
     if (!pwServer) {
-      console.log('skip - password identity sync: set ROOTPASS_TEST_PW_SERVER to a rootpassd with ROOTPASSD_PASSWORD_ACCOUNTS=1');
+      console.log('skip - password identity sync: set ROOTPASS_TEST_PW_SERVER to a rootpassd that accepts them (the default)');
     } else {
       // [SRV-21]: the first device creates the identity at the server with its own key, without a password.
       await a.evaluate(tabA, `(() => { const f = document.getElementById('connect'); f.elements.url.value = ${JSON.stringify(pwServer)}; f.requestSubmit(); })()`);
@@ -424,6 +370,39 @@ try {
       check('a password identity syncs', /uploaded/.test(up ?? ''), up);
       const shown = await text(a, tabA, 'account-id');
       check('the vault shows the account id for a new device', shown === account, shown);
+
+      // [CLI-13]: a new rootpass that syncs from the start: a server that cannot be reached ends the setup before a kit
+      // is shown; with one that can, the first unlock sends the store and nothing has to be turned on.
+      {
+        const n = launch();
+        browsers.push(n);
+        const { id: idN } = await n.send('Extensions.loadUnpacked', { path: ext });
+        const tabN = await n.page(`chrome-extension://${idN}/src/setup.html`);
+        await n.authenticator(tabN);
+        const startWith = (url) => n.evaluate(tabN, `(() => { const f = document.getElementById('signin');
+          f.querySelector('input[value=password]').click(); f.querySelector('input[value=sync]').click();
+          f.master.value = ${JSON.stringify(master)}; f.confirm.value = ${JSON.stringify(master)};
+          f.server.value = ${JSON.stringify(url)}; f.requestSubmit(); })()`);
+        const local = await n.evaluate(tabN, "document.getElementById('signin').where.value === 'local' && document.getElementById('server-row').hidden && document.getElementById('signin').server.value === ''");
+        check('a new rootpass stays on the device unless a server is chosen', local === true, String(local));
+        await startWith('http://127.0.0.1:9');
+        const lost = await n.waitFor(tabN, "/^Setup failed/.test(document.getElementById('status').textContent) && document.getElementById('kit').hidden && 'y'", 60000);
+        check('a server that cannot be reached ends the setup before the kit', lost === 'y', await text(n, tabN));
+        await startWith(pwServer);
+        const ready = await n.waitFor(tabN, "!document.getElementById('kit').hidden && 'y'", 60000);
+        await n.evaluate(tabN, "document.getElementById('kit-confirm').requestSubmit()");
+        const synced = await n.waitFor(tabN, "!document.getElementById('done-sync').hidden && document.getElementById('done-local').hidden && 'y'", 30000);
+        check('setup with a server says that sync is on', ready === 'y' && synced === 'y', await text(n, tabN));
+        await n.send('Page.navigate', { url: `chrome-extension://${idN}/src/vault.html` }, tabN);
+        await sleep(1500);
+        await n.evaluate(tabN, "document.getElementById('unlock').requestSubmit()");
+        const sent = await n.waitFor(tabN, "/uploaded|failed|could not/.test(document.getElementById('sync-state').textContent) && document.getElementById('sync-state').textContent", 60000);
+        check('the first unlock sends the new store', /uploaded/.test(sent ?? ''), sent);
+        const ka = await n.evaluate(tabN, "import('./db.js').then((d) => d.get('meta', 'kitauth')).then((k) => k.sent)");
+        check('the server has the kit auth key', ka === new URL(pwServer).origin, String(ka));
+        // These sign-ins count against the address ([SRV-10]): a fresh window for the steps that follow.
+        await sleep((61 - (Math.floor(Date.now() / 1000) % 60)) * 1000);
+      }
 
       // [ENR-3], [PW-5], [SRV-22]: a second browser joins with the account id and the master password.
       const join = async (pw, label) => {
@@ -684,7 +663,7 @@ try {
       // [CLI-14]: move to another server. Each browser moves by itself; the last one deletes everything on the old one.
       const pwServer2 = process.env.ROOTPASS_TEST_PW_SERVER2;
       if (!pwServer2) {
-        console.log('skip - move to another server: set ROOTPASS_TEST_PW_SERVER2 to a second rootpassd with ROOTPASSD_PASSWORD_ACCOUNTS=1');
+        console.log('skip - move to another server: set ROOTPASS_TEST_PW_SERVER2 to a second rootpassd');
       } else {
         await sleep((61 - (Math.floor(Date.now() / 1000) % 60)) * 1000); // a fresh sign-in window ([SRV-10])
         const move = async (br, tab, url, last) => {
@@ -726,7 +705,7 @@ try {
     const named = await evaluate(tab, "document.getElementById('signin').label.value");
     check('the device name defaults to the browser and its system', / on /.test(named ?? ''), named);
     await evaluate(tab, `(() => { const f = document.getElementById('signin'); f.label.value = 'Browser';
-      f.base.value = ${JSON.stringify(host)}; f.handle.value = ${JSON.stringify(handle)};
+      f.querySelector('input[value=rootcard]').click(); f.base.value = ${JSON.stringify(host)}; f.handle.value = ${JSON.stringify(handle)};
       f.password.value = ${JSON.stringify(password)}; f.requestSubmit(); })()`);
     const kit = await waitFor(tab, "document.getElementById('kit').hidden ? '' : document.getElementById('kit-code').textContent", 60000);
     check('setup shows the kit', /^RP1-/.test(kit ?? ''), kit ? 'RP1-…' : await evaluate(tab, "document.getElementById('status').textContent"));
@@ -734,7 +713,7 @@ try {
       await evaluate(tab, `(() => { const g = ${JSON.stringify(kit)}.split('-'); const f = document.getElementById('kit-confirm');
         f.a.value = g[+document.getElementById('g1').textContent - 1]; f.b.value = g[+document.getElementById('g2').textContent - 1];
         f.requestSubmit(); })()`);
-      const done = await waitFor(tab, "document.getElementById('status').textContent.startsWith('rootpass is set up') && 'yes'");
+      const done = await waitFor(tab, "document.getElementById('status').textContent.startsWith('Rootpass is set up') && 'yes'");
       check('setup creates the store', done === 'yes', await evaluate(tab, "document.getElementById('status').textContent"));
 
       await send('Page.navigate', { url: `chrome-extension://${id}/src/vault.html` }, tab);
@@ -870,7 +849,7 @@ try {
         const tabB = await b.page(`chrome-extension://${idB}/src/setup.html`);
         await b.authenticator(tabB);
         await b.evaluate(tabB, `(() => { const f = document.getElementById('signin');
-          f.base.value = ${JSON.stringify(host)}; f.handle.value = ${JSON.stringify(handle)};
+          f.querySelector('input[value=rootcard]').click(); f.base.value = ${JSON.stringify(host)}; f.handle.value = ${JSON.stringify(handle)};
           f.password.value = ${JSON.stringify(password)}; f.label.value = 'Second';
           f.querySelector('input[value=join]').click(); f.server.value = ${JSON.stringify(syncUrl)}; f.requestSubmit(); })()`);
         const code = await b.waitFor(tabB, "!document.getElementById('join').hidden && document.getElementById('join-code').textContent", 60000);
@@ -948,7 +927,7 @@ try {
         const tabC = await c.page(`chrome-extension://${idC}/src/setup.html`);
         await c.authenticator(tabC);
         await c.evaluate(tabC, `(() => { const f = document.getElementById('signin');
-          f.base.value = ${JSON.stringify(host)}; f.handle.value = ${JSON.stringify(handle)};
+          f.querySelector('input[value=rootcard]').click(); f.base.value = ${JSON.stringify(host)}; f.handle.value = ${JSON.stringify(handle)};
           f.password.value = ${JSON.stringify(password)}; f.label.value = 'Recovered';
           f.querySelector('input[value=recover]').click(); f.server.value = ${JSON.stringify(syncUrl)};
           f.kit.value = ${JSON.stringify(kit.toLowerCase())}; f.requestSubmit(); })()`);
@@ -1011,9 +990,19 @@ try {
         const { id: idD } = await d.send('Extensions.loadUnpacked', { path: ext });
         const tabD = await d.page(`chrome-extension://${idD}/src/setup.html`);
         await d.authenticator(tabD);
+        // [CLI-13]: a second new rootpass beside the one the server holds is refused before a kit is shown.
+        await sleep((61 - (Math.floor(Date.now() / 1000) % 60)) * 1000); // a fresh sign-in window ([SRV-10])
+        await d.evaluate(tabD, `(() => { const f = document.getElementById('signin');
+          f.querySelector('input[value=rootcard]').click(); f.base.value = ${JSON.stringify(host)}; f.handle.value = ${JSON.stringify(handle)};
+          f.password.value = ${JSON.stringify(password)}; f.querySelector('input[value=sync]').click();
+          f.server.value = ${JSON.stringify(syncUrl)}; f.requestSubmit(); })()`);
+        const taken = await d.waitFor(tabD, "/failed/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 60000);
+        check('a new rootpass is not started where the identity has one', /already has a Rootpass/.test(taken ?? '')
+          && await d.evaluate(tabD, "document.getElementById('kit').hidden"), taken);
+        await d.evaluate(tabD, "document.getElementById('status').textContent = ''");
         const wrongKit = kit.slice(0, -1) + (kit.endsWith('0') ? '1' : '0');
         await d.evaluate(tabD, `(() => { const f = document.getElementById('signin');
-          f.base.value = ${JSON.stringify(host)}; f.handle.value = ${JSON.stringify(handle)};
+          f.querySelector('input[value=rootcard]').click(); f.base.value = ${JSON.stringify(host)}; f.handle.value = ${JSON.stringify(handle)};
           f.password.value = ${JSON.stringify(password)}; f.querySelector('input[value=recover]').click();
           f.server.value = ${JSON.stringify(syncUrl)}; f.kit.value = ${JSON.stringify(wrongKit)}; f.requestSubmit(); })()`);
         const bad = await d.waitFor(tabD, "/failed/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 60000);
