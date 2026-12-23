@@ -139,7 +139,23 @@ Legend: ✓ done · `#n` missing, tracked in that issue · n/a not relevant, wit
 | Link to the [privacy policy](https://rootpass.56k.guru/privacy/) at setup and in Settings | | ✓ | ✓ |
 | Licenses of rootpass and of the software in the package, in Settings | | ✓ | ✓ |
 
+## Sharing (draft, SPEC §18)
+
+Specified as a draft (SPEC §18); not implemented in either client.
+
+| Feature | Rules | Extension | Android |
+|---|---|---|---|
+| A share key made once and kept in the private stores, published in the rootcard profile (asking for the rootcard password); a warning when the published key differs | [SHR-1]–[SHR-3] | #31 | #31 |
+| Create a shared store; *Share folder* creates one and moves the folder's items into it | [SHR-6] | #31 | #31 |
+| Add a member by handle or account id, after comparing the fingerprint | [SHR-4], [SHR-14] | #31 | #31 |
+| A store shared to this identity is offered with its name, the owner and the fingerprint, and kept only when the user accepts; a declined one is not offered again | [SHR-15] | #31 | #31 |
+| Stores shared to this identity open, sync and fill like its own, marked in the store selector; a new store, device changes and the device list use only the stores it owns; no move to another server while it shares | [SHR-19] | #31 | #31 |
+| Members edit items; only the owner changes members, devices, the kit and the name; a store a member broke is repaired from the last good state and the user is told | [SHR-10]–[SHR-13], [SHR-21] | #31 | #31 |
+| Remove a member, which rotates the store key; leave or decline a shared store; the owner is asked before a member who left is rotated out | [SHR-16] | #31 | #31 |
+| A changed share key of a member or owner is used only after the user confirms its new fingerprint | [SHR-4], [SHR-5] | #31 | #31 |
+| Sharing with password identities, across servers, read-only members | | #91, #92, #93 | #91, #92, #93 |
+
 ## Later
 
-In v1: sharing (#31). In v1.1: a native desktop client (#52). In v2: secure links (#32), attachments (#33), CLI and
-SSH agent (#35), passkeys (#24). Each will get its rows here when its spec lands.
+In v1.1: a native desktop client (#52). In v2: secure links (#32), attachments (#33), CLI and SSH agent (#35),
+passkeys (#24). Each will get its rows here when its spec lands.
