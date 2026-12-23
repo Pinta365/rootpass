@@ -88,7 +88,19 @@ export function link(channel, serve) {
       } catch (e) {
         reply = { code: e.code ?? e.message ?? 'failed' };
       }
-      if (!closed) send({ id: msg.id, reply });
+      if (closed) return;
+      try {
+        send({ id: msg.id, reply });
+      } catch (e) {
+        if (e.code === 'too_large') {
+          send({ id: msg.id, reply: { code: 'too_large' } });
+          return;
+        }
+        // Now and then (about 1 in 500 connections) Chromium leaves the answering side's open channel `connecting` for
+        // good: it receives, but `send` throws (#160). Close it, so the other device does not wait for its timeout.
+        channel.close();
+        fail('closed');
+      }
     } else if (waiting.has(msg.id)) {
       const w = waiting.get(msg.id);
       waiting.delete(msg.id);

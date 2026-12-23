@@ -77,6 +77,23 @@ test('a closed channel fails what is waiting, and the server shape maps to get a
   await assert.rejects(api.call('GET', '/devices'), (e) => e.code === 'not_found');
 });
 
+test('a reply on a channel that cannot send closes it, so the asker does not wait for its timeout (#160)', async () => {
+  const [a, b] = pair();
+  b.send = () => { throw new DOMException('not open', 'InvalidStateError'); };
+  const la = link(a, async () => ({}));
+  const lb = link(b, async () => ({}));
+  await assert.rejects(la.ask({ t: 'stores' }), (e) => e.code === 'closed');
+  assert.equal(lb.closed, true);
+});
+
+test('a reply over 16 MiB comes back as too_large', async () => {
+  const [a, b] = pair();
+  const la = link(a, async () => ({}));
+  const lb = link(b, async () => ({ s: 'x'.repeat(16 * 1024 * 1024) }));
+  await assert.rejects(la.ask({ t: 'get' }), (e) => e.code === 'too_large');
+  assert.equal(lb.closed, false);
+});
+
 test('a message over 16 MiB is refused', async () => {
   const [a] = pair();
   const la = link(a, async () => ({}));
