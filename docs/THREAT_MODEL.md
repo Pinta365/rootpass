@@ -91,7 +91,7 @@ it still lacks `D` (G-P1).
   it. The server can verify head signatures but cannot produce them.
 - **B3:** pages see only what autofill puts into their fields, and only after a user action on the matching origin.
 - **B4:** the client's own code. It is not served by any server at run time ([CLI-2]); it reaches the user through the
-  Chrome Web Store, Edge Add-ons, GitHub Releases and F-Droid with reproducible builds.
+  Chrome Web Store, Edge Add-ons, addons.mozilla.org, GitHub Releases and F-Droid with reproducible builds.
 
 ---
 
@@ -237,6 +237,15 @@ it still lacks `D` (G-P1).
   through the browser's extension messaging, as strings that cannot be erased. Until it locks (idle time, Lock, screen
   lock, browser exit), malware that can read the browser's memory reads them, as it could while the vault page is
   open.
+  In Firefox the keeper is the background page. The same limits hold, except that Firefox does not report the screen
+  lock: a locked screen counts only after two minutes without input, or once the computer wakes from sleep. *Advice:*
+  use Lock before leaving the computer.
+- **AR-P36: In Firefox the passkey belongs to a domain name.** Firefox does not let an extension use its own origin as
+  the passkey's relying party, so it is `passkey.rootpass.56k.guru` ([DEV-7]). Whoever could serve a page there (the
+  owner of the domain's DNS, or a thief of it) and any other extension with access to all sites can ask for the
+  passkey. Each time takes the user's verification in a prompt that names the domain, and `D` also depends on the
+  random device id, which the sync server and the user's devices know. `D` alone opens nothing: `R`, or its copy in the
+  extension's own storage, is needed too. The name has no DNS record and never gets one.
 - **AR-P23: Password health is an estimate.** [FLD-9] judges strength from length, character classes, repeats,
   sequences and a short list of common words, on the device; it does not know the user's personal words, and it knows
   breached passwords only when the user runs the breach check ([BRE-1]), so a password it does not mark may still be

@@ -1,6 +1,6 @@
-// Service worker. It holds no secrets. It opens the keeper, an offscreen document that keeps this device unlocked for
+// Service worker of the Chrome and Edge extension (Firefox: firefox.js). It holds no secrets. It opens the keeper, an offscreen document that keeps this device unlocked for
 // the popup after the vault page closes ([CLI-3], [CLI-5]) and clears the clipboard ([CLI-4]), and locks every page when the screen locks.
-import { SAVE_WAIT_MS } from './autofill.js';
+import { dropSave } from './save.js';
 
 const KEEPER = 'src/keeper.html';
 
@@ -17,13 +17,6 @@ async function keeperOpen() {
   });
 }
 
-// [CLI-11]: a login captured for saving waits at most SAVE_WAIT_MS. The keeper's timer asks for this when the time is
-// up, since this worker cannot keep a timer of its own; a newer capture is left alone.
-async function dropSave(always = false) {
-  const { save } = await chrome.storage.session.get('save');
-  if (save && (always || !(Date.now() - save.at < SAVE_WAIT_MS - 1000))) await chrome.storage.session.remove('save');
-}
-
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (sender.id !== chrome.runtime.id || sender.origin !== `chrome-extension://${chrome.runtime.id}`) return false;
   if (msg?.to !== 'background') return false;
@@ -31,6 +24,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     keeperOpen().then(() => reply(true), () => reply(false));
     return true;
   }
+  // [CLI-11]: the keeper's timer asks for this, since this worker cannot keep a timer of its own.
   if (msg.kind === 'drop-save') {
     dropSave().then(() => reply(true), () => reply(false));
     return true;

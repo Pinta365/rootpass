@@ -1,4 +1,4 @@
-// The keeper: an offscreen document that keeps this device unlocked for autofill after the vault page closes ([CLI-3],
+// The keeper: an offscreen document (in Firefox the background page, firefox.js) that keeps this device unlocked for autofill after the vault page closes ([CLI-3],
 // [CLI-5]). The vault page hands it the two halves `R` and `D` once it has unlocked; the keeper derives the device keys
 // and drops the halves. It answers the popup from the store as the vault page last saved it in IndexedDB, and locks
 // after IDLE_MS without use, when the vault page locks, and when the screen locks. It also clears the clipboard after the
@@ -9,6 +9,7 @@ import { b64, unb64 } from './device.js';
 import { ASKS, IDLE_MS, answer, ownPage } from './answer.js';
 import { CLIPBOARD_MS, clearClipboard } from './clipboard.js';
 import { SAVE_WAIT_MS } from './autofill.js';
+import { dropSave } from './save.js';
 
 let core;
 let device;
@@ -22,6 +23,15 @@ function lock() {
   device = undefined;
   clearTimeout(idle);
 }
+
+/** Lock now, also against a `keep` that is under way. */
+export function stop() {
+  locks++;
+  lock();
+}
+
+/** Whether there is something to keep: the unlocked device, a copied secret to clear or a captured login to drop. */
+export const busy = () => !!(device || clipboard || saveDeadline);
 
 function touch() {
   clearTimeout(idle);
@@ -67,8 +77,7 @@ const vaultPage = chrome.runtime.getURL('src/vault.html');
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (!ownPage(sender)) return false;
   if (msg?.to === 'all' && msg.kind === 'lock') {
-    locks++;
-    lock();
+    stop();
     return false;
   }
   if (msg?.to !== 'keeper' && !(msg?.to === undefined && ASKS.includes(msg?.kind))) return false;
@@ -99,22 +108,27 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   // [CLI-4]: a new copy restarts the interval; locking does not stop it.
   if (msg.kind === 'clear-clipboard' && sender.url?.split(/[?#]/)[0] === vaultPage) {
     clearTimeout(clipboard);
-    clipboard = setTimeout(clearClipboard, CLIPBOARD_MS);
+    clipboard = setTimeout(() => {
+      clipboard = undefined;
+      clearClipboard();
+    }, CLIPBOARD_MS);
     reply(true);
     return false;
   }
-  // [CLI-11]: a captured login waits at most SAVE_WAIT_MS from its capture time `at`; then the service worker drops it
-  // (this document cannot reach the extension's storage).
+  // [CLI-11]: a captured login waits at most SAVE_WAIT_MS from its capture time `at`; then it is dropped, by the service
+  // worker where this is an offscreen document, which cannot reach the extension's storage.
   if (msg.kind === 'save-deadline' && Number.isFinite(msg.at)) {
     clearTimeout(saveDeadline);
     const left = Math.min(Math.max(msg.at + SAVE_WAIT_MS - Date.now(), 0), SAVE_WAIT_MS);
-    saveDeadline = setTimeout(() => chrome.runtime.sendMessage({ to: 'background', kind: 'drop-save' }).catch(() => {}), left);
+    saveDeadline = setTimeout(() => {
+      saveDeadline = undefined;
+      (chrome.storage ? dropSave() : chrome.runtime.sendMessage({ to: 'background', kind: 'drop-save' })).catch(() => {});
+    }, left);
     reply(true);
     return false;
   }
   if (msg.kind === 'lock') {
-    locks++;
-    lock();
+    stop();
     reply(true);
     return false;
   }

@@ -2,6 +2,7 @@
 // rootcard half R from the private data, and store a new R with a data update. Runs in extension pages and in Node.
 import * as rc from './vendor/rootcard/src/index.js';
 import { deriveLockSecrets, unlockVault, updateContents } from './vendor/rootcard/src/vault-index.js';
+import { checkConsent } from './platform.js';
 
 export const SEED_KEY = 'app.rootpass.seed';
 const now = () => Math.floor(Date.now() / 1000);
@@ -40,6 +41,7 @@ function caller(base) {
     const headers = {};
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (token) headers.Authorization = `Bearer ${token}`;
+    await checkConsent('signin');
     const res = await fetch(`${api}${path}`, {
       method, headers, credentials: 'omit', redirect: 'error',
       body: body === undefined ? undefined : rc.canonicalString(body),

@@ -1,6 +1,7 @@
 // The source of the first half R ([S1-1], [S1-2]): a rootcard identity or a master password (SPEC §3.1). Every page
 // decides it from the account id through the core and applies only that source's rules.
 import { unb64 } from './device.js';
+import { NO_CONSENT } from './platform.js';
 
 /** Whether `account` is a password identity ([S1-2]). */
 export const isPassword = (core, account) => core.accountSource(account) === 'password';
@@ -30,6 +31,7 @@ export const KIT_NOTE = 'This kit and your master password together open everyth
 /** Messages for the codes a password identity adds. */
 export const S1_ERRORS = {
   wrong_password: 'That is not the master password.',
+  no_consent: NO_CONSENT, // Firefox only
   weak_password: 'The master password needs at least 12 characters.',
   // [SRV-20]: the operator can turn off either kind.
   not_allowed: 'This sync server does not accept this kind of identity: its operator has turned off either master passwords or rootcard.',

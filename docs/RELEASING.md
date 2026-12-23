@@ -16,6 +16,8 @@ code); the first real release of each must be a higher version.
    commit, then creates or updates the release: the notes come from `docs/releases/vX.Y.Z.md` (the agent writes them
    in step 1), and the files are the packaged extension (`rootpass-extension-X.Y.Z.zip` for Load unpacked, with the
    Web Store key; `rootpass-extension-webstore-X.Y.Z.zip` to upload to the Chrome Web Store, without a key, [CLI-12]),
+   the Firefox add-on (`rootpass-firefox-X.Y.Z.zip`, to upload to addons.mozilla.org, which signs it) and the source its
+   reviewers build it from (`rootpass-source-X.Y.Z.zip`),
    the signed APK and AAB, and `SHA256SUMS`. The highest version
    without a suffix is marked as the latest release; a tag with one, such as `v1.0.0-rc.1`, as a pre-release. For an
    existing tag, run the workflow by hand with the tag as input.
@@ -26,7 +28,7 @@ Published crates: `rootpass` and `rootpass-server` (with the binary `rootpassd`)
 `rootpassd` only reserves the name. `rootpass-wasm`
 and `rootpass-ffi` are not published (`publish = false`).
 
-5. **Stores (owner):** upload the Web Store zip and the AAB. The texts, privacy answers and images are in
+5. **Stores (owner):** upload the Web Store zip, the Firefox zip with the source zip, and the AAB. The texts, privacy answers and images are in
    [store/README.md](store/README.md).
 
 ## Setup

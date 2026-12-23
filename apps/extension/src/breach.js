@@ -2,6 +2,7 @@
 // login, the SHA-1 (WebCrypto; this hash serves the other service's protocol only, never rootpass's keys) gives a
 // five-character prefix; the Pwned Passwords range of that prefix comes back padded, and the core reads the count of
 // the rest of the hash. Only the prefixes leave the device.
+import { checkConsent } from './platform.js';
 
 /** Where the ranges come from ([BRE-2]). */
 export const RANGE_URL = 'https://api.pwnedpasswords.com/range/';
@@ -16,6 +17,7 @@ export const BREACH_NOTE = 'Checks your passwords against Have I Been Pwned. Onl
 
 /** Fetch one padded range: no cookies, no redirects, at most RANGE_MAX bytes. → the body, or throws a coded error. */
 export async function fetchRange(prefix) {
+  await checkConsent('breach');
   let r;
   try {
     r = await fetch(RANGE_URL + prefix, {

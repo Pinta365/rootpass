@@ -35,6 +35,9 @@ export const del = (store, key) => tx(store, 'readwrite', (s) => s.delete(key));
 export const all = (store) => tx(store, 'readonly', (s) => s.getAll());
 export const keys = (store) => tx(store, 'readonly', (s) => s.getAllKeys());
 
+/** Set up means a device and a store: a setup left before its kit was confirmed is started again ([KIT-2]). */
+export const isSetUp = async () => !!(await get('meta', 'device')) && (await all('heads')).length > 0;
+
 /**
  * Several writes in one transaction, all or none: `ops` is a list of `['put', store, key, value]` and
  * `['del', store, key]`. A page that ends half-way leaves the tables as they were, so a head is never kept without the

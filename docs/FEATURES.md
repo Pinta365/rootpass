@@ -4,6 +4,8 @@ What each client offers the user. The spec ([SPEC](../spec/SPEC.md), [ITEMS.md](
 this file says **which client has it**, so that the clients stay level. It is a list of requirements, not a plan:
 work that is missing is a GitHub issue ([TRIAGE.md](TRIAGE.md)), linked from the row.
 
+The Extension column is Chrome, Edge and Firefox alike, from the same sources; a row says where Firefox differs.
+
 Rules:
 
 1. A feature the user sees in one client is in every client where it makes sense. When it does not, the row says
@@ -26,11 +28,11 @@ Legend: ✓ done · `#n` missing, tracked in that issue · n/a not relevant, wit
 | Change the master password: new kit shown first, other devices keep opening and move after the new password is typed there; every store changes | [PW-8]–[PW-14], [CLI-15] | ✓ | ✓ |
 | Join as a further device: code and QR code shown, approved on another device | [ENR-1]–[ENR-3] | ✓ | ✓ |
 | Recover with the kit, from the server or from an export file | [UNL-4], [EXP-1] | ✓ | ✓ |
-| Everyday unlock with the device's own authenticator | [UNL-1], [DEV-4] | ✓ passkey (WebAuthn PRF) | ✓ biometrics or screen lock (Keystore) |
+| Everyday unlock with the device's own authenticator | [UNL-1], [DEV-4] | ✓ passkey (WebAuthn PRF); in Firefox on Linux a security key only | ✓ biometrics or screen lock (Keystore) |
 | Strict mode: rootcard password at every unlock | [UNL-2] | ✓ | ✓ |
 | rootcard password asked again when due (30 days, or a new rootcard instance) | [UNL-3], [RC-6] | ✓ | ✓ |
 | Write the rootpass key back to a new rootcard instance, after a warning | [RC-3], [RC-5] | ✓ | ✓ |
-| Lock on demand, after idle time and with the screen | [CLI-3] | ✓ | ✓ |
+| Lock on demand, after idle time and with the screen | [CLI-3] | ✓ (Firefox does not report the screen lock: after two minutes without input, and after sleep) | ✓ |
 | The locked screen says when and why it last locked | [CLI-3] | ✓ | ✓ |
 | PIN unlock | | deferred until after v1 (DECISIONS.md) | deferred |
 
@@ -136,6 +138,7 @@ Legend: ✓ done · `#n` missing, tracked in that issue · n/a not relevant, wit
 | Screenshots blocked, allowed for a moment under Advanced settings | [CLI-4] | n/a (a browser page cannot block them) | ✓ |
 | Light and dark look following the system | | ✓ | ✓ |
 | Notice at setup and in Settings: not externally reviewed, no guarantee, keep a separate backup | | ✓ | ✓ |
+| The browser asks before anything is sent, once for sync, rootcard sign-in and the breach check | [CLI-16] | ✓ Firefox; n/a in Chrome and Edge (no such consent there) | n/a (no such consent in Android) |
 | Link to the [privacy policy](https://rootpass.56k.guru/privacy/) at setup and in Settings | | ✓ | ✓ |
 | Licenses of rootpass and of the software in the package, in Settings | | ✓ | ✓ |
 

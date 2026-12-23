@@ -1,6 +1,6 @@
 # Store listings
 
-The texts, answers and images for the Chrome Web Store and Google Play, kept here so that both stores say the same as
+The texts, answers and images for the Chrome Web Store, Firefox Add-ons and Google Play, kept here so that they say the same as
 each other and as the [privacy policy](https://rootpass.56k.guru/privacy/). The owner enters them in each store's
 console; nothing here is sent anywhere by itself. A change to what a client sends, stores or asks permission for changes
 this file in the same commit. Checked against version 0.6.3 and the stores' rules on 2026-12-22.
@@ -54,7 +54,7 @@ Before you start
 • You get an emergency kit to write down. If you lose your devices, the kit and your master password open a backup file or the server's copy. Keep the two apart. Nobody can reset a forgotten master password.
 
 No ads, no analytics, no tracking. Open source: https://github.com/rootcard/rootpass
-Also for Android.
+Also for Firefox and Android.
 
 Not externally reviewed: nobody outside the project has reviewed the design or the code. There is no guarantee that everything works, so keep a separate backup of your passwords.
 ```
@@ -114,6 +114,57 @@ Sync is optional and needs a server of the user's own; it is not needed to revie
 | `images/chrome-marquee-1400x560.png` | Marquee tile, optional (the owner's artwork) |
 | `apps/extension/icons/icon-128.png` | Store icon |
 
+## Firefox Add-ons (addons.mozilla.org)
+
+Upload at the [Developer Hub](https://addons.mozilla.org/developers/) as a **listed** add-on for **Firefox** (desktop)
+only, not Firefox for Android. The ID `rootpass@56k.guru` is claimed by the first upload and can never change.
+
+| Field | Value |
+|---|---|
+| File | `rootpass-firefox-X.Y.Z.zip` from the GitHub release |
+| Do you need to submit source code? | Yes: `rootpass-source-X.Y.Z.zip` from the same release, with **every** version (WebAssembly is compiled) |
+| Name | Rootpass |
+| Summary (at most 250) | Taken from the manifest's `description` |
+| Category | Privacy & Security |
+| Experimental | No |
+| Requires payment | No |
+| Support website | https://github.com/rootcard/rootpass/issues |
+| Support email | hexagon@56k.guru |
+| Homepage | https://rootpass.56k.guru |
+| License | MIT License (the code is `MIT OR Apache-2.0`) |
+| Privacy policy | Yes: the text of https://rootpass.56k.guru/privacy/ |
+| Images | `images/chrome-1-vault.png` … `chrome-5-setup.png` (they show the pages only, which are the same), icon `apps/extension/icons/icon-128.png` |
+
+**Data collection** is in the manifest: required none, optional authentication, financial and personally identifying
+information. Firefox shows it and asks the user when sync, a rootcard sign-in or the breach check is first used.
+
+### Description
+
+The Chrome Web Store's description above, with "Also for Chrome, Edge and Android." as the line about other platforms and
+this as the first point under *Before you start*:
+
+```text
+• You need a passkey that supports the PRF extension: Windows Hello (Windows 11), iCloud Keychain (macOS 15 or later) or a security key such as a YubiKey. On Linux, Firefox supports security keys only. Rootpass can check this for you.
+```
+
+### Notes to the reviewer
+
+```text
+BUILD: from the root of the source, run: sh apps/extension/scripts/build-firefox.sh
+The result in target/extension-firefox is identical to the package. Requirements are in apps/extension/FIREFOX.md (rustup, build-essential, Node, npm, openssl). Only src/wasm (Rust, compiled), src/vendor (the npm package rootcard, unchanged) and manifest.json are generated; nothing is minified.
+
+HOST PERMISSION: https://passkey.rootpass.56k.guru/* is used only as the WebAuthn relying party ID of the passkey that unlocks the vault, because Firefox does not accept an extension's own origin (bug 1693562). There is deliberately no website and no DNS record at that name, and the extension makes no request to it.
+
+DATA: nothing is sent until the user turns on sync to a server they choose, signs in with a rootcard identity or starts the breach check. Each asks for Firefox's data consent first. Vault data is end-to-end encrypted.
+
+TEST: no account is needed. You need an authenticator with PRF (hmac-secret), such as Windows Hello, iCloud Keychain on macOS 15 or a security key with a PIN; the popup's link "Check passkey support (PRF)" tests it. Without one, set security.webauth.webauthn_enable_softtoken to true in about:config of a test profile.
+1. Open Rootpass from the toolbar and choose Set up. Leave the first choices as they are.
+2. Type any master password of at least 12 characters twice and confirm with the passkey.
+3. Confirm that you saved the emergency kit, open the vault and unlock it.
+4. Choose New, add a login with the address of any sign-in page, and save.
+5. Open that page, open Rootpass from the toolbar and pick the login: the fields are filled.
+```
+
 ## Google Play
 
 - **App name** (30): `Rootpass`. **Category:** Tools. **Ads:** no. **Free.**
@@ -147,7 +198,7 @@ Before you start
 • You get an emergency kit to write down. If you lose your devices, the kit and your master password open a backup file or the server's copy. Keep the two apart. Nobody can reset a forgotten master password.
 
 No ads, no analytics, no tracking. Open source: https://github.com/rootcard/rootpass
-Also for Chrome and Edge.
+Also for Chrome, Edge and Firefox.
 
 Not externally reviewed: nobody outside the project has reviewed the design or the code. There is no guarantee that everything works, so keep a separate backup of your passwords.
 ```

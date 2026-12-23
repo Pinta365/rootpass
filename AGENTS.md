@@ -1,7 +1,7 @@
 # rootpass: guide for agents
 
 rootpass is an end-to-end encrypted password manager unlocked with a rootcard identity: a Rust core, a sync server, a
-Chrome/Edge extension and an Android app, in one monorepo. Security is the product. Read before changing anything:
+Chrome, Edge and Firefox extension and an Android app, in one monorepo. Security is the product. Read before changing anything:
 
 1. [docs/DECISIONS.md](docs/DECISIONS.md): what is decided; the roadmap is the GitHub issues, triaged and
    prioritized as [docs/TRIAGE.md](docs/TRIAGE.md) says (take work from the top of its queue)
@@ -21,7 +21,7 @@ cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo deny check
-(cd apps/extension && sh scripts/build-wasm.sh && sh scripts/vendor-rootcard.sh && npm test && node test/browser.mjs)   # needs wasm-bindgen-cli 0.2.130, Chrome
+(cd apps/extension && sh scripts/build-wasm.sh && sh scripts/vendor-rootcard.sh && npm test && node test/browser.mjs && node test/browser.mjs --firefox)   # needs wasm-bindgen-cli 0.2.130, Chrome, Firefox
 cargo build -p rootpass-ffi --release && (cd apps/android && sh scripts/build-rust.sh && ./gradlew testDebugUnitTest lintDebug assembleDebug)   # needs the Android SDK and NDK, cargo-ndk (docs/ANDROID.md)
 ```
 

@@ -9,7 +9,7 @@ Draft. Components follow SPEC §13 ([CLI-1]): format and cryptography exist once
 | `crates/rootpass-ffi` | Rust, UniFFI | Binding for Android: the same functions as `rootpass-wasm`, plus the rootcard side (log check, vault fetch signature, unlock, login, seed write, proofs) so the account seed and vault key stay in Rust; the R cache ([UNL-1]) and TOTP ([TOT-1]–[TOT-3]). Random bytes from `getrandom` |
 | `crates/uniffi-bindgen` | Rust | The Kotlin generator, pinned to the binding's UniFFI version (build tool, not shipped) |
 | `crates/rootpass-server` | Rust | `rootpassd`: rootcard-proof sign-in, device registry, head and item storage, mailbox. A framework-independent router (`http::route`) over an in-memory state that the binary saves to a file; the binary is an HTTP/1.1 server on the standard library, meant to run behind a TLS proxy. Depends on `rootpass`, `rootcard` without the vault feature, and `getrandom` for the binary's random bytes |
-| `apps/extension` | JavaScript (ES modules), MV3 | UI, IndexedDB storage, WebAuthn PRF, autofill content script |
+| `apps/extension` | JavaScript (ES modules), MV3; Chrome, Edge and Firefox from the same sources | UI, IndexedDB storage, WebAuthn PRF, autofill content script |
 | `apps/android` | Kotlin, Compose | UI, app-private storage (one file per value, `noBackupFilesDir`), Android Keystore with the system prompt ([DEV-4]), sync with rootpassd ([CLI-8], a port of the extension's), Autofill Service ([CLI-9]); platform HTTP, JSON and HMAC (TOTP only). docs/ANDROID.md |
 
 ## What every client does the same

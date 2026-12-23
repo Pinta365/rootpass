@@ -9,7 +9,7 @@ body:
     id: area
     attributes:
       label: Where
-      options: [Extension (Chrome/Edge), Android app, Sync server (rootpassd), Core or spec, Other]
+      options: [Extension (Chrome/Edge/Firefox), Android app, Sync server (rootpassd), Core or spec, Other]
     validations: {required: true}
   - type: input
     id: version

@@ -120,41 +120,18 @@ jobs:
           cargo build --manifest-path rootcard/Cargo.toml -p rootcard-cli --bin rootcard
           cargo build -p rootpass-server --bin rootpassd
       - name: Start the hosts and create a test identity
-        run: |
-          rootcard/target/debug/examples/host > "$RUNNER_TEMP/host.log" 2>&1 &
-          ROOTPASSD_PORT=8799 ROOTPASSD_DATA="$RUNNER_TEMP/rootpassd/" target/debug/rootpassd > "$RUNNER_TEMP/rootpassd.log" 2>&1 &
-          # A second server to move to ([CLI-14]).
-          ROOTPASSD_PORT=8798 target/debug/rootpassd > "$RUNNER_TEMP/rootpassd2.log" 2>&1 &
-          for i in $(seq 1 30); do
-            curl -fsS -o /dev/null http://127.0.0.1:8787/.well-known/rootcard && curl -sS -o /dev/null http://127.0.0.1:8799/ && curl -sS -o /dev/null http://127.0.0.1:8798/ && break
-            sleep 1
-          done
-          password="ci $(openssl rand -hex 16)"
-          mkdir -p "$RUNNER_TEMP/identity"
-          ROOTCARD_PASSWORD="$password" rootcard/target/debug/rootcard new --realm global --username Astra \
-            --host http://127.0.0.1:8787 --dir "$RUNNER_TEMP/identity" > "$RUNNER_TEMP/new.log"
-          handle=$(sed -n 's/^handle: *//p' "$RUNNER_TEMP/new.log")
-          test -n "$handle"
-          echo "::add-mask::$password"
-          {
-            echo "ROOTPASS_TEST_HOST=http://127.0.0.1:8787"
-            echo "ROOTPASS_TEST_HANDLE=$handle"
-            echo "ROOTPASS_TEST_PASSWORD=$password"
-            echo "ROOTPASS_TEST_SERVER=http://127.0.0.1:8799"
-            echo "ROOTPASS_TEST_PW_SERVER=http://127.0.0.1:8799"
-            echo "ROOTPASS_TEST_PW_SERVER2=http://127.0.0.1:8798"
-            echo "ROOTPASS_TEST_ROOTCARD=$PWD/rootcard/target/debug/rootcard"
-            echo "ROOTPASS_TEST_CARD=$(ls "$RUNNER_TEMP"/identity/*.card.json)"
-          } >> "$GITHUB_ENV"
+        run: sh apps/extension/test/hosts.sh "$PWD/rootcard/target/debug" target/debug/rootpassd
       - name: Extension in headless Chrome (popup, WebAuthn PRF, setup, unlock, sync)
         working-directory: apps/extension
         run: node test/browser.mjs google-chrome
       - name: Host logs
         if: failure()
         run: tail -n 50 "$RUNNER_TEMP/host.log" "$RUNNER_TEMP/rootpassd.log"
-      - name: Package the extension for Load unpacked (with the store key) and for the Chrome Web Store (without)
+      - name: Package the extension for Load unpacked (with the store key), the Chrome Web Store (without) and Firefox
         working-directory: apps/extension
-        run: sh scripts/package.sh && sh scripts/package.sh --store
+        run: sh scripts/package.sh && sh scripts/package.sh --store && sh scripts/package.sh --firefox
+      - name: Mozilla's own check of the Firefox add-on, where a warning fails too
+        run: npx --yes web-ext@10.10.0 lint --warnings-as-errors --source-dir target/extension-firefox
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rootpass-extension
@@ -165,6 +142,58 @@ jobs:
           name: rootpass-extension-webstore
           path: target/extension-webstore
           retention-days: 30
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rootpass-extension-firefox
+          path: target/extension-firefox
+          retention-days: 30
+      # For the jobs that run the same extension in Firefox.
+      - name: The built extension and the servers
+        run: tar -czf "$RUNNER_TEMP/e2e.tar.gz" apps/extension/src/wasm apps/extension/src/vendor target/debug/rootpassd rootcard/target/debug/rootcard rootcard/target/debug/examples/host
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: extension-e2e
+          path: ${{ runner.temp }}/e2e.tar.gz
+          retention-days: 1
+
+  firefox:
+    name: Extension in Firefox ${{ matrix.version }} (${{ matrix.part }})
+    needs: extension
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [latest, latest-esr]
+        part: [pages, popup, password, rootcard]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: extension-e2e
+          path: ${{ runner.temp }}
+      - name: Firefox from Mozilla
+        run: |
+          mkdir "$RUNNER_TEMP/firefox"
+          curl -fsSL --retry 3 "https://download.mozilla.org/?product=firefox-${{ matrix.version }}-ssl&os=linux64&lang=en-US" | tar -xJ -C "$RUNNER_TEMP/firefox"
+          "$RUNNER_TEMP/firefox/firefox/firefox" --version
+      - name: Start the hosts and create a test identity
+        run: |
+          tar -xzf "$RUNNER_TEMP/e2e.tar.gz"
+          sh apps/extension/test/hosts.sh "$PWD/rootcard/target/debug" target/debug/rootpassd
+      - name: The end-to-end tests in headless Firefox
+        working-directory: apps/extension
+        env:
+          ROOTPASS_TEST_PART: ${{ matrix.part }}
+        run: node test/browser.mjs --firefox "$RUNNER_TEMP/firefox/firefox/firefox"
+      - name: Host logs
+        if: failure()
+        run: tail -n 50 "$RUNNER_TEMP/host.log" "$RUNNER_TEMP/rootpassd.log"
 
   android:
     name: Android (Rust core through UniFFI, unit tests, lint, APK)

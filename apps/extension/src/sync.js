@@ -9,6 +9,7 @@ import { readCapped } from './rootcard-client.js';
 import { canonicalString } from './vendor/rootcard/src/index.js';
 import { b64, unb64 } from './device.js';
 import { random } from './core.js';
+import { checkConsent } from './platform.js';
 import * as db from './db.js';
 import { conflictCopy } from './items.js';
 
@@ -46,6 +47,7 @@ export function server(url, limits = LIMITS) {
   if (origin !== url.replace(/\/+$/, '')) throw new SyncError('bad_url');
   let token;
   const call = async (method, path, body) => {
+    await checkConsent('sync').catch((e) => { throw new SyncError(e.code); });
     const headers = {};
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (token) headers.Authorization = `Bearer ${token}`;

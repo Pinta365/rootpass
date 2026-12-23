@@ -8,7 +8,7 @@ Settled design decisions. The roadmap and open work are the [GitHub issues](http
 | Question | Decision |
 |---|---|
 | Name and home | rootpass, `rootcard/rootpass`, one monorepo |
-| Clients | Chrome/Edge extension (Manifest V3) and Android app |
+| Clients | Browser extension (Manifest V3) for Chrome, Edge and Firefox, and Android app |
 | Data | Local-first; a server copy is optional per store |
 | Server copy | Owner's choice per identity (2026-12-19): `copy` (default) or `direct`, where the server keeps no store and the devices sync with each other over WebRTC ([SRV-16], [PER-1]–[PER-4]) |
 | Server | `rootpassd`, run by another operator than the rootcard home; sees ciphertext only |
@@ -35,12 +35,14 @@ Settled design decisions. The roadmap and open work are the [GitHub issues](http
 | Passkeys | Not in v1 (#24, v2): ES256 is outside rootcard's primitives ([CRY-1]) and an extension provider needs `webAuthenticationProxy` (2026-12-19) |
 | Enrollment without a server | Not in v1: local-only devices are added from an export file with the kit ([UNL-4]); the enrollment code is typed, or on Android shown and scanned as a QR code (SPEC §17 question 3, 2026-12-19; QR #39) |
 | Autofill in frames | The top frame, or a frame of the same origin whose ancestors are all that origin ([CLI-5], 2026-12-19) |
-| Extension autofill without the vault tab | An offscreen keeper holds the device keys after unlock and locks on idle, Lock and screen lock ([CLI-3], AR-P22, 2026-12-19) |
+| Extension autofill without the vault tab | An offscreen keeper (in Firefox the background page) holds the device keys after unlock and locks on idle, Lock and screen lock ([CLI-3], AR-P22, 2026-12-19) |
 | Server data | One durable file per identity ([SRV-19]); quotas set by the operator, by default 16 stores and 64 MiB per identity; no old heads and no expiry, recovery is the export (SPEC §17 question 5, [SRV-10], 2026-12-19) |
 | Full server | The limit of the whole server is hard: what grows is refused, while reading, deleting, edits of the same size and rotations go on; the operator raises limits for everyone, not per identity, since the hard limit bounds the whole ([SRV-25], AR-P33, owner, 2026-12-22) |
 | Upload of a large store | One request of up to 64 MiB, what a client reads of a store at most, and not an upload in parts: a head write stays atomic, the server keeps no half-sent stores, and older clients gain from it too ([SRV-11], [SRV-26], #137, 2026-12-23) |
 | Android package | `guru.k56.rootpass`, own RSA 4096 signing key (docs/ANDROID.md) |
 | Extension ID | `acopaaadbgidpgfkfaneiiplmgnmlbnb`, fixed by the Chrome Web Store listing; the Load unpacked build carries the listing's public key so it has the same ID, the store upload carries none ([CLI-12], owner, 2026-12-20) |
+| Firefox | The same sources and features as in Chrome and Edge, with its own manifest (`scripts/manifest.mjs`) and background page (`src/firefox.js`); ID `rootpass@56k.guru`; the current release and the ESR, from 153, on the desktop. Firefox for Android is left out: the Android app fills there (#162, owner, 2026-12-23) |
+| Passkey in Firefox | Relying party `passkey.rootpass.56k.guru`, a name without a DNS record, because Firefox refuses an extension's own origin ([bug 1693562](https://bugzilla.mozilla.org/show_bug.cgi?id=1693562)); not the site's name, so that the site can never ask for the passkey ([DEV-7], AR-P36, 2026-12-23) |
 | Item icons | Drawn locally (a letter tile or the type's icon); no favicons are fetched, since a favicon request would tell a third party or the network which sites the user has accounts on ([ITM-5], 2026-12-19) |
 | Breach check | Have I Been Pwned's Pwned Passwords range API with padded responses, only when the user starts it in Password health; five hex characters of each password's SHA-1 leave the device, results stay in memory until the lock; no other breach service and no automatic checks ([BRE-1]–[BRE-3], #34, 2026-12-21) |
 | Extension vault | Opens in a window of its own (a popup window), as a list beside a read-only detail view; secret values enter the page only when shown ([FLD-4], 2026-12-19) |

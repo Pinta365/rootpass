@@ -1,18 +1,30 @@
-// Loads the unpacked extension into headless Chrome over the DevTools pipe (no dependencies) and checks that
+// Loads the unpacked extension into headless Chrome over the DevTools pipe, or into headless Firefox over WebDriver BiDi
+// and Marionette (no dependencies), and checks that
 // (1) the popup loads the core under the extension's CSP and (2) WebAuthn PRF works from an extension page with a
-// virtual authenticator ([DEV-2]). Usage: node test/browser.mjs [path to chrome]. Needs scripts/build-wasm.sh first.
-import { spawn } from 'node:child_process';
+// virtual authenticator ([DEV-2]). Usage: node test/browser.mjs [path to chrome], or
+// node test/browser.mjs --firefox [path to firefox]. Needs scripts/build-wasm.sh first.
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { launch, sleep } from './chrome.mjs';
+import { sleep } from './chrome.mjs';
 
-const ext = fileURLToPath(new URL('..', import.meta.url));
+const firefox = process.argv[2] === '--firefox';
+const { launch } = await import(firefox ? './firefox.mjs' : './chrome.mjs');
+// Chrome loads this source folder; Firefox a package with its own manifest, made here.
+const ext = firefox ? mkdtempSync(join(tmpdir(), 'rootpass-firefox-ext-')) : fileURLToPath(new URL('..', import.meta.url));
+if (firefox) execFileSync('sh', [fileURLToPath(new URL('../scripts/package.sh', import.meta.url)), '--firefox-dev', ext], { stdio: 'ignore' });
 
-const browsers = [launch()];
-const { send, evaluate, page, waitFor } = browsers[0];
+const browsers = [await launch()];
+const {
+  evaluate, page, waitFor, loadExtension, navigate, authenticator, setFile, downloadTo, background, frames: framesOf, runIn,
+} = browsers[0];
+
+// The parts do not depend on each other: ROOTPASS_TEST_PART=pages, popup (Firefox), password or rootcard runs one, so
+// that they can run at the same time, each with servers of its own.
+const part = (name) => (process.env.ROOTPASS_TEST_PART ?? name) === name;
 
 let failed = false;
 const check = (name, ok, detail = '') => {
@@ -21,21 +33,15 @@ const check = (name, ok, detail = '') => {
 };
 
 try {
-  const { id } = await send('Extensions.loadUnpacked', { path: ext });
-  const popup = await page(`chrome-extension://${id}/src/popup.html`);
+  const base = await loadExtension(ext);
+  const popup = await page(`${base}/src/popup.html`);
   // The core loads asynchronously; a slow runner still shows "Loading…" right after the page opens.
   const status = (await waitFor(popup, "(t => !t.startsWith('Loading') && t)(document.getElementById('status').textContent)", 15000))
     || await evaluate(popup, "document.getElementById('status').textContent");
   check('popup loads the core', status.startsWith('Not set up') || status === 'Locked.', status);
 
-  const prf = await page(`chrome-extension://${id}/src/prf-check.html`);
-  await send('WebAuthn.enable', {}, prf);
-  await send('WebAuthn.addVirtualAuthenticator', {
-    options: {
-      protocol: 'ctap2', ctap2Version: 'ctap2_1', transport: 'internal', hasResidentKey: true,
-      hasUserVerification: true, isUserVerified: true, hasPrf: true, automaticPresenceSimulation: true,
-    },
-  }, prf);
+  const prf = await page(`${base}/src/prf-check.html`);
+  await authenticator(prf);
   await evaluate(prf, "document.getElementById('run').click()");
   let out = '';
   for (let i = 0; i < 20 && !out.includes('RESULT'); i++) {
@@ -47,7 +53,7 @@ try {
   // The page functions that fill and read forms ([CLI-5], [CLI-10], [CLI-11], [TOT-2]), on pages served from
   // 127.0.0.1. Two ports are two origins of one site, so every frame stays in the page's process. Each function runs
   // in an isolated world, as chrome.scripting runs it.
-  {
+  if (part('pages')) {
     const { createServer } = await import('node:http');
     const { fillPage, fillCode, fillFields, capturePage } = await import('../src/autofill.js');
     const login = '<form><input id=u type=email><input id=p type=password></form>';
@@ -91,15 +97,8 @@ try {
 
     const open = async (path) => {
       const s = await page(`${top}${path}`);
-      const { frameTree } = await send('Page.getFrameTree', {}, s);
-      const frames = [];
-      const walk = (t, depth) => { frames.push({ id: t.frame.id, url: t.frame.url, depth }); (t.childFrames ?? []).forEach((c) => walk(c, depth + 1)); };
-      walk(frameTree, 0);
-      const run = async (f, func, ...args) => {
-        const { executionContextId } = await send('Page.createIsolatedWorld', { frameId: f.id }, s);
-        const expression = `(() => { const r = (${func.toString()})(...${JSON.stringify(args)}); return typeof r === 'object' ? JSON.stringify(r) : r; })()`;
-        return (await send('Runtime.evaluate', { expression, contextId: executionContextId, returnByValue: true }, s)).result.value;
-      };
+      const frames = await framesOf(s);
+      const run = (f, func, ...args) => runIn(s, f, `(() => { const r = (${func.toString()})(...${JSON.stringify(args)}); return typeof r === 'object' ? JSON.stringify(r) : r; })()`);
       const value = (expr) => evaluate(s, expr);
       return { frames, run, value, inTop: (func, ...args) => run(frames[0], func, ...args) };
     };
@@ -123,16 +122,10 @@ try {
     const sandboxed = await open('/sandboxed');
     const sb = [await sandboxed.inTop(fillPage, top, 'astra', 's3cret'), await sandboxed.inTop(capturePage, top), await sandboxed.inTop(fillCode, top, '123456')];
     check('nothing is filled in a document sandboxed by its policy', sb.join(' ') === 'origin origin origin', sb.join(' '));
-    // Chrome may put a sandboxed frame in a process of its own: it is then a target of its own.
-    await open('/sandbox-frame');
-    const sbTarget = (await send('Target.getTargets')).targetInfos.find((t) => t.type === 'iframe' && t.url === `${top}/login`);
-    let sbr;
-    if (sbTarget) {
-      const { sessionId: f } = await send('Target.attachToTarget', { targetId: sbTarget.targetId, flatten: true });
-      const { executionContextId } = await send('Page.createIsolatedWorld', { frameId: sbTarget.targetId }, f);
-      sbr = (await send('Runtime.evaluate', { expression: `(${fillPage.toString()})(${JSON.stringify(top)}, 'astra', 's3cret')`, contextId: executionContextId, returnByValue: true }, f)).result.value;
-    }
-    check('nothing is filled in a sandboxed frame of the same site', sbr === 'origin', `${sbr} (${sbTarget ? 'own process' : 'no frame target'})`);
+    const sandboxFrame = await open('/sandbox-frame');
+    const inner = sandboxFrame.frames.find((f) => f.depth === 1 && f.url === `${top}/login`);
+    const sbr = inner && await sandboxFrame.run(inner, fillPage, top, 'astra', 's3cret');
+    check('nothing is filled in a sandboxed frame of the same site', sbr === 'origin', `${sbr} (${inner ? 'frame' : 'no frame'})`);
 
     // [TOT-2]: a single code field, or a row of one-character boxes.
     const otp = await open('/otp');
@@ -182,7 +175,7 @@ try {
   // [CLI-11], review E6: a captured login waits at most five minutes even when no vault page is unlocked to take it.
   // The keeper's timer counts from the capture time, so a capture dated almost five minutes ago is dropped within
   // seconds; a newer one stays.
-  {
+  if (part('pages')) {
     const wait = (await import('../src/autofill.js')).SAVE_WAIT_MS;
     const stage = (age) => evaluate(popup, `(async () => { const at = Date.now() - ${age};
       await chrome.storage.session.set({ save: { origin: 'https://example.com', username: 'astra', password: 'n3w-pass', at } });
@@ -199,14 +192,127 @@ try {
     await evaluate(popup, "chrome.storage.session.remove('save')");
   }
 
+  // The real toolbar popup in Firefox, with the permissions a click on the button gives and no others: what the parts
+  // above call directly is reached here as the user reaches it. Chrome's popup cannot be opened by a test.
+  if (firefox && part('popup')) {
+    const { createServer } = await import('node:http');
+    const site = createServer((req, res) => {
+      res.setHeader('Content-Type', 'text/html');
+      res.end(req.url === '/framed' ? '<iframe src="/login"></iframe>' : '<form><input id=u type=email><input id=p type=password></form>');
+    });
+    await new Promise((r) => site.listen(0, '127.0.0.1', r));
+    const top = `http://127.0.0.1:${site.address().port}`;
+    const a = await launch();
+    browsers.push(a);
+    const baseA = await a.loadExtension(ext, { consented: false });
+    const vault = await a.page(`${baseA}/src/setup.html`);
+    await a.authenticator(vault);
+    const set = (s, js) => a.evaluate(s, `(() => { ${js} })()`);
+    const status = (s) => a.evaluate(s, "document.getElementById('status').textContent");
+
+    // [CLI-16]: nothing leaves without the consent, and the real prompt, answered with Allow, gives it.
+    const choose = (where) => set(vault, `document.getElementById('status').textContent = ''; const f = document.getElementById('signin');
+      f.querySelector('input[value=${where}]').click(); f.master.value = f.confirm.value = 'correct horse battery staple'; f.server.value = 'http://127.0.0.1:9';`);
+    const answer = (button) => a.inBrowser(`for (let i = 0; i < 100; i++) {
+      const n = win.document.getElementById('addon-webext-permissions-notification');
+      if (n && win.PopupNotifications.isPanelOpen) { await new Promise((r) => win.setTimeout(r, 600));
+        n.querySelector('.popup-notification-${button}-button').click(); return true; }
+      await new Promise((r) => win.setTimeout(r, 100)); } return false;`);
+    const trySync = async (button) => {
+      await choose('sync');
+      await a.click(vault, '#signin button[type=submit], #signin button:not([type])');
+      const asked = await answer(button);
+      return `${asked} ${await a.waitFor(vault, "/^Setup failed/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 20000)}`;
+    };
+    const refused = await trySync('secondary');
+    check('sync asks for the data consent and sends nothing when it is refused', /^true Setup failed: Firefox does not allow/.test(refused), refused);
+    const allowed = await trySync('primary'); // nothing listens on that port: now the request itself fails
+    check('after Allow the request is made', /^true Setup failed: (?!Firefox does not)/.test(allowed), allowed);
+    await a.consent(false);
+
+    await choose('local');
+    await set(vault, "document.getElementById('signin').requestSubmit();");
+    await a.waitFor(vault, "!document.getElementById('kit').hidden");
+    await set(vault, "document.getElementById('kit-confirm').requestSubmit();");
+    await a.waitFor(vault, "!document.getElementById('done').hidden");
+    const granted = JSON.parse(await a.evaluate(vault, 'chrome.permissions.getAll().then(JSON.stringify)'));
+    // [CLI-6], [CLI-16], [DEV-7]: setup on this device alone needs no consent, and the only host is the passkey's.
+    check('setup on this device asks for no data consent', granted.data_collection.length === 0 && granted.origins.join() === 'https://passkey.rootpass.56k.guru/*',
+      `${granted.data_collection} ${granted.origins} ${await status(vault)}`);
+    await a.navigate(vault, `${baseA}/src/vault.html`);
+    const unlock = async () => {
+      await a.front(vault);
+      await set(vault, "document.getElementById('unlock').requestSubmit();");
+      return a.waitFor(vault, "!document.getElementById('open').hidden && 'open'");
+    };
+    await unlock();
+    await set(vault, `document.getElementById('new').click(); const f = document.getElementById('editor'); f.elements.title.value = 'Site';
+      f.elements.username.value = 'astra'; f.elements.password.value = 's3cret'; f.elements.url.value = ${JSON.stringify(top)}; f.requestSubmit();`);
+    await a.waitFor(vault, "document.querySelectorAll('#items li button.link').length");
+
+    // [CLI-3], [CLI-5]: the vault page closed and longer idle than Firefox keeps an event page (30 s), the popup fills.
+    const page1 = await a.page(`${top}/login`);
+    await a.navigate(vault, 'about:blank');
+    await sleep(40_000);
+    const fill = async (s) => {
+      await a.front(s);
+      const p = await a.openPopup();
+      const shown = await a.waitFor(p, "document.querySelector('#matches button')?.textContent", 5000);
+      if (shown) await a.evaluate(p, "document.querySelector('#matches button').click()");
+      await sleep(1000);
+      return shown;
+    };
+    const shown = await fill(page1);
+    const filled = await a.evaluate(page1, "u.value + ' ' + p.value");
+    check('the popup fills after the vault closed, past the time Firefox ends an idle event page', filled === 'astra s3cret' && !await a.popupOpen(), `${shown}: ${filled}`);
+    const framed = await a.page(`${top}/framed`);
+    await fill(framed);
+    const inner = await a.evaluate(framed, "[...frames[0].document.querySelectorAll('input')].map((i) => i.value).join(' ')");
+    check('the popup fills a frame of the same origin', inner === 'astra s3cret', inner);
+
+    // [CLI-11]: Save login from the popup opens the vault in a window of its own, locked here, and waits there.
+    await a.front(page1);
+    await a.evaluate(page1, "p.value = 'n3w-pass'; 0");
+    await a.evaluate(await a.openPopup(), "[...document.querySelectorAll('#actions button')].find((b) => /^Save login/.test(b.textContent)).click()");
+    await sleep(2000);
+    const windows = () => a.inBrowser("return [...Services.wm.getEnumerator('navigator:browser')].map((w) => [w.gBrowser.currentURI.spec, w.document.documentElement.hasAttribute('privatebrowsingmode')].join(' '));");
+    const opened = await windows();
+    check('Save login in the popup opens the vault window', opened.length === 2 && opened.some((w) => w.includes('/src/vault.html')), opened.join(', '));
+
+    // [CLI-3]: away from the computer, the keeper locks and the captured login goes.
+    await a.lockScreen();
+    await sleep(500);
+    await a.front(page1);
+    const p = await a.openPopup();
+    const left = await a.evaluate(p, "chrome.storage.session.get('save').then((x) => !!x.save)");
+    check('the keeper locks and drops a captured login when the computer is not used', /^Locked/.test(await status(p)) && left === false, `${await status(p)} ${left}`);
+    await a.closePopup();
+
+    // A private window, once the user allows the extension there: its pages have no storage of their own.
+    await a.inBrowser(`const { ExtensionPermissions } = ChromeUtils.importESModule('resource://gre/modules/ExtensionPermissions.sys.mjs');
+      const { AddonManager } = ChromeUtils.importESModule('resource://gre/modules/AddonManager.sys.mjs');
+      await ExtensionPermissions.add(extension.id, { permissions: ['internal:privateBrowsingAllowed'], origins: [] });
+      for (const w of Services.wm.getEnumerator('navigator:browser')) if (w.gBrowser.currentURI.spec.includes('/src/vault.html')) w.close();
+      await (await AddonManager.getAddonByID(extension.id)).reload();`);
+    await a.inBrowser(`const w = win.OpenBrowserWindow({ private: true }); await new Promise((r) => w.addEventListener('load', r, { once: true }));
+      await new Promise((r) => w.setTimeout(r, 2000));`);
+    const inPrivate = await status(await a.openPopup());
+    await a.evaluate('popup', "[...document.querySelectorAll('#actions button')].find((b) => b.textContent === 'Open Rootpass').click()");
+    await sleep(2000);
+    const normal = await windows();
+    check('the popup works in a private window and opens the vault in a normal one', /^Locked/.test(inPrivate ?? '') && normal.some((w) => /vault\.html false$/.test(w)),
+      `${inPrivate} ${normal.join(', ')}`);
+    site.close();
+  }
+
   // A password identity (SPEC §3.1), in browsers of its own: no rootcard host is needed. The sync steps need a
   // rootpassd that accepts password identities (the default) at ROOTPASS_TEST_PW_SERVER.
-  {
+  if (part('password')) {
     const master = 'correct horse battery staple';
-    const a = launch();
+    const a = await launch();
     browsers.push(a);
-    const { id: idA } = await a.send('Extensions.loadUnpacked', { path: ext });
-    const tabA = await a.page(`chrome-extension://${idA}/src/setup.html`);
+    const baseA = await a.loadExtension(ext);
+    const tabA = await a.page(`${baseA}/src/setup.html`);
     await a.authenticator(tabA);
     const text = (b, t, el = 'status') => b.evaluate(t, `document.getElementById('${el}').textContent`);
     // The first choices ([S1-1], [CLI-13]): a master password, only on this device; a server is asked for only with the
@@ -243,12 +349,12 @@ try {
     check('a password identity stores no pin of R', meta && !('pin' in meta) && meta.account === account, JSON.stringify(Object.keys(meta ?? {})));
     check('setup ends with a button that opens the vault', await a.evaluate(tabA, "!document.getElementById('done').hidden && !document.getElementById('open').hidden"), '');
     // A browser that holds a store is never set up again from the setup page.
-    await a.send('Page.navigate', { url: `chrome-extension://${idA}/src/setup.html` }, tabA);
+    await a.navigate(tabA, `${baseA}/src/setup.html`);
     await sleep(1000);
     const setUpAgain = await a.evaluate(tabA, "!document.getElementById('already').hidden && document.getElementById('signin').hidden");
     check('the setup page refuses a browser that is set up', setUpAgain === true, String(setUpAgain));
 
-    await a.send('Page.navigate', { url: `chrome-extension://${idA}/src/vault.html` }, tabA);
+    await a.navigate(tabA, `${baseA}/src/vault.html`);
     await sleep(1500);
     await a.evaluate(tabA, "document.getElementById('unlock').requestSubmit()");
     const open = await a.waitFor(tabA, "!document.getElementById('open').hidden && document.getElementById('store-name').textContent");
@@ -261,7 +367,7 @@ try {
 
     // [EXP-3], [PW-4]: the typed master password is checked against the open store.
     const plainDir = mkdtempSync(join(tmpdir(), 'rootpass-pw-plain-'));
-    await a.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: plainDir });
+    await a.downloadTo(plainDir);
     const exportWith = async (pw) => {
       await a.evaluate(tabA, `(() => { document.getElementById('status').textContent = ''; const f = document.getElementById('plain-export');
         f.password.value = ${JSON.stringify(pw)}; f.understood.checked = true; f.format.value = 'bitwarden-json'; f.requestSubmit(); })()`);
@@ -290,18 +396,12 @@ try {
     // [CLI-4]: a copied password is cleared after 30 seconds, also when the vault page has lost focus to the site (the
     // usual case: copy, switch, paste) and when it has closed. Another extension page reads the clipboard.
     {
-      await a.send('Browser.grantPermissions', { origin: `chrome-extension://${idA}`, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
       const copyPassword = async () => {
         await a.evaluate(tabA, "document.getElementById('status').textContent = ''; document.querySelector('#items li button[title=\"Copy password\"]').click()");
         await a.waitFor(tabA, "document.getElementById('status').textContent.startsWith('Copied') && 'y'", 10000);
       };
-      const other = await a.page(`chrome-extension://${idA}/src/prf-check.html`);
-      // Reading needs focus, which Page.bringToFront gives a moment later: read until the page may, for a few seconds.
-      const clipboard = async () => {
-        await a.send('Page.bringToFront', {}, other);
-        const read = await a.waitFor(other, "navigator.clipboard.readText().then((t) => ({ t }), () => false)", 5000);
-        return read ? read.t : `unreadable: ${await a.evaluate(other, "navigator.clipboard.readText().then(() => '', (e) => e.message)")}`;
-      };
+      const other = await a.page(`${baseA}/src/prf-check.html`);
+      const clipboard = () => a.clipboard(other);
       // The keeper clears it 30 seconds after the copy: not well before, and within a few seconds after.
       const cleared = async (since) => {
         await sleep(since + 25_000 - Date.now());
@@ -314,38 +414,35 @@ try {
         return early === '' ? 'cleared too early' : JSON.stringify(now);
       };
       const secret = (v) => (v === 'clipboard secret 1' ? 'copied' : `not copied (${JSON.stringify(v)})`);
-      await a.send('Page.bringToFront', {}, tabA);
+      await a.front(tabA);
       await copyPassword();
       const copiedAt = Date.now();
       const copied = await clipboard();
       const after = await cleared(copiedAt);
       check('the clipboard is cleared while the vault page is in the background', copied === 'clipboard secret 1' && after === '""', `${secret(copied)} ${after}`);
-      await a.send('Page.bringToFront', {}, tabA);
+      await a.front(tabA);
       await copyPassword();
       const againAt = Date.now();
       const again = await clipboard();
-      await a.send('Page.navigate', { url: 'about:blank' }, tabA);
+      await a.navigate(tabA, 'about:blank');
       const closed = await cleared(againAt);
       check('the clipboard is cleared after the vault page closes', again === 'clipboard secret 1' && closed === '""', `${secret(again)} ${closed}`);
-      await a.send('Target.closeTarget', { targetId: (await a.send('Target.getTargets')).targetInfos.find((t) => t.url.endsWith('prf-check.html')).targetId });
-      await a.send('Page.navigate', { url: `chrome-extension://${idA}/src/vault.html` }, tabA);
+      await a.closePage(other);
+      await a.navigate(tabA, `${baseA}/src/vault.html`);
       await sleep(1500);
       await a.evaluate(tabA, "document.getElementById('unlock').requestSubmit()");
       await a.waitFor(tabA, "!document.getElementById('open').hidden && 'open'", 30000);
     }
 
-    // [CLI-3]: an open vault page locks with the screen. The lock comes from the service worker, as on a real screen
-    // lock (background.js), and the worker's sender has no origin.
+    // [CLI-3]: an open vault page locks with the screen, or in Firefox when the computer was not used.
     {
-      const sw = (await a.send('Target.getTargets')).targetInfos.find((t) => t.type === 'service_worker' && t.url.startsWith(`chrome-extension://${idA}/`));
-      const { sessionId: bg } = await a.send('Target.attachToTarget', { targetId: sw.targetId, flatten: true });
-      await a.evaluate(bg, "chrome.runtime.sendMessage({ to: 'all', kind: 'lock' }).catch(() => {}); 0");
+      await a.lockScreen();
       const locked = await a.waitFor(tabA, "document.getElementById('open').hidden && document.getElementById('status').textContent", 10000);
-      check('an open vault page locks with the screen', locked === 'Locked with the screen.', String(locked));
+      check('an open vault page locks with the screen', locked === (firefox ? 'Locked while the computer was not used.' : 'Locked with the screen.'), String(locked));
       // A screen lock while an unlock is running stops it (#121).
       await a.evaluate(tabA, "document.getElementById('unlock').requestSubmit(); 0");
-      await a.evaluate(bg, "chrome.runtime.sendMessage({ to: 'all', kind: 'lock' }).catch(() => {}); 0");
-      const stopped = await a.waitFor(tabA, "/screen locked during|Locked with/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 15000);
+      await a.lockScreen();
+      const stopped = await a.waitFor(tabA, "/screen locked during|Locked w/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 15000);
       await sleep(1000);
       check('a screen lock during an unlock is not lost', !!stopped && await a.evaluate(tabA, "document.getElementById('open').hidden"), String(stopped));
       // [IMP-1], [CLI-3]: a lock takes a new kit's code from the page.
@@ -353,7 +450,7 @@ try {
       await a.waitFor(tabA, "!document.getElementById('open').hidden && 'open'", 30000);
       await a.evaluate(tabA, `(() => { const f = document.getElementById('kit-new'); f.password.value = ${JSON.stringify(master)}; f.requestSubmit(); })()`);
       const kitUp = await a.waitFor(tabA, "!document.getElementById('kit-show').hidden && /RP1-/.test(document.getElementById('kit-code').textContent)", 30000);
-      await a.evaluate(bg, "chrome.runtime.sendMessage({ to: 'all', kind: 'lock' }).catch(() => {}); 0");
+      await a.lockScreen();
       const kitLeft = await a.waitFor(tabA, "document.getElementById('open').hidden && [document.getElementById('kit-code').textContent, document.getElementById('kit-show').hidden].join('/')", 10000);
       check('a lock clears a new kit that is on screen', kitUp === true && kitLeft === '/true', kitLeft === '/true' ? '' : 'the code is still there');
       await a.evaluate(tabA, "document.getElementById('unlock').requestSubmit()");
@@ -374,10 +471,10 @@ try {
       // [CLI-13]: a new rootpass that syncs from the start: a server that cannot be reached ends the setup before a kit
       // is shown; with one that can, the first unlock sends the store and nothing has to be turned on.
       {
-        const n = launch();
+        const n = await launch();
         browsers.push(n);
-        const { id: idN } = await n.send('Extensions.loadUnpacked', { path: ext });
-        const tabN = await n.page(`chrome-extension://${idN}/src/setup.html`);
+        const baseN = await n.loadExtension(ext);
+        const tabN = await n.page(`${baseN}/src/setup.html`);
         await n.authenticator(tabN);
         const startWith = (url) => n.evaluate(tabN, `(() => { const f = document.getElementById('signin');
           f.querySelector('input[value=password]').click(); f.querySelector('input[value=sync]').click();
@@ -393,7 +490,7 @@ try {
         await n.evaluate(tabN, "document.getElementById('kit-confirm').requestSubmit()");
         const synced = await n.waitFor(tabN, "!document.getElementById('done-sync').hidden && document.getElementById('done-local').hidden && 'y'", 30000);
         check('setup with a server says that sync is on', ready === 'y' && synced === 'y', await text(n, tabN));
-        await n.send('Page.navigate', { url: `chrome-extension://${idN}/src/vault.html` }, tabN);
+        await n.navigate(tabN, `${baseN}/src/vault.html`);
         await sleep(1500);
         await n.evaluate(tabN, "document.getElementById('unlock').requestSubmit()");
         const sent = await n.waitFor(tabN, "/uploaded|failed|could not/.test(document.getElementById('sync-state').textContent) && document.getElementById('sync-state').textContent", 60000);
@@ -406,10 +503,10 @@ try {
 
       // [ENR-3], [PW-5], [SRV-22]: a second browser joins with the account id and the master password.
       const join = async (pw, label) => {
-        const b = launch();
+        const b = await launch();
         browsers.push(b);
-        const { id: idB } = await b.send('Extensions.loadUnpacked', { path: ext });
-        const tabB = await b.page(`chrome-extension://${idB}/src/setup.html`);
+        const baseB = await b.loadExtension(ext);
+        const tabB = await b.page(`${baseB}/src/setup.html`);
         await b.authenticator(tabB);
         await b.evaluate(tabB, `(() => { const f = document.getElementById('signin');
           f.querySelector('input[value=password]').click(); f.querySelector('input[value=join]').click();
@@ -419,7 +516,7 @@ try {
         await a.evaluate(tabA, `(() => { document.getElementById('status').textContent = ''; const f = document.getElementById('enroll'); f.elements.code.value = ${JSON.stringify(code)}; f.requestSubmit(); })()`);
         const seen = await a.waitFor(tabA, "!document.getElementById('enroll-ask').hidden && document.getElementById('enroll-label').textContent");
         await a.evaluate(tabA, "document.getElementById('enroll-approve').click()");
-        return { b, idB, tabB, code, seen };
+        return { b, baseB, tabB, code, seen };
       };
       const wrong = await join('not the master password', 'Mistyped');
       const no = await a.waitFor(tabA, "/was added|Could not add/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 30000);
@@ -428,7 +525,7 @@ try {
       check('the approver sees the joining label', second.seen === 'Second', String(second.seen || second.code));
       const joined = await second.b.waitFor(second.tabB, "/set up with|expired|failed/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 60000);
       check('the second browser joins the password identity', /set up with 1 store/.test(joined ?? ''), joined);
-      await second.b.send('Page.navigate', { url: `chrome-extension://${second.idB}/src/vault.html` }, second.tabB);
+      await second.b.navigate(second.tabB, `${second.baseB}/src/vault.html`);
       await sleep(1500);
       await second.b.evaluate(second.tabB, "document.getElementById('unlock').requestSubmit()");
       const items = await second.b.waitFor(second.tabB, "!document.getElementById('open').hidden && [...document.querySelectorAll('#items li button.link')].map((x) => x.textContent).join(',')");
@@ -453,9 +550,8 @@ try {
         check('the new store lists every device of the identity', devices === 2, String(devices));
         await a.evaluate(tabA, "(() => { const s = document.getElementById('store-select'); s.value = [...s.options].find((o) => o.textContent === 'Personal').value; s.dispatchEvent(new Event('change')); })()");
         check('the selector shows the other store', await listed(a, tabA) === 'Example' && await text(a, tabA, 'store-name') === 'Personal', await listed(a, tabA));
-        // The service worker stands in for the popup; the open vault page answers it.
-        const sw = (await a.send('Target.getTargets')).targetInfos.find((t) => t.type === 'service_worker' && t.url.startsWith(`chrome-extension://${idA}/`));
-        const { sessionId: bg } = await a.send('Target.attachToTarget', { targetId: sw.targetId, flatten: true });
+        // The service worker (in Firefox the popup itself) stands in for the popup; the open vault page answers it.
+        const bg = await a.background();
         const ask = async (m) => {
           await a.evaluate(bg, `globalThis.__answer = undefined; chrome.runtime.sendMessage(${JSON.stringify(m)})
             .then((r) => { globalThis.__answer = JSON.stringify(r ?? null); }, (e) => { globalThis.__answer = 'error ' + e.message; }); 0`);
@@ -464,6 +560,7 @@ try {
         const matches = await ask({ kind: 'matches', url: 'https://work.example/login' });
         const mid = JSON.parse(matches ?? '[]')[0]?.id;
         const secret = await ask({ kind: 'secret', id: mid, url: 'https://work.example/login' });
+        await a.closePopup?.(); // Firefox: it would take the focus that a passkey request needs
         check('autofill answers from a store that is not shown', /"title":"Work login"/.test(matches ?? '') && /"password":"work secret"/.test(secret ?? ''), `${matches} ${!!secret}`);
         await a.evaluate(tabA, "document.getElementById('sync-now').click()");
         const both = await a.waitFor(tabA, "/uploaded|failed/.test(document.getElementById('sync-state').textContent) && document.getElementById('sync-state').textContent", 30000);
@@ -537,18 +634,18 @@ try {
         check('the other browser learns a switch to direct', /no longer keeps/.test(toDirect ?? '') && await mode(b, tabB) === 'direct/-/quiet', `${toDirect} ${await mode(b, tabB)}`);
         const toCopy = await choose(b, tabB, 'copy');
         await relock(a, tabA);
-        const offeredMode = await mode(a, tabA);
-        check('a switch back to copy is only offered', /server keeps an encrypted copy/.test(toCopy ?? '') && offeredMode === 'direct/copy/offer', `${toCopy} ${offeredMode}`);
+        const offeredMode = `${await mode(a, tabA)}`;
+        check('a switch back to copy is only offered', /server keeps an encrypted copy/.test(toCopy ?? '') && offeredMode === 'direct/copy/offer', `${toCopy} ${offeredMode} ${await text(a, tabA, 'sync-state')} ${await text(a, tabA)}`);
         const accepted = await choose(a, tabA, 'copy');
         check('the user takes the offer on this device', /server keeps an encrypted copy/.test(accepted ?? '') && await mode(a, tabA) === 'copy/-/quiet', `${accepted} ${await mode(a, tabA)}`);
       }
 
       // [UNL-4], [KIT-5], [SRV-21]: with every device lost, the kit and the master password register a new one.
       const recoverWith = async (pw, withKit = kit) => {
-        const c = launch();
+        const c = await launch();
         browsers.push(c);
-        const { id: idC } = await c.send('Extensions.loadUnpacked', { path: ext });
-        const tabC = await c.page(`chrome-extension://${idC}/src/setup.html`);
+        const baseC = await c.loadExtension(ext);
+        const tabC = await c.page(`${baseC}/src/setup.html`);
         await c.authenticator(tabC);
         await c.evaluate(tabC, `(() => { const f = document.getElementById('signin');
           f.querySelector('input[value=password]').click(); f.querySelector('input[value=recover]').click();
@@ -692,16 +789,10 @@ try {
   const { ROOTPASS_TEST_HOST: host, ROOTPASS_TEST_HANDLE: handle, ROOTPASS_TEST_PASSWORD: password } = process.env;
   if (!host || !handle || !password) {
     console.log('skip - setup and unlock: set ROOTPASS_TEST_HOST, ROOTPASS_TEST_HANDLE and ROOTPASS_TEST_PASSWORD');
-  } else {
+  } else if (part('rootcard')) {
     // Virtual authenticators are per tab: setup and the vault share one tab, as a user's passkey is per profile.
-    const tab = await page(`chrome-extension://${id}/src/setup.html`);
-    await send('WebAuthn.enable', {}, tab);
-    await send('WebAuthn.addVirtualAuthenticator', {
-      options: {
-        protocol: 'ctap2', ctap2Version: 'ctap2_1', transport: 'internal', hasResidentKey: true,
-        hasUserVerification: true, isUserVerified: true, hasPrf: true, automaticPresenceSimulation: true,
-      },
-    }, tab);
+    const tab = await page(`${base}/src/setup.html`);
+    await authenticator(tab);
     const named = await evaluate(tab, "document.getElementById('signin').label.value");
     check('the device name defaults to the browser and its system', / on /.test(named ?? ''), named);
     await evaluate(tab, `(() => { const f = document.getElementById('signin'); f.label.value = 'Browser';
@@ -716,7 +807,7 @@ try {
       const done = await waitFor(tab, "document.getElementById('status').textContent.startsWith('Rootpass is set up') && 'yes'");
       check('setup creates the store', done === 'yes', await evaluate(tab, "document.getElementById('status').textContent"));
 
-      await send('Page.navigate', { url: `chrome-extension://${id}/src/vault.html` }, tab);
+      await navigate(tab, `${base}/src/vault.html`);
       await sleep(1500);
       await evaluate(tab, "document.getElementById('unlock').requestSubmit()");
       const open = await waitFor(tab, "!document.getElementById('open').hidden && document.getElementById('store-name').textContent");
@@ -758,17 +849,15 @@ try {
 
       // [CLI-3], [CLI-5]: the keeper answers the popup after the vault page is gone, and locks with it on Lock.
       {
-        const { targetInfos } = await send('Target.getTargets');
-        const sw = targetInfos.find((t) => t.type === 'service_worker' && t.url.startsWith(`chrome-extension://${id}/`));
-        const { sessionId: bg } = await send('Target.attachToTarget', { targetId: sw.targetId, flatten: true });
-        // The service worker stands in for the popup (an extension document outside any tab). Its evaluation does not
+        const bg = await background();
+        // The service worker (in Firefox the popup itself) stands in for the popup (an extension document outside any tab). Its evaluation does not
         // await promises, so the answer is left in a global and polled.
         const askBg = async (m) => {
           await evaluate(bg, `globalThis.__answer = undefined; chrome.runtime.sendMessage(${JSON.stringify(m)})
             .then((r) => { globalThis.__answer = JSON.stringify(r ?? null); }, (e) => { globalThis.__answer = 'error ' + e.message; }); 0`);
           return waitFor(bg, 'globalThis.__answer', 10000);
         };
-        await send('Page.navigate', { url: 'about:blank' }, tab);
+        await navigate(tab, 'about:blank');
         await sleep(1000);
         const kept = await askBg({ kind: 'matches', url: 'https://example.com/login' });
         check('the keeper answers after the vault page closes', /"title":"Example"/.test(kept ?? ''), kept);
@@ -776,7 +865,7 @@ try {
         const secret = await askBg({ kind: 'secret', id: id0, url: 'https://example.com/login' });
         const other = await askBg({ kind: 'secret', id: id0, url: 'https://evil.example/' });
         check('the keeper releases a secret only for a matching page', /"username":"astra"/.test(secret ?? '') && other === 'null', `${!!secret} ${other}`);
-        await send('Page.navigate', { url: `chrome-extension://${id}/src/vault.html` }, tab);
+        await navigate(tab, `${base}/src/vault.html`);
         await sleep(1500);
         await evaluate(tab, "document.getElementById('unlock').requestSubmit()");
         await waitFor(tab, "!document.getElementById('open').hidden && 'open'");
@@ -843,10 +932,10 @@ try {
         await waitFor(tab, "/pushed/.test(document.getElementById('sync-state').textContent)", 15000);
 
         // A second browser joins through the mailbox ([ENR-1]–[ENR-4]) and sees the store.
-        const b = launch();
+        const b = await launch();
         browsers.push(b);
-        const { id: idB } = await b.send('Extensions.loadUnpacked', { path: ext });
-        const tabB = await b.page(`chrome-extension://${idB}/src/setup.html`);
+        const baseB = await b.loadExtension(ext);
+        const tabB = await b.page(`${baseB}/src/setup.html`);
         await b.authenticator(tabB);
         await b.evaluate(tabB, `(() => { const f = document.getElementById('signin');
           f.querySelector('input[value=rootcard]').click(); f.base.value = ${JSON.stringify(host)}; f.handle.value = ${JSON.stringify(handle)};
@@ -865,7 +954,7 @@ try {
         await evaluate(tab, "document.getElementById('enroll-approve').click()");
         const joined = await b.waitFor(tabB, "/set up with|expired|failed/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 60000);
         check('the second browser joins', /set up with 1 store/.test(joined ?? ''), joined);
-        await b.send('Page.navigate', { url: `chrome-extension://${idB}/src/vault.html` }, tabB);
+        await b.navigate(tabB, `${baseB}/src/vault.html`);
         await sleep(1500);
         await b.evaluate(tabB, "document.getElementById('unlock').requestSubmit()");
         const seen = await b.waitFor(tabB, "!document.getElementById('open').hidden && [...document.querySelectorAll('#items li button.link')].map((x) => x.textContent).sort().join(',')");
@@ -921,10 +1010,10 @@ try {
 
         // Every device lost: a third browser recovers with the kit, the rootcard password and the server copy
         // ([UNL-4], [KIT-3]), and enrolls itself ([ENR-4]).
-        const c = launch();
+        const c = await launch();
         browsers.push(c);
-        const { id: idC } = await c.send('Extensions.loadUnpacked', { path: ext });
-        const tabC = await c.page(`chrome-extension://${idC}/src/setup.html`);
+        const baseC = await c.loadExtension(ext);
+        const tabC = await c.page(`${baseC}/src/setup.html`);
         await c.authenticator(tabC);
         await c.evaluate(tabC, `(() => { const f = document.getElementById('signin');
           f.querySelector('input[value=rootcard]').click(); f.base.value = ${JSON.stringify(host)}; f.handle.value = ${JSON.stringify(handle)};
@@ -933,7 +1022,7 @@ try {
           f.kit.value = ${JSON.stringify(kit.toLowerCase())}; f.requestSubmit(); })()`);
         const rec = await c.waitFor(tabC, "/Recovered|failed/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 60000);
         check('a new browser recovers with the kit', /Recovered 1 store/.test(rec ?? ''), rec);
-        await c.send('Page.navigate', { url: `chrome-extension://${idC}/src/vault.html` }, tabC);
+        await c.navigate(tabC, `${baseC}/src/vault.html`);
         await sleep(1500);
         await c.evaluate(tabC, "document.getElementById('unlock').requestSubmit()");
         const cItems = await c.waitFor(tabC, `!document.getElementById('open').hidden && ${listing}`);
@@ -985,10 +1074,10 @@ try {
         const reup = await waitFor(tab, "/uploaded|failed|could not/.test(document.getElementById('sync-state').textContent) && document.getElementById('sync-state').textContent", 60000);
         check('sync is on again and uploads the store', /uploaded/.test(reup ?? ''), reup);
         // A wrong kit is refused before anything is written.
-        const d = launch();
+        const d = await launch();
         browsers.push(d);
-        const { id: idD } = await d.send('Extensions.loadUnpacked', { path: ext });
-        const tabD = await d.page(`chrome-extension://${idD}/src/setup.html`);
+        const baseD = await d.loadExtension(ext);
+        const tabD = await d.page(`${baseD}/src/setup.html`);
         await d.authenticator(tabD);
         // [CLI-13]: a second new rootpass beside the one the server holds is refused before a kit is shown.
         await sleep((61 - (Math.floor(Date.now() / 1000) % 60)) * 1000); // a fresh sign-in window ([SRV-10])
@@ -1010,7 +1099,7 @@ try {
 
         // Export ([EXP-1]) and recovery from the file alone, without a server ([UNL-4]).
         const downloads = mkdtempSync(join(tmpdir(), 'rootpass-dl-'));
-        await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads });
+        await downloadTo(downloads);
         const exported = await evaluate(tab, listing);
         await evaluate(tab, "document.getElementById('export').click()");
         let file;
@@ -1024,13 +1113,11 @@ try {
           await d.evaluate(tabD, `(() => { const f = document.getElementById('signin');
             f.kit.value = ${JSON.stringify(kit)}; f.server.value = ''; f.label.value = 'From file';
             f.password.value = ${JSON.stringify(password)}; document.getElementById('status').textContent = ''; })()`);
-          const { root } = await d.send('DOM.getDocument', {}, tabD);
-          const { nodeId } = await d.send('DOM.querySelector', { nodeId: root.nodeId, selector: 'input[name=file]' }, tabD);
-          await d.send('DOM.setFileInputFiles', { nodeId, files: [join(downloads, file)] }, tabD);
+          await d.setFile(tabD, 'input[name=file]', join(downloads, file));
           await d.evaluate(tabD, "document.getElementById('signin').requestSubmit()");
           const fromFile = await d.waitFor(tabD, "/Recovered|failed/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 60000);
           check('a new browser recovers from the export file', /Recovered 1 store/.test(fromFile ?? ''), fromFile);
-          await d.send('Page.navigate', { url: `chrome-extension://${idD}/src/vault.html` }, tabD);
+          await d.navigate(tabD, `${baseD}/src/vault.html`);
           await sleep(1500);
           await d.evaluate(tabD, "document.getElementById('unlock').requestSubmit()");
           const dItems = await d.waitFor(tabD, `!document.getElementById('open').hidden && ${listing}`);
@@ -1053,15 +1140,13 @@ try {
       // [EXP-6]: the older export file brings back the deleted item as a new item, and changes nothing else.
       if (exportPath) {
         await evaluate(tab, "document.getElementById('status').textContent = ''");
-        const { root } = await send('DOM.getDocument', {}, tab);
-        const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector: '#import-file' }, tab);
-        await send('DOM.setFileInputFiles', { nodeId, files: [exportPath] }, tab);
+        await setFile(tab, '#import-file', exportPath);
         const offer = await waitFor(tab, "!document.getElementById('import-ask').hidden && document.getElementById('import-summary').textContent + ' / ' + document.getElementById('import-go').textContent", 10000);
         check('an older export offers the deleted item', /older than this device\. 1 item in it is no longer here: From A\./.test(offer ?? '') && /Restore them$/.test(offer), offer);
         await evaluate(tab, "document.getElementById('import-go').click()");
         const restored = await waitFor(tab, "/Restored|failed|could not/i.test(document.getElementById('status').textContent) && document.getElementById('status').textContent + ' / ' + String(document.querySelectorAll('#items li button.link').length) + ' / ' + [...document.querySelectorAll('#items li button.link')].some((b) => b.textContent === 'From A')", 10000);
         check('the deleted item is restored', restored === `Restored 1 items from the export. / ${before} / true`, restored);
-        await send('DOM.setFileInputFiles', { nodeId, files: [exportPath] }, tab);
+        await setFile(tab, '#import-file', exportPath);
         const none = await waitFor(tab, "/no item that this device lacks/.test(document.getElementById('import-summary').textContent) && document.getElementById('import-go').hidden && 'y'", 10000);
         check('the same export again offers nothing', none === 'y', await evaluate(tab, "document.getElementById('import-summary').textContent"));
         await evaluate(tab, "document.getElementById('import-file').value = ''; document.getElementById('import-ask').hidden = true; document.getElementById('status').textContent = ''");
@@ -1070,7 +1155,7 @@ try {
       // [EXP-3], [EXP-7]: the unencrypted export needs the rootcard password; the file reads back.
       {
         const plainDir = mkdtempSync(join(tmpdir(), 'rootpass-plain-'));
-        await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: plainDir });
+        await downloadTo(plainDir);
         await evaluate(tab, `(() => { document.getElementById('status').textContent = ''; const f = document.getElementById('plain-export');
           f.password.value = 'wrong password 1'; f.understood.checked = true; f.format.value = 'bitwarden-json'; f.requestSubmit(); })()`);
         const refused = await waitFor(tab, "/Could not export/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 30000);
@@ -1100,9 +1185,7 @@ try {
         + ',,note,Imported note,body,,0,,,,\n,,card,Card without data,,,0,,,,\n');
       const countBefore = await evaluate(tab, "document.querySelectorAll('#items li button.link').length");
       {
-        const { root } = await send('DOM.getDocument', {}, tab);
-        const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector: '#import-file' }, tab);
-        await send('DOM.setFileInputFiles', { nodeId, files: [importFile] }, tab);
+        await setFile(tab, '#import-file', importFile);
       }
       const summary = await waitFor(tab, "!document.getElementById('import-ask').hidden && document.getElementById('import-summary').textContent");
       check('import shows what it found', summary === 'Bitwarden: 2 items, 1 left out (trash, aliases or empty entries).', summary);
