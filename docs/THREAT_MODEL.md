@@ -191,9 +191,9 @@ it still lacks `D` (G-P1).
   strings in the vault page, Kotlin strings and the UniFFI buffers on Android), which no one can overwrite. Bounded by
   autolock ([CLI-3]).
 - **AR-P11: rootpassd's own HTTP server.** The binary speaks plain HTTP/1.1 and relies on a TLS proxy in front of it.
-  It reads and answers each connection on its own thread, at most 64 at once (each request for up to 120 s), and closes any
+  It reads and answers each connection on its own thread, at most 64 at once (each request for up to 120 s, longer only for a store that keeps arriving, [SRV-26]), and closes any
   more; it handles the requests one at a time. A connection that sends nothing slowly no longer holds up the others
-  (issue #89), but 64 of them from anywhere fill the server until they time out (their memory is bounded, [SRV-26]), and one slow request delays the rest. Its state files ([SRV-19]) hold ciphertext, public keys and rootcard
+  (issue #89), but 64 of them from anywhere fill the server until they time out (their memory is bounded, [SRV-26]; taking in the largest store takes about 250 MB more, one at a time and only with a session), and one slow request delays the rest. Its state files ([SRV-19]) hold ciphertext, public keys and rootcard
   logs (no secrets), and a restart signs every device out.
 - **AR-P12: Plaintext import files.** An import reads another manager's unencrypted export, which the user created
   and must delete; rootpass cannot erase it from the disk, downloads history or backups. The parsed items are

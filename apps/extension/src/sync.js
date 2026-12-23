@@ -30,8 +30,14 @@ export function serverUrlAllowed(url) {
   }
 }
 
-/** The largest response read ([LIM-1]), and how long a call waits without an answer or more of it, in ms. */
+/**
+ * The largest response read ([LIM-1]), how long a call waits without an answer or more of it, and how long an upload of
+ * up to 8 MiB may take, in ms.
+ */
 export const LIMITS = { response: 64 * 1024 * 1024, quiet: 30_000, upload: 120_000 };
+
+/** How long an upload of `size` bytes may take: past 8 MiB in proportion, as the server allows ([SRV-26]). */
+export const uploadTime = (size, limits = LIMITS) => limits.upload * Math.max(1, size / (8 * 1024 * 1024));
 
 /** A client for one server origin ([SRV-11]). */
 export function server(url, limits = LIMITS) {
@@ -50,14 +56,15 @@ export function server(url, limits = LIMITS) {
       clearTimeout(timer);
       timer = setTimeout(() => ctl.abort(), ms);
     };
+    const sent = body === undefined ? undefined : canonicalString(body);
     let res;
     let text;
     try {
-      wait(body === undefined ? limits.quiet : limits.upload);
+      wait(sent === undefined ? limits.quiet : uploadTime(sent.length, limits));
       res = await fetch(`${origin}/v0${path}`, {
         // A redirect would send the session token and the request to another address: refused, not followed.
         method, headers, credentials: 'omit', cache: 'no-store', redirect: 'error', signal: ctl.signal,
-        body: body === undefined ? undefined : canonicalString(body),
+        body: sent,
       });
       wait(limits.quiet);
       text = await readCapped(res, limits.response, () => wait(limits.quiet)); // [LIM-1]

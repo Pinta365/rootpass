@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { server, serverUrlAllowed } from '../src/sync.js';
+import { server, serverUrlAllowed, uploadTime } from '../src/sync.js';
 import { readCapped } from '../src/rootcard-client.js';
 
 test('[SRV-11] a sync server is https, or http on this machine only', () => {
@@ -35,6 +35,13 @@ test('a rootcard home answer is read up to the cap and refused past it', async (
   await assert.rejects(readCapped(new Response('x'.repeat(101)), 100), (e) => e.message === 'too_large' || e.code === 'too_large');
   const stream = new ReadableStream({ pull(c) { c.enqueue(new Uint8Array(64)); } }); // endless, no length
   await assert.rejects(readCapped(new Response(stream), 1000), (e) => e.message === 'too_large' || e.code === 'too_large');
+});
+
+test('[SRV-26] an upload over 8 MiB gets more time, in proportion (#137)', () => {
+  const MiB = 1024 * 1024;
+  assert.equal(uploadTime(10), 120_000);
+  assert.equal(uploadTime(8 * MiB), 120_000);
+  assert.equal(uploadTime(16 * MiB), 240_000);
 });
 
 test('[LIM-1] a sync server\'s answer is read up to the cap, and a server that goes quiet ends the call (#125)', async () => {

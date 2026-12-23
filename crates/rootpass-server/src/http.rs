@@ -1,7 +1,7 @@
 //! The HTTP binding ([SRV-11]–[SRV-15]) as a framework-independent router: a request in, a response out.
 
-use crate::{ApiError, ApiResult, MAX_BODY, Random, Server};
-use rootcard::json::{Value, canonical, parse_limited};
+use crate::{ApiError, ApiResult, MAX_BODY, MAX_STORE_BODY, Random, Server};
+use rootcard::json::{Map, Value, canonical, parse_limited};
 
 /// An HTTP request.
 #[derive(Debug, Clone, Default)]
@@ -16,6 +16,9 @@ pub struct Request {
     pub client: String,
     /// The body.
     pub body: Vec<u8>,
+    /// Set to ask, before a large body is read, whether one of this many bytes would be: only the session and the length
+    /// are checked ([SRV-26]), and nothing is changed.
+    pub announced: Option<usize>,
 }
 
 /// The most `[`, `{` and `,` in a body ([SRV-26]). Parsed, a body of tiny values takes over 40 times its size; the
@@ -33,6 +36,16 @@ pub struct Response {
     pub headers: Vec<(String, String)>,
     /// Whether the request changed durable state, so the application stores it.
     pub changed: bool,
+}
+
+/// The largest body of a request ([SRV-11]).
+pub fn body_limit(method: &str, path: &str) -> usize {
+    let path = path.split('?').next().unwrap_or("");
+    if method == "PUT" && path.starts_with("/v0/stores/") {
+        MAX_STORE_BODY
+    } else {
+        MAX_BODY
+    }
 }
 
 fn headers() -> Vec<(String, String)> {
@@ -101,13 +114,14 @@ pub fn route(server: &mut Server, req: &Request, now: i64, random: Random) -> Re
     };
     let parts: Vec<&str> = rest.split('/').collect();
     let body = || -> ApiResult<Value> {
-        if req.body.len() > MAX_BODY {
+        let limit = body_limit(&req.method, &req.path);
+        if req.body.len() > limit {
             return Err(ApiError::new(413, "too_large"));
         }
         if req.body.iter().filter(|b| matches!(b, b'[' | b'{' | b',')).count() > MAX_PARTS {
             return Err(ApiError::new(413, "too_large"));
         }
-        Ok(parse_limited(&req.body, MAX_BODY)?)
+        Ok(parse_limited(&req.body, limit)?)
     };
     let method = req.method.as_str();
     // Sign-in endpoints are rate limited per address ([SRV-10]).
@@ -159,6 +173,15 @@ pub fn route(server: &mut Server, req: &Request, now: i64, random: Random) -> Re
             return answer(Err(if known { e } else { ApiError::new(404, "not_found") }), false);
         }
     };
+    // A store's length is checked against the identity's quota before the body is parsed ([SRV-26]).
+    if let ("PUT", ["stores", s]) = (method, parts.as_slice())
+        && let Err(e) = server.check_store_length(&auth, s, req.announced.unwrap_or(req.body.len()))
+    {
+        return answer(Err(e), false);
+    }
+    if req.announced.is_some() {
+        return answer(Ok(Map::new().into()), false);
+    }
     let (r, changes) = match (method, parts.as_slice()) {
         ("POST", ["logout"]) => (Ok(server.logout(&auth)), false),
         ("GET", ["devices"]) => (server.devices(&auth), false),

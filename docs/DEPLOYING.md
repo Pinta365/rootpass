@@ -88,11 +88,16 @@ for the whole server above. Set an alarm on the disk and the process's memory to
 stores and changes that make a store larger, for everyone, while reading, deleting, edits that keep an item's size and
 revoking devices go on. rootpassd holds everything in memory as well as on disk. Measured at start, it takes 1 to 1.7
 times what the limit counts, and requests come on top (below), so keep the limit at about a quarter of the memory the process
-may use: 128 for 512 MB. An identity takes at least 16 KiB and each store at least another 16 KiB of it.
+may use: 128 for 512 MB, there with `ROOTPASSD_MAX_MIB=16` (see uploads below). An identity takes at
+least 16 KiB and each store at least another 16 KiB of it.
 
 Large requests and answers in progress share `ROOTPASSD_MAX_IN_FLIGHT_MIB` ([SRV-26], 64 by default, at least 8). When
 it is used up, clients are told that the server is busy and try again at their next sync. Raise it, and the memory limit
-with it, if that happens in normal use.
+with it, if that happens in normal use. While a store is taken in, which happens one at a time, it needs about four times
+the size of its upload: measured, 250 MB for one of 55 MiB, which is close to the largest ([SRV-11]), and 95 MB for
+10 000 small items (16 MiB). Uploads that wait share the budget above, and one that cannot fit in `ROOTPASSD_MAX_MIB` is
+refused before it is read, so a lower quota bounds this too. Measured with `ROOTPASSD_MAX_MIB=16` and
+`ROOTPASSD_MAX_TOTAL_MIB=128`, nearly full, with five uploads of 16 MiB at once: 280 MB in all.
 
 When users say that sync reports a full server:
 
@@ -116,13 +121,19 @@ pass.example.org {
 		header_up X-Forwarded-For {remote_host}
 	}
 	request_body {
-		max_size 8MB
+		max_size 64MiB
 	}
 	log {
 		output discard
 	}
 }
 ```
+
+A store is uploaded in one request of up to 64 MiB ([SRV-11]), so the proxy must let that through (nginx:
+`client_max_body_size 64m;`). With a lower limit there, a large store's first upload, import or key rotation fails, and
+other sync goes on.
+
+**Upgrading from 0.6.3 or earlier:** the limit was 8 MiB; raise the proxy's.
 
 Request bodies are never logged ([SRV-10]); the proxy should not log them either. `ROOTPASSD_TRUST_PROXY=1` is safe only
 when the port is reachable from the proxy alone (the default listen address is 127.0.0.1). rootpassd then takes the

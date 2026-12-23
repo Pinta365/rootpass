@@ -3,7 +3,8 @@
 //! at a time. Settings come from the environment:
 //!
 //! - `ROOTPASSD_URL`: the server's origin as clients connect to it (default `http://127.0.0.1:<port>`) ([SRV-11])
-//! - `ROOTPASSD_PORT`: the port on 127.0.0.1 (default 8788); `ROOTPASSD_LISTEN` overrides the whole address
+//! - `ROOTPASSD_PORT`: the port on 127.0.0.1 (default 8788; `0`: any free one, named in the log at start);
+//!   `ROOTPASSD_LISTEN` overrides the whole address
 //! - `ROOTPASSD_DATA`: where the state is kept; without it the state lives in memory only. A directory (an existing one,
 //!   or a path ending in `/`) holds one file per identity, `<account id>.json`, and a change rewrites only the identity it
 //!   touched ([SRV-19]); any other path is a single state file, rewritten on every change (for small and test servers)
@@ -28,7 +29,7 @@
 //!
 //! Request bodies are never logged ([SRV-10]).
 
-use rootpass_server::http::{Request, Response, refusal, route};
+use rootpass_server::http::{Request, Response, body_limit, refusal, route};
 use rootpass_server::{Config, Limit, MAX_BODY, Server, State};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -43,7 +44,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const MAX_CONNECTIONS: usize = 64;
 /// How long a connection may go without sending more of its request or taking more of the answer.
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
-/// How long a whole request may take to arrive; the clients give up an upload after the same time.
+/// How long a whole request may take to arrive; the clients give up an upload after the same time. A body over
+/// [`MAX_BODY`] gets more as it arrives ([`time_for`]).
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 /// A request or answer up to this size is not counted against the [`Budget`], and needs no session to be read.
 const SMALL: usize = 64 * 1024;
@@ -258,6 +260,13 @@ impl Read for Until<'_> {
     }
 }
 
+/// How long a request may take of whose body `arrived` bytes are here ([SRV-26]): past [`MAX_BODY`], more at the pace
+/// that a body of that size needs to arrive in [`REQUEST_TIMEOUT`]. It counts what has arrived and not what is
+/// announced, so that a client that sends slowly gets no more time than before.
+fn time_for(arrived: usize) -> Duration {
+    REQUEST_TIMEOUT.mul_f64((arrived as f64 / MAX_BODY as f64).max(1.0))
+}
+
 /// Whether a body over [`SMALL`] is expected, and whether it needs a session: a store ([SRV-6]) and forgetting
 /// ([SRV-9]) do, the first sign-in with a rootcard log ([SRV-3]) cannot.
 fn large(method: &str, path: &str) -> Option<bool> {
@@ -277,9 +286,10 @@ fn read_request(
     share: &mut Share,
     ask: impl Fn(Request) -> Option<Response>,
 ) -> Option<Result<Request, Response>> {
+    let started = Instant::now();
     let mut reader = BufReader::new(Until {
         stream,
-        end: Instant::now() + REQUEST_TIMEOUT,
+        end: started + REQUEST_TIMEOUT,
     });
     let bare = |status| Response {
         status,
@@ -319,7 +329,7 @@ fn read_request(
             _ => {}
         }
     }
-    if length > MAX_BODY {
+    if length > body_limit(&req.method, &req.path) {
         return Some(Err(refusal(413, "too_large")));
     }
     let mut refused = None;
@@ -328,13 +338,16 @@ fn read_request(
             None => refused = Some(refusal(413, "too_large")),
             Some(false) => {}
             Some(true) => {
-                // Any request that needs only a session tells whether this one has it.
+                // The session, and for a store whether the identity may hold this much. Forgetting is limited by
+                // address when it is handled, so only its session is asked for here.
+                let store = req.method == "PUT";
                 let res = ask(Request {
-                    method: "GET".into(),
-                    path: "/v0/ice".into(),
+                    method: if store { "PUT" } else { "GET" }.into(),
+                    path: if store { req.path.clone() } else { "/v0/ice".into() },
                     bearer: req.bearer.clone(),
                     client: req.client.clone(),
                     body: Vec::new(),
+                    announced: Some(length),
                 })?;
                 if res.status != 200 {
                     refused = Some(res);
@@ -348,6 +361,7 @@ fn read_request(
     while left > 0 {
         let n = reader.read(&mut chunk[..left.min(SMALL)]).ok().filter(|n| *n > 0)?;
         left -= n;
+        reader.get_mut().end = started + time_for(length - left);
         if refused.is_none() && !share.hold(req.body.len() + n) {
             refused = Some(refusal(503, "busy"));
             req.body = Vec::new();
@@ -444,11 +458,12 @@ fn main() {
     }
     let port = std::env::var("ROOTPASSD_PORT").unwrap_or_else(|_| "8788".into());
     let listen = std::env::var("ROOTPASSD_LISTEN").unwrap_or_else(|_| format!("127.0.0.1:{port}"));
-    let origin = std::env::var("ROOTPASSD_URL").unwrap_or_else(|_| format!("http://127.0.0.1:{port}"));
+    let url = std::env::var("ROOTPASSD_URL").ok();
+    let origin = url.clone().unwrap_or_else(|| format!("http://127.0.0.1:{port}"));
     if origin.ends_with('/') || origin.matches('/').count() != 2 {
         fail("ROOTPASSD_URL must be an origin such as https://sync.example.com, without a path");
     }
-    let mut config = Config::new(origin.clone());
+    let mut config = Config::new(origin);
     if let Ok(realms) = std::env::var("ROOTPASSD_REALMS") {
         config.realms = realms.split(',').map(|r| r.trim().to_string()).collect();
     }
@@ -479,7 +494,7 @@ fn main() {
     }
     let in_flight = limit("ROOTPASSD_MAX_IN_FLIGHT_MIB").unwrap_or(IN_FLIGHT_MIB);
     if in_flight < MAX_BODY / (1024 * 1024) {
-        fail("ROOTPASSD_MAX_IN_FLIGHT_MIB must be at least 8, the size of the largest request");
+        fail("ROOTPASSD_MAX_IN_FLIGHT_MIB must be at least 8, the size of the largest request that is not a store");
     }
     let budget = Arc::new(Budget {
         max: in_flight.saturating_mul(1024 * 1024),
@@ -490,7 +505,14 @@ fn main() {
     let state = data.as_ref().map(Store::load).unwrap_or_default();
     let mut server = Server::new(config, state);
     let listener = TcpListener::bind(&listen).unwrap_or_else(|e| fail(&format!("cannot listen on {listen}: {e}")));
-    eprintln!("rootpassd at {origin} (listening on {listen})");
+    // The address it really has: with port 0 the system chose one.
+    let bound = listener
+        .local_addr()
+        .unwrap_or_else(|e| fail(&format!("cannot listen on {listen}: {e}")));
+    if url.is_none() && port == "0" {
+        server.config.origin = format!("http://127.0.0.1:{}", bound.port());
+    }
+    eprintln!("rootpassd at {} (listening on {bound})", server.config.origin);
     eprintln!("rootpassd: holds {}", usage(&server));
     let mut logged = None;
     let (jobs, queue) = mpsc::channel::<Job>();
@@ -518,6 +540,8 @@ fn main() {
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
         let mut res = route(&mut server, &req, now, &mut random);
+        // Done with: the body of a large store is not held while the state is written, nor while the answer is counted.
+        drop((req, share));
         if res.changed
             && let Some(store) = &data
             && let Err(e) = store.save(&mut server)
@@ -538,8 +562,7 @@ fn main() {
                 usage(&server)
             );
         }
-        // The request is done with before its answer is counted. A change has a small answer, so none is lost here.
-        drop((req, share));
+        // A change has a small answer, so none is lost here.
         let mut share = Share::new(&answers);
         if !share.hold(res.body.as_ref().map_or(0, Vec::len)) {
             res = refusal(503, "busy");
@@ -638,6 +661,14 @@ mod tests {
         assert_eq!(read_line_limited(&mut &long[..]), Some(Err(431)));
         assert_eq!(read_line_limited(&mut &b"no end"[..]), Some(Err(431)));
         assert_eq!(read_line_limited(&mut &b""[..]), None);
+    }
+
+    /// [SRV-26]: a body over 8 MiB gets time as it arrives, a smaller one 120 s.
+    #[test]
+    fn a_large_body_gets_time_as_it_arrives() {
+        assert_eq!(time_for(0), REQUEST_TIMEOUT);
+        assert_eq!(time_for(MAX_BODY), REQUEST_TIMEOUT);
+        assert_eq!(time_for(2 * MAX_BODY), 2 * REQUEST_TIMEOUT);
     }
 
     /// [SRV-26]: large requests and answers share a budget, small ones pass, and one alone may be larger than it.

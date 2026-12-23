@@ -40,8 +40,11 @@ pub const MAILBOX_LIMIT: usize = rootpass::enroll::REQUEST_LIMIT;
 pub const SIGNAL_SECONDS: i64 = 60;
 /// Signals queued per receiving device ([SRV-17]).
 pub const SIGNAL_QUEUE: usize = 16;
-/// Largest request body ([SRV-11]).
+/// Largest request body, except for a store ([SRV-11]).
 pub const MAX_BODY: usize = 8 * 1024 * 1024;
+/// Largest body of a head write ([SRV-11]): what a client reads at most of a store ([LIM-1]), since a first upload and a
+/// rotation carry every record of it.
+pub const MAX_STORE_BODY: usize = 64 * 1024 * 1024;
 /// Rate limit window and the requests per window per address for sign-in endpoints ([SRV-10]). An identity is never
 /// charged for a request that proves nothing, so that whoever knows an account id cannot lock it out.
 pub const RATE_WINDOW: i64 = 60;
@@ -801,6 +804,23 @@ impl Server {
         Ok(Self::store_answer(s).with("records", records).into())
     }
 
+    /// Whether a head write of `length` bytes may be read and parsed ([SRV-26]). One that cannot fit in the identity's
+    /// quota is refused before it takes any memory: a store's JSON is under one and a half times what the quota counts.
+    /// What the server holds of the store counts too, so that a store over a quota lowered since can still be rotated
+    /// ([SRV-25]). → 413 `too_large`, 507 `quota`
+    pub fn check_store_length(&mut self, auth: &Auth, store: &str, length: usize) -> ApiResult<()> {
+        if length > MAX_STORE_BODY {
+            return Err(ApiError::new(413, "too_large"));
+        }
+        let store: StoreId = fixed::<16>(store).map_err(|_| NOT_FOUND)?;
+        let held = self.identity(auth)?.stores.get(&store).map_or(0, StoredStore::bytes);
+        let most = self.config.max_bytes.max(held);
+        if length > MAX_BODY.max(most.saturating_add(most / 2)) {
+            return Err(self.refuse(Limit::Bytes));
+        }
+        Ok(())
+    }
+
     /// `PUT /v0/stores/<store>` ([SRV-6], [SRV-7], [SRV-14]).
     pub fn put_store(&mut self, auth: &Auth, store: &str, body: &Value) -> ApiResult<Value> {
         let store_id: StoreId = fixed::<16>(store).map_err(|_| NOT_FOUND)?;
@@ -845,7 +865,7 @@ impl Server {
             .filter(|(k, _)| **k != store_id)
             .map(|(_, s)| s.bytes())
             .sum();
-        let (mut epochs, old_records) = match id.stores.get(&store_id) {
+        let (mut epochs, mut old_records) = match id.stores.get(&store_id) {
             Some(stored) => {
                 let mut known = stored.epochs.clone();
                 for e in &epochs_sent {
@@ -865,7 +885,15 @@ impl Server {
                     }
                     Err(e) => return Err(e.into()),
                 }
-                (stored.epochs.clone(), stored.records.clone())
+                // Only what the new head keeps and the device did not send: a rotation sends all of it, and a store can
+                // be tens of MiB.
+                let kept = stored
+                    .records
+                    .iter()
+                    .filter(|(k, _)| present.contains(*k) && !sent.contains_key(*k))
+                    .map(|(k, r)| (*k, r.clone()))
+                    .collect();
+                (stored.epochs.clone(), kept)
             }
             None => {
                 if id.stores.len() >= max_stores {
@@ -915,7 +943,7 @@ impl Server {
         for item in &present {
             let r = sent
                 .remove(item)
-                .or_else(|| old_records.get(item).cloned())
+                .or_else(|| old_records.remove(item))
                 .ok_or(rootpass::Error::Incomplete)?;
             records.insert(*item, r);
         }
