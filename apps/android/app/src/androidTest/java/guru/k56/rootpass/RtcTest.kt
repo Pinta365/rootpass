@@ -20,8 +20,22 @@ import java.util.concurrent.TimeUnit
  */
 @RunWith(AndroidJUnit4::class)
 class RtcTest {
+    /**
+     * Now and then (about 1 in 500 connections) Chromium leaves the answering side's channel unable to send; rtc.html
+     * then closes the connection, and the app connects again at its next sync (#160). So does this test, once, and only
+     * for `closed`. The log has the failed operation (`rtc: … failed`).
+     */
     @Test
     fun twoWebViewsTalkOverADataChannel() {
+        try {
+            talk()
+        } catch (e: SyncError) {
+            if (e.message != "closed") throw e
+            talk()
+        }
+    }
+
+    private fun talk() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val exec = Executors.newCachedThreadPool()
         val a = Rtc.start(context)

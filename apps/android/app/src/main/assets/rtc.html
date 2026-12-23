@@ -66,12 +66,14 @@ async function handle(m) {
     } else if (op === 'accept') {
       await conns.get(cid).pc.setRemoteDescription({ type: 'answer', sdp: m.sdp });
     } else if (op === 'send') {
+      // Now and then (about 1 in 500 connections) Chromium leaves the answering side's open channel `connecting` for
+      // good: it receives, but `send` throws (#160). The catch below closes it, and the next sync connects again.
       conns.get(cid).ch.send(unb64(m.data));
     } else if (op === 'close') {
       close(cid);
     }
   } catch (e) {
-    send({ ev: 'error', cid, msg: String(e && e.name || e) });
+    send({ ev: 'error', cid, op, msg: String(e && e.name || e) });
     close(cid);
   }
 }
