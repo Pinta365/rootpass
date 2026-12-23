@@ -1,15 +1,17 @@
-# rootpass extension (Chrome and Edge)
+# rootpass extension (Chrome, Edge and Firefox)
 
 Manifest V3, plain ES modules with no npm dependencies, the core as WebAssembly. Not externally reviewed
 (internal reviews are in `docs/reviews/`).
 
 ```bash
-npm run build:wasm      # needs the wasm32-unknown-unknown target and wasm-bindgen-cli 0.2.130
+npm run build:wasm      # needs rustup and wasm-bindgen-cli 0.2.130
 npm run vendor          # copies the rootcard npm package (pinned integrity) into src/vendor/
 npm test                # the core through the binding, in Node
 node test/browser.mjs   # end to end in headless Chrome; see the variables at the top of the file and CI's extension job
+node test/browser.mjs --firefox [path]   # the same tests, and the real toolbar popup, in headless Firefox
 sh scripts/package.sh   # the extension as shipped for Load unpacked, in ../../target/extension
 sh scripts/package.sh --store   # the Chrome Web Store upload, in ../../target/extension-webstore
+sh scripts/package.sh --firefox # the Firefox package for addons.mozilla.org, in ../../target/extension-firefox
 ```
 
 To try it, download the CI artifact `rootpass-extension` (built by `scripts/package.sh`) or package it yourself, then
@@ -24,6 +26,23 @@ key, without the PEM lines). The Load unpacked package gets the key as the manif
 ID; the store upload (`--store`, CI artifact `rootpass-extension-webstore`) has no `key`, which the store refuses.
 `scripts/manifest.mjs` and the tests check that the key gives the ID. The source folder has no key, so loading it
 unpacked for development gives an ID of its own.
+
+## Firefox
+
+The pages are the same; what differs is in four places. How it is built from source for Mozilla's reviewers is in
+[FIREFOX.md](FIREFOX.md).
+
+- **Manifest:** `scripts/manifest.mjs` makes it from `manifest.json`: the add-on ID `rootpass@56k.guru`, Firefox 153 or
+  later, no `offscreen`, the passkey's host and the data consent. `manifest.json` itself is Chrome's.
+- **Background:** `src/firefox.js`, an event page that is also the keeper ([CLI-3]). It runs on only while a device is
+  unlocked or a copied secret or captured login waits to be cleared.
+- **Passkey:** Firefox refuses an extension's own origin as the relying party, so it is `passkey.rootpass.56k.guru`
+  ([DEV-7], AR-P36). **That name must never get a DNS record.** On Linux, Firefox offers security keys only.
+- **Data consent** ([CLI-16]): `src/platform.js` asks and checks. A new request that leaves the device calls
+  `checkConsent`, and the click that leads to it calls `askFirefox` before any `await`.
+
+To try a build, open `about:debugging#/runtime/this-firefox`, *Load Temporary Add-on*, and pick its `manifest.json`.
+It is gone when Firefox closes. Firefox for Android is not supported: the Android app fills there.
 
 ## The vault window
 

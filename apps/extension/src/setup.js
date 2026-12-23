@@ -2,7 +2,8 @@ import { loadCore, random } from './core.js';
 import { ERROR, openVault } from './ui.js';
 import { signIn } from './rootcard-client.js';
 import { setUpDevice } from './device.js';
-import { PRF_HELP } from './prf.js';
+import { HOST_HELP, PRF_HELP } from './prf.js';
+import { askFirefox, browserLabel, checkConsent } from './platform.js';
 import * as db from './db.js';
 import { b64, unb64 } from './device.js';
 import { SyncError, claimServer, server } from './sync.js';
@@ -53,11 +54,7 @@ $('signin').elements.file.addEventListener('change', arrange); // a chosen expor
 arrange();
 
 // A name the user recognizes in the device list ("Chrome on Windows"), where the browser tells it.
-{
-  const ua = navigator.userAgentData;
-  const brand = ua?.brands?.map((b) => b.brand).find((b) => /^(Google Chrome|Microsoft Edge|Chromium|Brave|Opera)$/.test(b));
-  if (brand) $('signin').label.value = `${brand.replace(/^(Google|Microsoft) /, '')}${ua.platform ? ` on ${ua.platform}` : ''}`;
-}
+$('signin').label.value = await browserLabel() ?? $('signin').label.value;
 
 // A browser that holds a store is set up: this page never replaces it. One without a store may hold what an earlier,
 // unfinished setup left (a device without a store, a sync server, a kit auth key): a new attempt forgets that first.
@@ -370,7 +367,7 @@ async function setUpWithPassword(core, form, f) {
     });
   } catch (e) {
     const code = e.code ?? e.message;
-    status(code === 'prf_unsupported' ? PRF_HELP : `Setup failed: ${S1_ERRORS[code] ?? (code === 'not_found' ? 'The server does not know that account id.' : code)}`);
+    status(code === 'prf_unsupported' ? PRF_HELP : code === 'passkey_host' ? HOST_HELP : `Setup failed: ${S1_ERRORS[code] ?? (code === 'not_found' ? 'The server does not know that account id.' : code)}`);
   } finally {
     r?.fill(0);
   }
@@ -379,10 +376,15 @@ async function setUpWithPassword(core, form, f) {
 $('signin').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const f = new FormData(ev.target);
+  // The sync server is used unless the store stays here or comes back from an export file.
+  const sends = f.get('mode') === 'new' ? f.get('where') === 'sync' : !(f.get('mode') === 'recover' && f.get('file')?.size > 0);
+  const kinds = [...(f.get('s1') === 'rootcard' ? ['signin'] : []), ...(sends ? ['sync'] : [])];
+  await askFirefox({ passkey: true, kinds });
   const core = await loadCore();
   let session;
   let r;
   try {
+    for (const kind of kinds) await checkConsent(kind); // before a passkey is made that would be left unused
     await startOver();
   } catch (e) {
     status(`Setup failed: ${e.message}`);
@@ -466,7 +468,7 @@ $('signin').addEventListener('submit', async (ev) => {
     const kit = core.kitGenerate(random);
     showKit(core, { account: session.account, kit, kitBox: core.kitBox(kit, r, session.account), device, label: meta.label, check: true, sync });
   } catch (e) {
-    status(e.message === 'prf_unsupported' ? PRF_HELP : `Setup failed: ${S1_ERRORS[e.code] ?? (e.message || e.code)}`);
+    status(e.message === 'prf_unsupported' ? PRF_HELP : e.message === 'passkey_host' ? HOST_HELP : `Setup failed: ${S1_ERRORS[e.code] ?? (e.message || e.code)}`);
   } finally {
     r?.fill(0);
     await session?.close().catch(() => {});

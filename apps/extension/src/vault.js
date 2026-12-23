@@ -8,6 +8,8 @@ import { KEEP_OLD_DAYS, equal, nextStep, storesStep } from './change.js';
 import { compareLogs, fetchLog, signIn } from './rootcard-client.js';
 import { REASONS, REENTRY_DAYS, passwordReason } from './instance.js';
 import { S1_ERRORS, isPassword, kitSheet, secretName, typedR } from './s1.js';
+import { HOST_HELP } from './prf.js';
+import { FIREFOX, NO_CONSENT, askFirefox, checkConsent } from './platform.js';
 import { generatePassword } from './generator.js';
 import { ASKS, IDLE_MS, answer, ownPage } from './answer.js';
 import { CLIPBOARD_MS } from './clipboard.js';
@@ -551,9 +553,11 @@ $('filter').addEventListener('change', render);
 $('breach-note').textContent = BREACH_NOTE;
 $('breach-check').addEventListener('click', async () => {
   const button = $('breach-check');
+  const allowed = askFirefox({ kinds: ['breach'] });
   button.disabled = true;
   $('breach-state').textContent = 'Checking…';
   try {
+    await allowed;
     const found = await checkBreaches(core, items);
     if (!store) return; // locked meanwhile
     breaches = new Map([...found].map(([id, n]) => [id, { n, pw: items.get(id)?.fields?.password }]));
@@ -562,7 +566,7 @@ $('breach-check').addEventListener('click', async () => {
       `${new Date().toLocaleTimeString()}: ${hit === 0 ? 'none found in known breaches' : `${hit} found in breaches, change ${hit === 1 ? 'it' : 'them'}`}.`;
     render();
   } catch (e) {
-    $('breach-state').textContent = `The check failed (${e.code ?? e.message}); nothing was marked. Try again later.`;
+    $('breach-state').textContent = `The check failed (${S1_ERRORS[e.code] ?? e.code ?? e.message}); nothing was marked. Try again later.`;
   } finally {
     button.disabled = false;
   }
@@ -1824,11 +1828,13 @@ $('unlock').addEventListener('submit', async (ev) => {
   if (unlocking) return;
   unlocking = true;
   const gen = locks;
+  const allowed = askFirefox({ passkey: true });
   // [CLI-3]: a lock meanwhile (the screen locked) stops the unlock instead of being lost.
   const stillHere = () => { if (locks !== gen) throw new Error('locked_meanwhile'); };
   let opened;
   let shown = false;
   try {
+    await allowed;
     core = await loadCore();
     status('Unlocking…');
     const { account } = (await db.get('meta', 'device')) ?? {};
@@ -1981,7 +1987,9 @@ $('unlock').addEventListener('submit', async (ev) => {
     status(e.message === 'not_set_up'
       ? 'Rootpass is not set up in this browser yet, or its setup was not finished. Choose Set up in the toolbar button.'
       : e.message === 'locked_meanwhile'
-      ? 'The screen locked during the unlock. Unlock again.'
+      ? 'Rootpass was locked during the unlock (the screen locked, or the computer was not used). Unlock again.'
+      : e.message === 'passkey_host'
+      ? HOST_HELP
       : e.message === 'seed_missing_here'
       ? 'Your rootcard identity no longer holds the Rootpass key (a new rootcard instance). Unlock on a device that is not in strict mode to write it back.'
       : e.message === 'strict_new'
@@ -2436,6 +2444,17 @@ function stopDirect() {
   links.clear();
 }
 
+// [CLI-16]: a request checks the consent itself, but an open link to another device would go on without it.
+if (FIREFOX) {
+  chrome.permissions.onRemoved.addListener(async () => {
+    if (!net) return;
+    await checkConsent('sync').catch(() => {
+      stopDirect();
+      syncState(NO_CONSENT);
+    });
+  });
+}
+
 /**
  * Sync with one peer over an open link, store by store: as with a server, and on a fork let the peer merge onto ours
  * ([PER-2]). A store the peer holds and this device does not is offered to the user ([CLI-15] 5).
@@ -2733,7 +2752,7 @@ async function runSync() {
       // A core error in the middle of a sync can leave the open store unusable: open the saved copy again.
       await reopenStore(e, sid);
     } else {
-      syncState(`failed: ${e.code === 'not_allowed' ? S1_ERRORS.not_allowed : e.code ?? e.message}`);
+      syncState(`failed: ${['not_allowed', 'no_consent'].includes(e.code) ? S1_ERRORS[e.code] : e.code ?? e.message}`);
     }
   } finally {
     done();
@@ -2873,6 +2892,7 @@ async function forgetAt(s, password, key = serverKey ?? device) {
 $('connect').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const f = ev.target.elements;
+  await askFirefox({ kinds: ['sync'] });
   try {
     const reg = server(f.url.value.trim());
     syncState('connecting…');
@@ -3036,7 +3056,10 @@ const MOVE_ERRORS = {
   not_held: 'the old server holds a store this browser does not have yet; add it first, or move without deleting',
   bad_url: 'the address must be https (or http on this computer)',
 };
-$('sync-now').addEventListener('click', () => runSync());
+$('sync-now').addEventListener('click', async () => {
+  await askFirefox({ kinds: ['sync'] });
+  await runSync();
+});
 
 // Approving a new device ([ENR-3], [ENR-4]): fetch its request from the mailbox of the code the user typed, show the
 // label, and on approval add the device to the open store and sync.
@@ -3384,8 +3407,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (!ownPage(sender) || sender.tab) return false;
   if (msg?.to === 'all' && msg.kind === 'lock' && (store || unlocking)) {
     if (store) {
-      lock('locked with the screen');
-      status('Locked with the screen.');
+      // Firefox does not report the screen lock, only that the computer was not used (firefox.js).
+      const why = msg.why === 'away' ? 'while the computer was not used' : 'with the screen';
+      lock(`locked ${why}`);
+      status(`Locked ${why}.`);
     } else {
       locks++; // the unlock sees it and stops
     }

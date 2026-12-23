@@ -192,7 +192,9 @@ export function fillCode(expectedOrigin, code) {
     .filter((el) => ['text', 'tel', 'number'].includes(el.type));
   const named = (el) => /one.?time|otp|totp|2fa|mfa|two.?factor|verification|auth.?code|security.?code/i
     .test(`${el.name} ${el.id} ${el.getAttribute('aria-label') ?? ''} ${el.placeholder ?? ''}`);
-  const single = inputs.find((el) => el.autocomplete === 'one-time-code' && el.maxLength !== 1)
+  // The attribute, not `el.autocomplete`: Firefox gives '' there for a token it does not know, as it does this one.
+  const marked = (el) => (el.getAttribute('autocomplete') ?? '').toLowerCase().split(/\s+/).includes('one-time-code');
+  const single = inputs.find((el) => marked(el) && el.maxLength !== 1)
     ?? inputs.find((el) => named(el) && el.maxLength !== 1);
   if (single) {
     set(single, code);

@@ -10,23 +10,29 @@ code); the first real release of each must be a higher version.
    `apps/android/app/build.gradle.kts`, update `Cargo.lock`, refresh the Public Suffix List
    (`scripts/update-psl.py`, [ITM-4]) and review its diff, run `scripts/licenses.py` if a dependency
    was added or removed, record changes, run every command
-   in AGENTS.md, and commit.
+   in AGENTS.md, and commit. Raise the Firefox versions (with their SHA-256) in `ci.yml` to the newest release and ESR.
+   For a **pre-release** such as `v0.7.0-rc.1` everything gets that version except `apps/extension/manifest.json`:
+   browsers take only numbers, and a store takes each number once, so it gets the last released version with the
+   candidate's number after it (`0.6.3.1`) in `version`, and `0.7.0-rc.1` in `version_name`.
 2. **Tag (owner):** push the tag `vX.Y.Z` from the remote crossbox. The tag must equal the workspace version.
 3. **GitHub release (CI):** `.github/workflows/github-release.yml` runs on the same tag. It waits for CI of the tagged
    commit, then creates or updates the release: the notes come from `docs/releases/vX.Y.Z.md` (the agent writes them
    in step 1), and the files are the packaged extension (`rootpass-extension-X.Y.Z.zip` for Load unpacked, with the
    Web Store key; `rootpass-extension-webstore-X.Y.Z.zip` to upload to the Chrome Web Store, without a key, [CLI-12]),
+   the Firefox add-on (`rootpass-firefox-X.Y.Z.zip`, to upload to addons.mozilla.org, which signs it) and the source its
+   reviewers build it from (`rootpass-source-X.Y.Z.zip`),
    the signed APK and AAB, and `SHA256SUMS`. The highest version
    without a suffix is marked as the latest release; a tag with one, such as `v1.0.0-rc.1`, as a pre-release. For an
    existing tag, run the workflow by hand with the tag as input.
 4. **Publish (CI):** `.github/workflows/release.yml` verifies (fmt, clippy, tests, tag = version, `cargo publish
-   --dry-run`) and then publishes in the `release` environment with crates.io and npm trusted publishing.
+   --dry-run`) and then publishes in the `release` environment with crates.io and npm trusted publishing. A tag with a
+   suffix is only verified: a pre-release consists of the files on GitHub, and no package is published.
 
 Published crates: `rootpass` and `rootpass-server` (with the binary `rootpassd`), in that order. The crate
 `rootpassd` only reserves the name. `rootpass-wasm`
 and `rootpass-ffi` are not published (`publish = false`).
 
-5. **Stores (owner):** upload the Web Store zip and the AAB. The texts, privacy answers and images are in
+5. **Stores (owner):** upload the Web Store zip, the Firefox zip with the source zip, and the AAB. The texts, privacy answers and images are in
    [store/README.md](store/README.md).
 
 ## Setup

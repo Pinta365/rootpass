@@ -1,7 +1,8 @@
 // The toolbar popup. It holds no store: the unlocked vault page, or the keeper after it closes, answers which logins
 // match the current tab, and a fill runs only when the user picks one here ([CLI-5], [CLI-10], [TOT-2]), through activeTab in the tab's top frame or a frame of its origin.
 import { loadCore } from './core.js';
-import { all, get } from './db.js';
+import { isSetUp } from './db.js';
+import { isPrivate } from './platform.js';
 import { ERROR, openVault } from './ui.js';
 import { capturePage, fillCode, fillFields, fillPage, originOf } from './autofill.js';
 
@@ -10,7 +11,10 @@ const status = document.getElementById('status');
 new MutationObserver(() => status.classList.toggle('error', ERROR.test(status.textContent))).observe(status, { childList: true });
 const list = document.getElementById('matches');
 const others = document.getElementById('others');
-const openPage = (page) => chrome.tabs.create({ url: chrome.runtime.getURL(`src/${page}`) });
+const openPage = (page) => {
+  const url = chrome.runtime.getURL(`src/${page}`);
+  return isPrivate() ? chrome.windows.create({ url, incognito: false }) : chrome.tabs.create({ url });
+};
 
 const ask = (msg) => chrome.runtime.sendMessage(msg).catch(() => undefined);
 
@@ -24,9 +28,7 @@ function addButton(text, onClick, cls) {
 
 try {
   await loadCore();
-  const device = await get('meta', 'device');
-  // Set up means a device and a store: a setup left before its kit was confirmed is started again ([KIT-2]).
-  if (!device || (await all('heads')).length === 0) {
+  if (!(isPrivate() ? await ask({ to: 'background', kind: 'is-set-up' }) : await isSetUp())) {
     status.textContent = 'Not set up yet.';
     addButton('Set up', () => openPage('setup.html'), 'primary');
   } else {

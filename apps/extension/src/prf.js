@@ -1,14 +1,22 @@
 // The device half D from a passkey with the WebAuthn PRF extension ([DEV-2]). Phase 1 verifies that this works from
-// an extension page in Chrome and Edge (src/prf-check.html); [DEV-3] is the fallback.
+// an extension page (src/prf-check.html); [DEV-3] is the fallback.
+import { FIREFOX, PASSKEY_HOST, checkPasskeyHost } from './platform.js';
 
 /**
  * What the user can do when the passkey they chose gives no PRF output (`prf_unsupported`). Shown by setup and unlock.
  */
-export const PRF_HELP = 'The passkey you chose cannot give Rootpass a device key (it lacks the WebAuthn PRF extension). ' +
+export const PRF_HELP = FIREFOX ? 'The passkey you chose cannot give Rootpass a device key (it lacks the WebAuthn PRF ' +
+  'extension). Try again and pick one of these: a security key such as a YubiKey 5 with a PIN (on Linux the only choice), ' +
+  'Windows Hello on Windows 11 with the February 2026 update or later, or iCloud Keychain on macOS 15 or later. If another ' +
+  'password manager answered instead, choose to use a device or security key in its dialog.' : 'The passkey you chose cannot give Rootpass a device key (it lacks the WebAuthn PRF extension). ' +
   'Try again and pick one of these: Windows Hello on this computer ("This Windows device", Windows 11 with the ' +
   'February 2026 update or later), a security key such as a YubiKey 5, or a phone with Google Password Manager or ' +
   'iCloud Keychain ("Use a phone or tablet"). Passkeys saved in the browser\'s own profile or in Microsoft Password ' +
   'Manager do not work.';
+
+/** The message when the host permission that the passkey needs in Firefox is off ([DEV-7]). */
+export const HOST_HELP = `Rootpass needs its permission for ${PASSKEY_HOST} to use this device's passkey; no website is there. ` +
+  'Try again and choose Allow, or turn it on under Add-ons, Rootpass, Permissions and data.';
 
 /** What to remember about where a passkey lives, so that later requests go straight to it. */
 function transportsOf(cred, listed = []) {
@@ -35,9 +43,10 @@ const prfOutput = (cred) => {
  * `prf.enabled` is not trusted either way: Windows Hello can report false at creation yet evaluate the PRF afterwards.
  */
 export async function createDeviceCredential(accountLabel, input) {
+  await checkPasskeyHost();
   const cred = await navigator.credentials.create({
     publicKey: {
-      rp: { name: 'Rootpass' },
+      rp: { name: 'Rootpass', ...(FIREFOX ? { id: PASSKEY_HOST } : {}) },
       user: { id: crypto.getRandomValues(new Uint8Array(16)), name: accountLabel, displayName: accountLabel },
       challenge: crypto.getRandomValues(new Uint8Array(32)),
       pubKeyCredParams: [{ type: 'public-key', alg: -8 }, { type: 'public-key', alg: -7 }],
@@ -58,8 +67,10 @@ export async function createDeviceCredential(accountLabel, input) {
  */
 export async function deviceHalf({ id, transports }, input) {
   const local = transports?.length === 1 && transports[0] === 'internal';
+  await checkPasskeyHost();
   const assertion = await navigator.credentials.get({
     publicKey: {
+      ...(FIREFOX ? { rpId: PASSKEY_HOST } : {}),
       challenge: crypto.getRandomValues(new Uint8Array(32)),
       allowCredentials: [{ type: 'public-key', id, ...(transports ? { transports } : {}) }],
       ...(local ? { hints: ['client-device'] } : {}),

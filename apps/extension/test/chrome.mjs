@@ -55,6 +55,50 @@ export function launch() {
       hasUserVerification: true, isUserVerified: true, hasPrf: true, automaticPresenceSimulation: true,
     },
   }, s));
+  // What test/browser.mjs needs beyond pages, in the same words as test/firefox.mjs.
+  const loadExtension = async (path) => `chrome-extension://${(await send('Extensions.loadUnpacked', { path })).id}`;
+  const navigate = (s, url) => send('Page.navigate', { url }, s);
+  const front = (s) => send('Page.bringToFront', {}, s);
+  const downloadTo = (downloadPath) => send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath });
+  const setFile = async (s, selector, file) => {
+    const { root } = await send('DOM.getDocument', {}, s);
+    const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector }, s);
+    await send('DOM.setFileInputFiles', { nodeId, files: [file] }, s);
+  };
+  /** A context of the extension that is no tab: the service worker. */
+  const background = async () => {
+    const sw = (await send('Target.getTargets')).targetInfos.find((t) => t.type === 'service_worker' && t.url.startsWith('chrome-extension://'));
+    return (await send('Target.attachToTarget', { targetId: sw.targetId, flatten: true })).sessionId;
+  };
+  /** The screen lock, as the service worker passes it on (background.js); its sender has no origin. */
+  const lockScreen = async () => evaluate(await background(), "chrome.runtime.sendMessage({ to: 'all', kind: 'lock' }).catch(() => {}); 0");
+  /** The clipboard's text, read in the page `s`. Reading needs focus, which comes a moment after bringToFront. */
+  const clipboard = async (s) => {
+    const origin = await evaluate(s, 'location.origin');
+    await send('Browser.grantPermissions', { origin, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
+    await front(s);
+    const read = await waitFor(s, "navigator.clipboard.readText().then((t) => ({ t }), () => false)", 5000);
+    return read ? read.t : `unreadable: ${await evaluate(s, "navigator.clipboard.readText().then(() => '', (e) => e.message)")}`;
+  };
+  /** The frames of `s`, the page first. A sandboxed frame can be in a process, and so a target, of its own. */
+  const frames = async (s) => {
+    const { frameTree } = await send('Page.getFrameTree', {}, s);
+    const out = [];
+    const walk = (t, depth) => { out.push({ id: t.frame.id, url: t.frame.url, depth }); (t.childFrames ?? []).forEach((c) => walk(c, depth + 1)); };
+    walk(frameTree, 0);
+    for (const t of (await send('Target.getTargets')).targetInfos) {
+      if (t.type !== 'iframe' || t.parentFrameId !== frameTree.frame.id || out.some((f) => f.id === t.targetId)) continue;
+      out.push({ id: t.targetId, url: t.url, depth: 1, session: (await send('Target.attachToTarget', { targetId: t.targetId, flatten: true })).sessionId });
+    }
+    return out;
+  };
+  /** Evaluate in an isolated world of a frame, as chrome.scripting does. */
+  const runIn = async (s, frame, expression) => {
+    const session = frame.session ?? s;
+    const { executionContextId } = await send('Page.createIsolatedWorld', { frameId: frame.id }, session);
+    return (await send('Runtime.evaluate', { expression, contextId: executionContextId, returnByValue: true }, session)).result.value;
+  };
+  const closePage = async (s) => send('Target.closeTarget', { targetId: (await send('Target.getTargetInfo', {}, s)).targetInfo.targetId });
   const close = async () => {
     const exited = new Promise((r) => chrome.once('exit', r));
     chrome.kill();
@@ -66,5 +110,8 @@ export function launch() {
       console.log(`note - temporary profile not removed: ${e.code}`);
     }
   };
-  return { send, evaluate, page, waitFor, authenticator, close };
+  return {
+    send, evaluate, page, waitFor, authenticator, close, loadExtension, navigate, front, downloadTo, setFile, background, clipboard, frames,
+    runIn, closePage, lockScreen,
+  };
 }

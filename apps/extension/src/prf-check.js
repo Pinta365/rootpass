@@ -1,12 +1,15 @@
+import { askFirefox } from './platform.js';
 import { createDeviceCredential, deviceHalf } from './prf.js';
 
 const out = document.getElementById('out');
 const log = (line) => { out.textContent += `${line}\n`; };
 
 document.getElementById('run').addEventListener('click', async () => {
+  const asked = askFirefox({ passkey: true });
   out.textContent = '';
   log(`User agent: ${navigator.userAgent}`);
   try {
+    await asked;
     const input = crypto.getRandomValues(new Uint8Array(32));
     const cred = await createDeviceCredential('Rootpass PRF check', input);
     log(`Passkey created, transports: ${cred.transports?.join(', ') ?? 'not reported'}`);
