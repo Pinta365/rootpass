@@ -43,6 +43,7 @@ export const FIREFOX_ID = 'rootpass@56k.guru';
 export function firefoxManifest(source, dev = false) {
   const m = structuredClone(source);
   delete m.minimum_chrome_version;
+  delete m.version_name; // Chrome only: the name of a pre-release (docs/RELEASING.md)
   // Firefox has event pages instead of a service worker, and no offscreen documents: the keeper runs in that page.
   m.background = { scripts: ['src/firefox.js'], type: 'module' };
   m.permissions = m.permissions.filter((p) => p !== 'offscreen');

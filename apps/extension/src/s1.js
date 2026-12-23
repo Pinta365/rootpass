@@ -2,6 +2,7 @@
 // decides it from the account id through the core and applies only that source's rules.
 import { unb64 } from './device.js';
 import { NO_CONSENT } from './platform.js';
+import { HOST_HELP } from './prf.js';
 
 /** Whether `account` is a password identity ([S1-2]). */
 export const isPassword = (core, account) => core.accountSource(account) === 'password';
@@ -31,7 +32,8 @@ export const KIT_NOTE = 'This kit and your master password together open everyth
 /** Messages for the codes a password identity adds. */
 export const S1_ERRORS = {
   wrong_password: 'That is not the master password.',
-  no_consent: NO_CONSENT, // Firefox only
+  no_consent: NO_CONSENT, // Firefox only, as the next
+  passkey_host: HOST_HELP,
   weak_password: 'The master password needs at least 12 characters.',
   // [SRV-20]: the operator can turn off either kind.
   not_allowed: 'This sync server does not accept this kind of identity: its operator has turned off either master passwords or rootcard.',

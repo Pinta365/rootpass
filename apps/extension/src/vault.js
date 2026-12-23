@@ -9,7 +9,7 @@ import { compareLogs, fetchLog, signIn } from './rootcard-client.js';
 import { REASONS, REENTRY_DAYS, passwordReason } from './instance.js';
 import { S1_ERRORS, isPassword, kitSheet, secretName, typedR } from './s1.js';
 import { HOST_HELP } from './prf.js';
-import { askFirefox } from './platform.js';
+import { FIREFOX, NO_CONSENT, askFirefox, checkConsent } from './platform.js';
 import { generatePassword } from './generator.js';
 import { ASKS, IDLE_MS, answer, ownPage } from './answer.js';
 import { CLIPBOARD_MS } from './clipboard.js';
@@ -1987,7 +1987,7 @@ $('unlock').addEventListener('submit', async (ev) => {
     status(e.message === 'not_set_up'
       ? 'Rootpass is not set up in this browser yet, or its setup was not finished. Choose Set up in the toolbar button.'
       : e.message === 'locked_meanwhile'
-      ? 'The screen locked during the unlock. Unlock again.'
+      ? 'Rootpass was locked during the unlock (the screen locked, or the computer was not used). Unlock again.'
       : e.message === 'passkey_host'
       ? HOST_HELP
       : e.message === 'seed_missing_here'
@@ -2442,6 +2442,17 @@ function stopDirect() {
   net = undefined;
   for (const l of links.values()) l.close();
   links.clear();
+}
+
+// [CLI-16]: a request checks the consent itself, but an open link to another device would go on without it.
+if (FIREFOX) {
+  chrome.permissions.onRemoved.addListener(async () => {
+    if (!net) return;
+    await checkConsent('sync').catch(() => {
+      stopDirect();
+      syncState(NO_CONSENT);
+    });
+  });
 }
 
 /**

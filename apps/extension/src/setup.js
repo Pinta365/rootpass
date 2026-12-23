@@ -3,7 +3,7 @@ import { ERROR, openVault } from './ui.js';
 import { signIn } from './rootcard-client.js';
 import { setUpDevice } from './device.js';
 import { HOST_HELP, PRF_HELP } from './prf.js';
-import { askFirefox, browserLabel } from './platform.js';
+import { askFirefox, browserLabel, checkConsent } from './platform.js';
 import * as db from './db.js';
 import { b64, unb64 } from './device.js';
 import { SyncError, claimServer, server } from './sync.js';
@@ -378,11 +378,13 @@ $('signin').addEventListener('submit', async (ev) => {
   const f = new FormData(ev.target);
   // The sync server is used unless the store stays here or comes back from an export file.
   const sends = f.get('mode') === 'new' ? f.get('where') === 'sync' : !(f.get('mode') === 'recover' && f.get('file')?.size > 0);
-  await askFirefox({ passkey: true, kinds: [...(f.get('s1') === 'rootcard' ? ['signin'] : []), ...(sends ? ['sync'] : [])] });
+  const kinds = [...(f.get('s1') === 'rootcard' ? ['signin'] : []), ...(sends ? ['sync'] : [])];
+  await askFirefox({ passkey: true, kinds });
   const core = await loadCore();
   let session;
   let r;
   try {
+    for (const kind of kinds) await checkConsent(kind); // before a passkey is made that would be left unused
     await startOver();
   } catch (e) {
     status(`Setup failed: ${e.message}`);

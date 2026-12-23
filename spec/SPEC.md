@@ -334,14 +334,14 @@ auth_seed   = HKDF(R ‖ D, "", frame("rootpass/device/auth/v1", ctx))     Ed255
 If `auth_seed` is unusable (rootcard [CRY-9]), the device draws a new device id and derives again, before it is
 enrolled.
 
+- **[DEV-6]** The device's public keys are `box` (`x25519:`) and `auth` (`ed25519:`). Neither can be computed from `R`
+  alone or from `D` alone. `auth` is registered at the server ([SRV-4]). `box` is **confidential**: it appears only
+  inside encrypted bodies ([HED-6]) and encrypted enrollment requests ([ENR-3]), never in the clear ([HED-12]).
 - **[DEV-7]** **The passkey's relying party.** In Chrome and Edge it is the extension's own origin. Firefox lets an
   extension use only a domain it has host permission for, so there it is `passkey.rootpass.56k.guru`, a name of
   rootpass's own that has no DNS record and serves no page, now or later: a page there could ask for the passkey. The
   extension requests host permission for that name and no other. The name never changes, since the passkeys are bound to
   it; if Firefox comes to accept an extension's own origin, new devices MAY use that and existing ones keep this name.
-- **[DEV-6]** The device's public keys are `box` (`x25519:`) and `auth` (`ed25519:`). Neither can be computed from `R`
-  alone or from `D` alone. `auth` is registered at the server ([SRV-4]). `box` is **confidential**: it appears only
-  inside encrypted bodies ([HED-6]) and encrypted enrollment requests ([ENR-3]), never in the clear ([HED-12]).
 
 ---
 
@@ -1078,10 +1078,6 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   key) is another extension: it cannot use the passkey or the storage of the first and is enrolled as a new device.
   In Firefox the ID is `rootpass@56k.guru`, set in the manifest and signed by addons.mozilla.org; the storage belongs to
   the browser profile and is deleted when the extension is removed.
-- **[CLI-16]** **Data consent (Firefox).** The Firefox extension declares that it requires no data collection, and as
-  optional what a store can hold (authentication, personally identifying and financial data), although a store leaves
-  the device only encrypted. It asks for that consent when the user turns on sync, signs in with rootcard or starts the
-  breach check ([BRE-1]), and checks it before every request that leaves the device: without it nothing is sent.
 - **[CLI-13]** **Sync settings.** Every client offers the same choice, in these words or their translation, and
   nothing else decides whether or where a device syncs:
   1. **Only on this device**, or **Sync** with the address of one sync server. The user gives the address: a client
@@ -1193,6 +1189,11 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
 
   *Rationale:* stores separate items (personal, work) and are what will be shared later (#31); a device that showed
   or filled from only one of them would hide the others' items without saying so.
+- **[CLI-16]** **Data consent (Firefox).** The Firefox extension declares that it requires no data collection, and as
+  optional what a store can hold (authentication, personally identifying and financial data), although a store leaves
+  the device only encrypted. It asks for that consent when the user turns on sync, signs in with rootcard or starts the
+  breach check ([BRE-1]), checks it before every request that leaves the
+  device, and closes the links to other devices ([PER-1]) when it is taken back: without it nothing is sent.
 
 ### 13.1 One-time codes
 

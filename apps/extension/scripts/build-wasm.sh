@@ -8,7 +8,8 @@ set -eu
 RUST=1.97.0
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 rustup toolchain install "$RUST" --profile minimal --target wasm32-unknown-unknown --no-self-update >/dev/null
-RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$root=/rootpass" \
+# Separated by 0x1f, so that a path may hold a space.
+CARGO_ENCODED_RUSTFLAGS="$(printf '%s\037%s' "--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo" "--remap-path-prefix=$root=/rootpass")" \
   rustup run "$RUST" cargo build --locked --manifest-path "$root/Cargo.toml" -p rootpass-wasm \
   --target wasm32-unknown-unknown --release --target-dir "$root/target/wasm"
 wasm-bindgen --target web --out-dir "$root/apps/extension/src/wasm" --no-typescript \

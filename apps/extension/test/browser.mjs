@@ -213,9 +213,10 @@ try {
     // [CLI-16]: nothing leaves without the consent, and the real prompt, answered with Allow, gives it.
     const choose = (where) => set(vault, `document.getElementById('status').textContent = ''; const f = document.getElementById('signin');
       f.querySelector('input[value=${where}]').click(); f.master.value = f.confirm.value = 'correct horse battery staple'; f.server.value = 'http://127.0.0.1:9';`);
-    const answer = (button) => a.inBrowser(`for (let i = 0; i < 100; i++) {
-      const n = win.document.getElementById('addon-webext-permissions-notification');
-      if (n && win.PopupNotifications.isPanelOpen) { await new Promise((r) => win.setTimeout(r, 600));
+    const answer = (button, url = '') => a.inBrowser(`const w = [...Services.wm.getEnumerator('navigator:browser')].find((x) => x.gBrowser.currentURI.spec.includes(${JSON.stringify(url)}));
+      for (let i = 0; i < 100; i++) {
+      const n = w.document.getElementById('addon-webext-permissions-notification');
+      if (n && w.PopupNotifications.isPanelOpen) { await new Promise((r) => win.setTimeout(r, 600));
         n.querySelector('.popup-notification-${button}-button').click(); return true; }
       await new Promise((r) => win.setTimeout(r, 100)); } return false;`);
     const trySync = async (button) => {
@@ -278,6 +279,17 @@ try {
     const windows = () => a.inBrowser("return [...Services.wm.getEnumerator('navigator:browser')].map((w) => [w.gBrowser.currentURI.spec, w.document.documentElement.hasAttribute('privatebrowsingmode')].join(' '));");
     const opened = await windows();
     check('Save login in the popup opens the vault window', opened.length === 2 && opened.some((w) => w.includes('/src/vault.html')), opened.join(', '));
+
+    // [CLI-16]: the vault's own window, which has no toolbar, shows the consent prompt too.
+    const vaultWindow = await a.find('/src/vault.html');
+    await a.evaluate(vaultWindow, "document.getElementById('unlock').requestSubmit()");
+    await a.waitFor(vaultWindow, "!document.getElementById('open').hidden && 'open'");
+    await a.evaluate(vaultWindow, "document.getElementById('breach-bar').hidden = false; document.getElementById('breach-bar').scrollIntoView()");
+    await a.click(vaultWindow, '#breach-check');
+    const inVault = await answer('secondary', '/src/vault.html');
+    const breach = await a.waitFor(vaultWindow, "/failed/.test(document.getElementById('breach-state').textContent) && document.getElementById('breach-state').textContent", 10000);
+    check('the vault window asks for the data consent, and the breach check sends nothing without it', inVault && /Firefox does not allow/.test(breach), `${inVault} ${breach}`);
+    await a.evaluate(vaultWindow, "document.getElementById('lock').click()");
 
     // [CLI-3]: away from the computer, the keeper locks and the captured login goes.
     await a.lockScreen();
@@ -632,6 +644,12 @@ try {
         const toDirect = await choose(a, tabA, 'direct');
         await relock(b, tabB);
         check('the other browser learns a switch to direct', /no longer keeps/.test(toDirect ?? '') && await mode(b, tabB) === 'direct/-/quiet', `${toDirect} ${await mode(b, tabB)}`);
+        if (firefox) { // [CLI-16]: taking the consent back closes the direct sync that is under way
+          await b.consent(false);
+          const stopped = await b.waitFor(tabB, "/does not allow Rootpass to send/.test(document.getElementById('sync-state').textContent) && 'stopped'", 10000);
+          await b.consent(true);
+          check('taking back the data consent stops direct sync', stopped === 'stopped', await text(b, tabB, 'sync-state'));
+        }
         const toCopy = await choose(b, tabB, 'copy');
         await relock(a, tabA);
         const offeredMode = `${await mode(a, tabA)}`;

@@ -130,8 +130,6 @@ jobs:
       - name: Package the extension for Load unpacked (with the store key), the Chrome Web Store (without) and Firefox
         working-directory: apps/extension
         run: sh scripts/package.sh && sh scripts/package.sh --store && sh scripts/package.sh --firefox
-      - name: Mozilla's own check of the Firefox add-on, where a warning fails too
-        run: npx --yes web-ext@10.10.0 lint --warnings-as-errors --source-dir target/extension-firefox
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rootpass-extension
@@ -154,17 +152,37 @@ jobs:
         with:
           name: extension-e2e
           path: ${{ runner.temp }}/e2e.tar.gz
-          retention-days: 1
+          retention-days: 7 # a failed Firefox job can be run again until then
+
+  # In a job of its own: web-ext brings a large npm tree, which must not run where the release files are made.
+  firefox-lint:
+    name: Mozilla's own check of the Firefox add-on, where a warning fails too
+    needs: extension
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rootpass-extension-firefox
+          path: addon
+      - run: npx --yes web-ext@10.10.0 lint --warnings-as-errors --source-dir addon
 
   firefox:
-    name: Extension in Firefox ${{ matrix.version }} (${{ matrix.part }})
+    name: Extension in Firefox ${{ matrix.firefox.version }} (${{ matrix.part }})
     needs: extension
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        version: [latest, latest-esr]
+        # The newest release and the newest of the oldest supported line; raised with a release (docs/RELEASING.md).
+        firefox:
+          - version: "162.0.2"
+            sha256: 3d49013a713e8b3d17782bfc691fc1990f8a29b95c6548b6916b9c7a15106a31
+          - version: 153.9.0esr
+            sha256: 59d3245692ab4522bac50a8fe06d55e5783f95fe0bae9416bc93b113d3d8bc99
         part: [pages, popup, password, rootcard]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -178,9 +196,15 @@ jobs:
           name: extension-e2e
           path: ${{ runner.temp }}
       - name: Firefox from Mozilla
+        env:
+          VERSION: ${{ matrix.firefox.version }}
+          SHA256: ${{ matrix.firefox.sha256 }}
         run: |
           mkdir "$RUNNER_TEMP/firefox"
-          curl -fsSL --retry 3 "https://download.mozilla.org/?product=firefox-${{ matrix.version }}-ssl&os=linux64&lang=en-US" | tar -xJ -C "$RUNNER_TEMP/firefox"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/firefox.tar.xz" \
+            "https://download-installer.cdn.mozilla.net/pub/firefox/releases/$VERSION/linux-x86_64/en-US/firefox-$VERSION.tar.xz"
+          echo "$SHA256  $RUNNER_TEMP/firefox.tar.xz" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/firefox.tar.xz" -C "$RUNNER_TEMP/firefox"
           "$RUNNER_TEMP/firefox/firefox/firefox" --version
       - name: Start the hosts and create a test identity
         run: |

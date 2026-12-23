@@ -259,6 +259,8 @@ export async function launch(binary = process.argv[3] ?? 'firefox') {
     const files = new DataTransfer(); files.items.add(new File([bytes], ${JSON.stringify(basename(file))}));
     input.files = files.files; input.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   const downloadTo = (destinationFolder) => send('browser.setDownloadBehavior', { downloadBehavior: { type: 'allowed', destinationFolder } });
+  /** The context of the page whose address contains `part`, in any window. */
+  const find = async (part) => (await send('browsingContext.getTree', { maxDepth: 0 })).contexts.find((c) => c.url.includes(part))?.context;
   const closePage = (s) => send('browsingContext.close', { context: s });
   const close = async () => {
     const exited = new Promise((r) => firefox.once('exit', r));
@@ -268,6 +270,6 @@ export async function launch(binary = process.argv[3] ?? 'firefox') {
   };
   return {
     evaluate, page, waitFor, authenticator, close, loadExtension, navigate, front, downloadTo, setFile, background, clipboard, frames,
-    runIn, closePage, lockScreen, inBrowser, openPopup, closePopup, popupOpen, consent, click,
+    runIn, closePage, lockScreen, inBrowser, openPopup, closePopup, popupOpen, consent, click, find,
   };
 }

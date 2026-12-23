@@ -2,7 +2,7 @@
   "name": "rootpass-extension",
   "private": true,
   "type": "module",
-  "description": "rootpass for Chrome and Edge (Manifest V3). Not externally reviewed.",
+  "description": "rootpass for Chrome, Edge and Firefox (Manifest V3). Not externally reviewed.",
   "license": "MIT OR Apache-2.0",
   "scripts": {
     "build:wasm": "sh scripts/build-wasm.sh",

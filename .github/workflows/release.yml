@@ -3,7 +3,7 @@
 # secrets. The publishing job runs in the `release` environment, which the owner protects.
 # Published crates: rootpass, then rootpass-server. rootpass-wasm and rootpass-ffi are internal.
 # npm: the unscoped package rootpass from packages/rootpass, also with trusted publishing; skipped until that
-# directory exists.
+# directory exists. A tag with a suffix, such as v1.0.0-rc.1, is verified but publishes no package.
 
 name: Release
 
@@ -56,6 +56,7 @@ jobs:
   crates:
     name: Publish crates
     needs: verify
+    if: "!contains(github.ref_name, '-')" # a pre-release publishes only the files of the GitHub release
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -79,6 +80,7 @@ jobs:
   npm:
     name: Publish to npm
     needs: verify
+    if: "!contains(github.ref_name, '-')" # a pre-release publishes only the files of the GitHub release
     runs-on: ubuntu-latest
     environment: release
     permissions:
