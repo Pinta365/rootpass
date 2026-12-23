@@ -3,47 +3,67 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
-use std::process::{Child, Command, Stdio};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::process::{Child, ChildStderr, Command, Stdio};
 use std::time::{Duration, Instant};
 
 const PASSWORD: &str = "ROOTPASSD_PASSWORD_ACCOUNTS";
 const ROOTCARD: &str = "ROOTPASSD_ROOTCARD_ACCOUNTS";
 
-struct Daemon(Child);
+/// A running rootpassd and the rest of its log. The log is kept open, since rootpassd cannot write to a closed one.
+struct Daemon {
+    child: Child,
+    log: BufReader<ChildStderr>,
+}
 
-impl Drop for Daemon {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+impl Daemon {
+    /// Stop it and return what it logged after it started.
+    fn stop(mut self) -> String {
+        let _ = self.child.kill();
+        let mut text = String::new();
+        self.log.read_to_string(&mut text).unwrap();
+        text
     }
 }
 
-/// Start rootpassd on a free port, in memory, and wait until it answers.
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Start rootpassd in memory, on a port the system gives it, and return the address it listens on.
 fn start() -> (Daemon, String) {
     start_with(&[])
 }
 
+/// The port comes from rootpassd's own log: one picked here and released again could be taken by another test before
+/// rootpassd binds it (#156).
 fn start_with(env: &[(&str, &str)]) -> (Daemon, String) {
-    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let child = Command::new(env!("CARGO_BIN_EXE_rootpassd"))
-        .env("ROOTPASSD_PORT", port.to_string())
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rootpassd"))
+        .env("ROOTPASSD_PORT", "0")
+        .env_remove("ROOTPASSD_LISTEN")
+        .env_remove("ROOTPASSD_URL")
         .env_remove("ROOTPASSD_DATA")
         .env_remove(PASSWORD)
         .env_remove(ROOTCARD)
         .envs(env.iter().copied())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let daemon = Daemon(child);
-    let addr = format!("127.0.0.1:{port}");
-    let started = Instant::now();
-    while TcpStream::connect(&addr).is_err() {
-        assert!(started.elapsed() < Duration::from_secs(10), "rootpassd did not start");
-        std::thread::sleep(Duration::from_millis(50));
+    let log = BufReader::new(child.stderr.take().unwrap());
+    let mut daemon = Daemon { child, log };
+    let mut text = String::new();
+    // Ends when rootpassd does, should it not start. It listens before it writes the line.
+    while daemon.log.read_line(&mut text).unwrap() > 0 {
+        if let Some((_, rest)) = text.split_once("(listening on ") {
+            let addr = rest.split(')').next().unwrap().to_string();
+            return (daemon, addr);
+        }
     }
-    (daemon, addr)
+    panic!("rootpassd did not start: {text}");
 }
 
 fn get(addr: &str) -> String {
@@ -161,22 +181,7 @@ fn bad_switches_stop_the_start() {
 /// identity.
 #[test]
 fn a_refusal_names_the_setting() {
-    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rootpassd"))
-        .env("ROOTPASSD_PORT", port.to_string())
-        .env("ROOTPASSD_MAX_IDENTITIES", "1")
-        .env_remove("ROOTPASSD_DATA")
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut log = child.stderr.take().unwrap();
-    let daemon = Daemon(child);
-    let addr = format!("127.0.0.1:{port}");
-    let started = Instant::now();
-    while TcpStream::connect(&addr).is_err() {
-        assert!(started.elapsed() < Duration::from_secs(10), "rootpassd did not start");
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    let (daemon, addr) = start_with(&[("ROOTPASSD_MAX_IDENTITIES", "1")]);
     let post = |path: &str, body: &str| {
         let mut s = TcpStream::connect(&addr).unwrap();
         s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
@@ -187,7 +192,7 @@ fn a_refusal_names_the_setting() {
         out
     };
     let mut rng = rootcard::testing::TestRandom::new(b"rootpassd-refusal");
-    let origin = format!("http://127.0.0.1:{port}");
+    let origin = format!("http://{addr}");
     let mut register = || {
         let account = rootpass::account::generate(&mut rng);
         let dev = rootpass::device::DeviceKeys::new_device(&rng.bytes::<32>(), &rng.bytes::<32>(), &account, &mut rng)
@@ -217,9 +222,7 @@ fn a_refusal_names_the_setting() {
     for (_, answer) in &refused {
         assert!(answer.starts_with("HTTP/1.1 507 "), "{answer}");
     }
-    drop(daemon);
-    let mut text = String::new();
-    log.read_to_string(&mut text).unwrap();
+    let text = daemon.stop();
     assert_eq!(text.matches("ROOTPASSD_MAX_IDENTITIES").count(), 1, "{text}");
     assert!(text.contains("holds 1 of 1 identities"), "{text}");
     assert!(

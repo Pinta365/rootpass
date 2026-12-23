@@ -3,7 +3,8 @@
 //! at a time. Settings come from the environment:
 //!
 //! - `ROOTPASSD_URL`: the server's origin as clients connect to it (default `http://127.0.0.1:<port>`) ([SRV-11])
-//! - `ROOTPASSD_PORT`: the port on 127.0.0.1 (default 8788); `ROOTPASSD_LISTEN` overrides the whole address
+//! - `ROOTPASSD_PORT`: the port on 127.0.0.1 (default 8788; `0`: any free one, named in the log at start);
+//!   `ROOTPASSD_LISTEN` overrides the whole address
 //! - `ROOTPASSD_DATA`: where the state is kept; without it the state lives in memory only. A directory (an existing one,
 //!   or a path ending in `/`) holds one file per identity, `<account id>.json`, and a change rewrites only the identity it
 //!   touched ([SRV-19]); any other path is a single state file, rewritten on every change (for small and test servers)
@@ -444,11 +445,12 @@ fn main() {
     }
     let port = std::env::var("ROOTPASSD_PORT").unwrap_or_else(|_| "8788".into());
     let listen = std::env::var("ROOTPASSD_LISTEN").unwrap_or_else(|_| format!("127.0.0.1:{port}"));
-    let origin = std::env::var("ROOTPASSD_URL").unwrap_or_else(|_| format!("http://127.0.0.1:{port}"));
+    let url = std::env::var("ROOTPASSD_URL").ok();
+    let origin = url.clone().unwrap_or_else(|| format!("http://127.0.0.1:{port}"));
     if origin.ends_with('/') || origin.matches('/').count() != 2 {
         fail("ROOTPASSD_URL must be an origin such as https://sync.example.com, without a path");
     }
-    let mut config = Config::new(origin.clone());
+    let mut config = Config::new(origin);
     if let Ok(realms) = std::env::var("ROOTPASSD_REALMS") {
         config.realms = realms.split(',').map(|r| r.trim().to_string()).collect();
     }
@@ -490,7 +492,14 @@ fn main() {
     let state = data.as_ref().map(Store::load).unwrap_or_default();
     let mut server = Server::new(config, state);
     let listener = TcpListener::bind(&listen).unwrap_or_else(|e| fail(&format!("cannot listen on {listen}: {e}")));
-    eprintln!("rootpassd at {origin} (listening on {listen})");
+    // The address it really has: with port 0 the system chose one.
+    let bound = listener
+        .local_addr()
+        .unwrap_or_else(|e| fail(&format!("cannot listen on {listen}: {e}")));
+    if url.is_none() && port == "0" {
+        server.config.origin = format!("http://127.0.0.1:{}", bound.port());
+    }
+    eprintln!("rootpassd at {} (listening on {bound})", server.config.origin);
     eprintln!("rootpassd: holds {}", usage(&server));
     let mut logged = None;
     let (jobs, queue) = mpsc::channel::<Job>();
