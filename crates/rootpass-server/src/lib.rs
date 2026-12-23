@@ -804,6 +804,23 @@ impl Server {
         Ok(Self::store_answer(s).with("records", records).into())
     }
 
+    /// Whether a head write of `length` bytes may be read and parsed ([SRV-26]). One that cannot fit in the identity's
+    /// quota is refused before it takes any memory: a store's JSON is under one and a half times what the quota counts.
+    /// What the server holds of the store counts too, so that a store over a quota lowered since can still be rotated
+    /// ([SRV-25]). → 413 `too_large`, 507 `quota`
+    pub fn check_store_length(&mut self, auth: &Auth, store: &str, length: usize) -> ApiResult<()> {
+        if length > MAX_STORE_BODY {
+            return Err(ApiError::new(413, "too_large"));
+        }
+        let store: StoreId = fixed::<16>(store).map_err(|_| NOT_FOUND)?;
+        let held = self.identity(auth)?.stores.get(&store).map_or(0, StoredStore::bytes);
+        let most = self.config.max_bytes.max(held);
+        if length > MAX_BODY.max(most.saturating_add(most / 2)) {
+            return Err(self.refuse(Limit::Bytes));
+        }
+        Ok(())
+    }
+
     /// `PUT /v0/stores/<store>` ([SRV-6], [SRV-7], [SRV-14]).
     pub fn put_store(&mut self, auth: &Auth, store: &str, body: &Value) -> ApiResult<Value> {
         let store_id: StoreId = fixed::<16>(store).map_err(|_| NOT_FOUND)?;

@@ -128,6 +128,7 @@ impl T {
             bearer: token.map(str::to_string),
             client: self.client.clone(),
             body: body.map(|b| canonical(&b)).unwrap_or_default(),
+            announced: None,
         };
         let rng = &mut self.rng;
         let res = route(&mut self.server, &req, self.now, &mut |b| rng.fill(b));
@@ -1456,6 +1457,7 @@ fn last_seen() {
             bearer: None,
             client: t.client.clone(),
             body: canonical(&body),
+            announced: None,
         };
         t.server.take_touched();
         let rng = &mut t.rng;
@@ -1607,6 +1609,13 @@ fn a_store_over_8_mib_is_uploaded_and_rotated() {
     assert!(size > rootpass_server::MAX_BODY, "{size}");
     assert_eq!(put_store(&mut t, &token, &s, &records), (200, String::new()));
 
+    // A quota lowered since does not hold up the rotation, but the same size as another store is refused by its length
+    // ([SRV-26]).
+    t.server.config.max_bytes = 1024 * 1024;
+    let other = format!("/v0/stores/{}", base64url_encode(&[9; 16]));
+    let (status, v) = t.call("PUT", &other, Some(&token), Some(put_body(&s, &records)));
+    assert_eq!((status, code(&v)), (507, "quota"));
+    assert_eq!(t.server.take_refused(), Some(Limit::Bytes));
     records = s.rotate(&[phone.id], &records, &mut t.rng).unwrap();
     s.commit(&mut t.rng).unwrap();
     assert_eq!(put_store(&mut t, &token, &s, &records), (200, String::new()));

@@ -338,13 +338,16 @@ fn read_request(
             None => refused = Some(refusal(413, "too_large")),
             Some(false) => {}
             Some(true) => {
-                // Any request that needs only a session tells whether this one has it.
+                // The session, and for a store whether the identity may hold this much. Forgetting is limited by
+                // address when it is handled, so only its session is asked for here.
+                let store = req.method == "PUT";
                 let res = ask(Request {
-                    method: "GET".into(),
-                    path: "/v0/ice".into(),
+                    method: if store { "PUT" } else { "GET" }.into(),
+                    path: if store { req.path.clone() } else { "/v0/ice".into() },
                     bearer: req.bearer.clone(),
                     client: req.client.clone(),
                     body: Vec::new(),
+                    announced: Some(length),
                 })?;
                 if res.status != 200 {
                     refused = Some(res);

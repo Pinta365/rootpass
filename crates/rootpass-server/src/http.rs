@@ -1,7 +1,7 @@
 //! The HTTP binding ([SRV-11]–[SRV-15]) as a framework-independent router: a request in, a response out.
 
 use crate::{ApiError, ApiResult, MAX_BODY, MAX_STORE_BODY, Random, Server};
-use rootcard::json::{Value, canonical, parse_limited};
+use rootcard::json::{Map, Value, canonical, parse_limited};
 
 /// An HTTP request.
 #[derive(Debug, Clone, Default)]
@@ -16,6 +16,9 @@ pub struct Request {
     pub client: String,
     /// The body.
     pub body: Vec<u8>,
+    /// Set to ask, before a large body is read, whether one of this many bytes would be: only the session and the length
+    /// are checked ([SRV-26]), and nothing is changed.
+    pub announced: Option<usize>,
 }
 
 /// The most `[`, `{` and `,` in a body ([SRV-26]). Parsed, a body of tiny values takes over 40 times its size; the
@@ -170,6 +173,15 @@ pub fn route(server: &mut Server, req: &Request, now: i64, random: Random) -> Re
             return answer(Err(if known { e } else { ApiError::new(404, "not_found") }), false);
         }
     };
+    // A store's length is checked against the identity's quota before the body is parsed ([SRV-26]).
+    if let ("PUT", ["stores", s]) = (method, parts.as_slice())
+        && let Err(e) = server.check_store_length(&auth, s, req.announced.unwrap_or(req.body.len()))
+    {
+        return answer(Err(e), false);
+    }
+    if req.announced.is_some() {
+        return answer(Ok(Map::new().into()), false);
+    }
     let (r, changes) = match (method, parts.as_slice()) {
         ("POST", ["logout"]) => (Ok(server.logout(&auth)), false),
         ("GET", ["devices"]) => (server.devices(&auth), false),

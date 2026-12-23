@@ -302,3 +302,26 @@ fn a_store_may_be_larger_than_other_bodies() {
     let out = answer(begin(&addr, "POST", "/v0/register", n, 0));
     assert!(out.starts_with("HTTP/1.1 413 ") && out.contains("too_large"), "{out}");
 }
+
+/// [SRV-26]: a store that cannot fit in the identity's quota is refused by its length, before it is read: the budget for
+/// bodies would otherwise refuse it as `busy`.
+#[test]
+fn a_store_over_the_quota_is_refused_unread() {
+    let (_daemon, addr) = start_with(&[("ROOTPASSD_MAX_MIB", "8"), ("ROOTPASSD_MAX_IN_FLIGHT_MIB", "8")]);
+    let mut rng = rootcard::testing::TestRandom::new(b"rootpassd-over-quota");
+    let (_, registered) = register(&addr, &mut rng);
+    let store = format!(
+        "/v0/stores/AAAAAAAAAAAAAAAAAAAAAA HTTP/1.1\r\nAuthorization: Bearer {}\r\nX:",
+        member(&registered, "token")
+    );
+    let n = 5 * 1024 * 1024;
+    let first = begin(&addr, "POST", "/v0/register", n, n - 1);
+    std::thread::sleep(Duration::from_millis(500));
+    let over = 13 * 1024 * 1024;
+    let out = answer(begin(&addr, "PUT", &store, over, over));
+    assert!(out.starts_with("HTTP/1.1 507 ") && out.contains("quota"), "{out}");
+    let within = 11 * 1024 * 1024;
+    let out = answer(begin(&addr, "PUT", &store, within, within));
+    assert!(out.starts_with("HTTP/1.1 503 ") && out.contains("busy"), "{out}");
+    drop(first);
+}

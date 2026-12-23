@@ -793,6 +793,9 @@ THREAT_MODEL.md AR-P2.
     for a first sign-in with a rootcard log ([SRV-3]) → 413 `too_large` elsewhere. A body with more than 500 000 of
     `[`, `{` and `,` is refused before it is parsed → 413 `too_large`. A request arrives within 120 s; a head write
     gets 15 s more for each MiB that has arrived past the first 8, and a client waits at least as long for the size it sends.
+  - A head write that cannot fit in the identity's quota of bytes ([SRV-10]) is refused by its length, before it is
+    read → 507 `quota`: one over 8 MiB that is larger than one and a half times the quota, or than one and a half
+    times what the server holds of that store if that is more. Requests are parsed and handled one at a time.
   - Signals ([SRV-17]) take at most 16 MiB and mailbox messages ([SRV-8]) at most 8 MiB in all, 256 bytes added to
     each → 429 `rate_limited`.
 
