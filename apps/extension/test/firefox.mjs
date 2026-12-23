@@ -160,7 +160,18 @@ export async function launch(binary = process.argv[3] ?? 'firefox') {
     const r = await send('script.evaluate', { expression, target, awaitPromise: true, userActivation: true });
     return r.type === 'success' ? plain(r.result) : undefined;
   };
-  const evaluate = (s, expression) => (s === POPUP ? inPopup(expression) : script({ context: s }, expression));
+  /** Where the user clicks gets the focus, which a passkey request needs; the popup or a panel can have taken it. */
+  const focused = async (s) => {
+    for (let i = 0; i < 20 && await script({ context: s }, "document.visibilityState === 'visible' && !document.hasFocus()"); i++) {
+      await inBrowser('win.focus(); Services.focus.clearFocus(win); win.gBrowser.selectedBrowser.focus();');
+      await sleep(50);
+    }
+  };
+  const evaluate = async (s, expression) => {
+    if (s === POPUP) return inPopup(expression);
+    if (/\b(click|requestSubmit)\(\)/.test(expression)) await focused(s);
+    return script({ context: s }, expression);
+  };
   const waitFor = async (s, expr, ms = 30000) => {
     for (let t = 0; t < ms; t += 250) {
       const v = await evaluate(s, expr);
