@@ -28,6 +28,7 @@ fuzz_target!(|data: &[u8]| {
             bearer: Some("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into()),
             client: "fuzz".into(),
             body: data.to_vec(),
+            announced: None,
         };
         let _ = route(&mut server, &req, 1_800_000_000, &mut random);
     }
