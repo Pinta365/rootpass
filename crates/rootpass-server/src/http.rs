@@ -1,6 +1,6 @@
 //! The HTTP binding ([SRV-11]–[SRV-15]) as a framework-independent router: a request in, a response out.
 
-use crate::{ApiError, ApiResult, MAX_BODY, Random, Server};
+use crate::{ApiError, ApiResult, MAX_BODY, MAX_STORE_BODY, Random, Server};
 use rootcard::json::{Value, canonical, parse_limited};
 
 /// An HTTP request.
@@ -33,6 +33,16 @@ pub struct Response {
     pub headers: Vec<(String, String)>,
     /// Whether the request changed durable state, so the application stores it.
     pub changed: bool,
+}
+
+/// The largest body of a request ([SRV-11]).
+pub fn body_limit(method: &str, path: &str) -> usize {
+    let path = path.split('?').next().unwrap_or("");
+    if method == "PUT" && path.starts_with("/v0/stores/") {
+        MAX_STORE_BODY
+    } else {
+        MAX_BODY
+    }
 }
 
 fn headers() -> Vec<(String, String)> {
@@ -101,13 +111,14 @@ pub fn route(server: &mut Server, req: &Request, now: i64, random: Random) -> Re
     };
     let parts: Vec<&str> = rest.split('/').collect();
     let body = || -> ApiResult<Value> {
-        if req.body.len() > MAX_BODY {
+        let limit = body_limit(&req.method, &req.path);
+        if req.body.len() > limit {
             return Err(ApiError::new(413, "too_large"));
         }
         if req.body.iter().filter(|b| matches!(b, b'[' | b'{' | b',')).count() > MAX_PARTS {
             return Err(ApiError::new(413, "too_large"));
         }
-        Ok(parse_limited(&req.body, MAX_BODY)?)
+        Ok(parse_limited(&req.body, limit)?)
     };
     let method = req.method.as_str();
     // Sign-in endpoints are rate limited per address ([SRV-10]).

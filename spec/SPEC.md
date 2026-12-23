@@ -791,7 +791,8 @@ THREAT_MODEL.md AR-P2.
     arrives. Requests and answers up to 64 KiB are not counted, and one alone may be larger than the budget.
   - A body over 64 KiB is read only for a store ([SRV-6]) and for forgetting ([SRV-9]), after checking the session, and
     for a first sign-in with a rootcard log ([SRV-3]) → 413 `too_large` elsewhere. A body with more than 500 000 of
-    `[`, `{` and `,` is refused before it is parsed → 413 `too_large`. A request arrives within 120 s.
+    `[`, `{` and `,` is refused before it is parsed → 413 `too_large`. A request arrives within 120 s; a head write
+    gets 15 s more for each MiB that has arrived past the first 8, and a client waits at least as long for the size it sends.
   - Signals ([SRV-17]) take at most 16 MiB and mailbox messages ([SRV-8]) at most 8 MiB in all, 256 bytes added to
     each → 429 `rate_limited`.
 
@@ -802,8 +803,10 @@ THREAT_MODEL.md AR-P2.
 - **[SRV-11]** The server has a base URL, `https` (a client MAY allow `http` to this machine for development, and
   follows no redirect); every endpoint is under `<base>/v0` and its origin is the `recipient` of
   rootcard proofs ([SRV-3]) and the `url` of sign-ins ([SRV-5]). Bodies are canonical JSON (rootcard [CJ-1]) of at most
-  8 MiB, checked before parsing → `too_large`. Binary values are base64url. Responses carry `Cache-Control: no-store`
-  and allow any origin (no cookies: a session is a bearer token).
+  8 MiB, and for a head write ([SRV-6]) 64 MiB, checked before parsing → `too_large`. *Rationale:* a first upload, an
+  import and a rotation ([ROT-1]) carry every record, and a store of 10 000 small items ([LIM-1]) takes 9 to 16 MiB; one
+  request keeps the write atomic, and 64 MiB is what a client reads of a store at most. Binary values are
+  base64url. Responses carry `Cache-Control: no-store` and allow any origin (no cookies: a session is a bearer token).
 - **[SRV-12]** **Sessions.** A session token is 32 random bytes, sent as `Authorization: Bearer <base64url>`. The server
   keeps only its SHA-256, binds it to the identity, the device and the rootcard instance, and ends it after 12 hours,
   when the device is removed, or at a newer instance ([SRV-4]) → `unauthorized`.
@@ -1232,6 +1235,7 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   | Enrollment code lifetime | 10 min |
   | Server challenge lifetime | 60 s |
   | Import file | 64 MiB |
+  | A request to the server ([SRV-11]) | 8 MiB, a head write 64 MiB → `too_large` |
   | A response a client reads from the server or the home | 64 MiB → `too_large` |
   | A server or home that sends nothing | 30 s, then the call fails |
   | A breach-check range response ([BRE-2]) | 2 MiB → `too_large` |

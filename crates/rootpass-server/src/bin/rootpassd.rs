@@ -29,7 +29,7 @@
 //!
 //! Request bodies are never logged ([SRV-10]).
 
-use rootpass_server::http::{Request, Response, refusal, route};
+use rootpass_server::http::{Request, Response, body_limit, refusal, route};
 use rootpass_server::{Config, Limit, MAX_BODY, Server, State};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -44,7 +44,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const MAX_CONNECTIONS: usize = 64;
 /// How long a connection may go without sending more of its request or taking more of the answer.
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
-/// How long a whole request may take to arrive; the clients give up an upload after the same time.
+/// How long a whole request may take to arrive; the clients give up an upload after the same time. A body over
+/// [`MAX_BODY`] gets more as it arrives ([`time_for`]).
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 /// A request or answer up to this size is not counted against the [`Budget`], and needs no session to be read.
 const SMALL: usize = 64 * 1024;
@@ -259,6 +260,13 @@ impl Read for Until<'_> {
     }
 }
 
+/// How long a request may take of whose body `arrived` bytes are here ([SRV-26]): past [`MAX_BODY`], more at the pace
+/// that a body of that size needs to arrive in [`REQUEST_TIMEOUT`]. It counts what has arrived and not what is
+/// announced, so that a client that sends slowly gets no more time than before.
+fn time_for(arrived: usize) -> Duration {
+    REQUEST_TIMEOUT.mul_f64((arrived as f64 / MAX_BODY as f64).max(1.0))
+}
+
 /// Whether a body over [`SMALL`] is expected, and whether it needs a session: a store ([SRV-6]) and forgetting
 /// ([SRV-9]) do, the first sign-in with a rootcard log ([SRV-3]) cannot.
 fn large(method: &str, path: &str) -> Option<bool> {
@@ -278,9 +286,10 @@ fn read_request(
     share: &mut Share,
     ask: impl Fn(Request) -> Option<Response>,
 ) -> Option<Result<Request, Response>> {
+    let started = Instant::now();
     let mut reader = BufReader::new(Until {
         stream,
-        end: Instant::now() + REQUEST_TIMEOUT,
+        end: started + REQUEST_TIMEOUT,
     });
     let bare = |status| Response {
         status,
@@ -320,7 +329,7 @@ fn read_request(
             _ => {}
         }
     }
-    if length > MAX_BODY {
+    if length > body_limit(&req.method, &req.path) {
         return Some(Err(refusal(413, "too_large")));
     }
     let mut refused = None;
@@ -349,6 +358,7 @@ fn read_request(
     while left > 0 {
         let n = reader.read(&mut chunk[..left.min(SMALL)]).ok().filter(|n| *n > 0)?;
         left -= n;
+        reader.get_mut().end = started + time_for(length - left);
         if refused.is_none() && !share.hold(req.body.len() + n) {
             refused = Some(refusal(503, "busy"));
             req.body = Vec::new();
@@ -481,7 +491,7 @@ fn main() {
     }
     let in_flight = limit("ROOTPASSD_MAX_IN_FLIGHT_MIB").unwrap_or(IN_FLIGHT_MIB);
     if in_flight < MAX_BODY / (1024 * 1024) {
-        fail("ROOTPASSD_MAX_IN_FLIGHT_MIB must be at least 8, the size of the largest request");
+        fail("ROOTPASSD_MAX_IN_FLIGHT_MIB must be at least 8, the size of the largest request that is not a store");
     }
     let budget = Arc::new(Budget {
         max: in_flight.saturating_mul(1024 * 1024),
@@ -527,6 +537,8 @@ fn main() {
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
         let mut res = route(&mut server, &req, now, &mut random);
+        // Done with: the body of a large store is not held while the state is written, nor while the answer is counted.
+        drop((req, share));
         if res.changed
             && let Some(store) = &data
             && let Err(e) = store.save(&mut server)
@@ -547,8 +559,7 @@ fn main() {
                 usage(&server)
             );
         }
-        // The request is done with before its answer is counted. A change has a small answer, so none is lost here.
-        drop((req, share));
+        // A change has a small answer, so none is lost here.
         let mut share = Share::new(&answers);
         if !share.hold(res.body.as_ref().map_or(0, Vec::len)) {
             res = refusal(503, "busy");
@@ -647,6 +658,14 @@ mod tests {
         assert_eq!(read_line_limited(&mut &long[..]), Some(Err(431)));
         assert_eq!(read_line_limited(&mut &b"no end"[..]), Some(Err(431)));
         assert_eq!(read_line_limited(&mut &b""[..]), None);
+    }
+
+    /// [SRV-26]: a body over 8 MiB gets time as it arrives, a smaller one 120 s.
+    #[test]
+    fn a_large_body_gets_time_as_it_arrives() {
+        assert_eq!(time_for(0), REQUEST_TIMEOUT);
+        assert_eq!(time_for(MAX_BODY), REQUEST_TIMEOUT);
+        assert_eq!(time_for(2 * MAX_BODY), 2 * REQUEST_TIMEOUT);
     }
 
     /// [SRV-26]: large requests and answers share a budget, small ones pass, and one alone may be larger than it.

@@ -177,45 +177,45 @@ fn bad_switches_stop_the_start() {
     }
 }
 
+/// Make a password identity with one device ([SRV-21]). Returns its account id and the answer.
+fn register(addr: &str, rng: &mut rootcard::testing::TestRandom) -> (String, String) {
+    let post = |path: &str, body: &str| {
+        let mut s = TcpStream::connect(addr).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        s.write_all(format!("POST {path} HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes())
+            .unwrap();
+        answer(s)
+    };
+    let account = rootpass::account::generate(rng);
+    let dev = rootpass::device::DeviceKeys::new_device(&rng.bytes::<32>(), &rng.bytes::<32>(), &account, rng).unwrap();
+    let challenge = post("/v0/challenge", &format!("{{\"account\":\"{account}\"}}"));
+    let nonce = member(&challenge, "challenge");
+    let n = rootcard::encoding::base64url_decode_fixed::<32>(nonce).unwrap();
+    let by = rootpass::server::Registrar::Device;
+    let input =
+        rootpass::server::register_input(by, &account, &dev.id, &dev.auth_public, &n, &format!("http://{addr}"));
+    let id = rootcard::encoding::base64url_encode(&dev.id);
+    let auth = rootcard::keys::format_key(rootcard::keys::KeyType::Ed25519, &dev.auth_public);
+    let sig = rootcard::encoding::base64url_encode(&dev.sign(&input));
+    let body = format!(
+        "{{\"account\":\"{account}\",\"auth\":\"{auth}\",\"by\":\"device\",\"device\":\"{id}\",\"nonce\":\"{nonce}\",\"sig\":\"{sig}\"}}"
+    );
+    (account, post("/v0/register", &body))
+}
+
+/// The string member `name` of the JSON in an answer.
+fn member<'a>(answer: &'a str, name: &str) -> &'a str {
+    let rest = answer.split_once(&format!("\"{name}\":\"")).unwrap().1;
+    rest.split('"').next().unwrap()
+}
+
 /// [SRV-10], [SRV-25]: a refusal is logged with the setting that raises the limit, once a minute, and names no
 /// identity.
 #[test]
 fn a_refusal_names_the_setting() {
     let (daemon, addr) = start_with(&[("ROOTPASSD_MAX_IDENTITIES", "1")]);
-    let post = |path: &str, body: &str| {
-        let mut s = TcpStream::connect(&addr).unwrap();
-        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-        s.write_all(format!("POST {path} HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes())
-            .unwrap();
-        let mut out = String::new();
-        s.read_to_string(&mut out).unwrap();
-        out
-    };
     let mut rng = rootcard::testing::TestRandom::new(b"rootpassd-refusal");
-    let origin = format!("http://{addr}");
-    let mut register = || {
-        let account = rootpass::account::generate(&mut rng);
-        let dev = rootpass::device::DeviceKeys::new_device(&rng.bytes::<32>(), &rng.bytes::<32>(), &account, &mut rng)
-            .unwrap();
-        let answer = post("/v0/challenge", &format!("{{\"account\":\"{account}\"}}"));
-        let nonce = answer
-            .split("\"challenge\":\"")
-            .nth(1)
-            .unwrap()
-            .split('"')
-            .next()
-            .unwrap();
-        let n = rootcard::encoding::base64url_decode_fixed::<32>(nonce).unwrap();
-        let by = rootpass::server::Registrar::Device;
-        let input = rootpass::server::register_input(by, &account, &dev.id, &dev.auth_public, &n, &origin);
-        let id = rootcard::encoding::base64url_encode(&dev.id);
-        let auth = rootcard::keys::format_key(rootcard::keys::KeyType::Ed25519, &dev.auth_public);
-        let sig = rootcard::encoding::base64url_encode(&dev.sign(&input));
-        let body = format!(
-            "{{\"account\":\"{account}\",\"auth\":\"{auth}\",\"by\":\"device\",\"device\":\"{id}\",\"nonce\":\"{nonce}\",\"sig\":\"{sig}\"}}"
-        );
-        (account, post("/v0/register", &body))
-    };
+    let mut register = || register(&addr, &mut rng);
     let (_, first) = register();
     assert!(first.starts_with("HTTP/1.1 200 "), "{first}");
     let refused = [register(), register()];
@@ -281,4 +281,24 @@ fn bodies_in_flight_share_a_budget() {
     std::thread::sleep(Duration::from_millis(500));
     let out = answer(begin(&addr, "POST", "/v0/register", n, n));
     assert!(out.starts_with("HTTP/1.1 400 "), "{out}");
+}
+
+/// [SRV-11]: a body over 8 MiB is read for a store and refused elsewhere, one over 64 MiB is refused before it is read
+/// (#137).
+#[test]
+fn a_store_may_be_larger_than_other_bodies() {
+    let (_daemon, addr) = start();
+    let mut rng = rootcard::testing::TestRandom::new(b"rootpassd-store-body");
+    let (_, registered) = register(&addr, &mut rng);
+    let store = format!(
+        "/v0/stores/AAAAAAAAAAAAAAAAAAAAAA HTTP/1.1\r\nAuthorization: Bearer {}\r\nX:",
+        member(&registered, "token")
+    );
+    let n = 9 * 1024 * 1024;
+    let out = answer(begin(&addr, "PUT", &store, n, n));
+    assert!(out.starts_with("HTTP/1.1 400 ") && out.contains("bad_json"), "{out}");
+    let out = answer(begin(&addr, "PUT", &store, 64 * 1024 * 1024 + 1, 0));
+    assert!(out.starts_with("HTTP/1.1 413 ") && out.contains("too_large"), "{out}");
+    let out = answer(begin(&addr, "POST", "/v0/register", n, 0));
+    assert!(out.starts_with("HTTP/1.1 413 ") && out.contains("too_large"), "{out}");
 }

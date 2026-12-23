@@ -1585,3 +1585,35 @@ fn a_body_of_many_tiny_values_is_refused() {
     assert_eq!(send(rootpass_server::http::MAX_PARTS), (413, "too_large".into()));
     assert_eq!(send(100_000), (400, "bad_field".into()));
 }
+
+/// [SRV-11]: a store of more than 8 MiB goes up in one request, first and again when a device is removed ([ROT-1]), and
+/// comes back whole in what a client reads (#137). Few large items stand in for the 10 000 small ones it may list.
+#[test]
+fn a_store_over_8_mib_is_uploaded_and_rotated() {
+    let mut t = T::new(b"server-largest-store");
+    let who = identity(&mut t.rng);
+    let (dev, _) = device(&mut t.rng, &who.account);
+    let (phone, _) = device(&mut t.rng, &who.account);
+    let (_, v) = t.register(&who, &dev);
+    let token = str_of(&v, "token").to_string();
+    let mut s = OpenStore::create(&who.account, "One", &dev, "Laptop", false, None, T0, &mut t.rng).unwrap();
+    let new = NewDevice::of(&phone, &who.account, "Phone", false).unwrap();
+    s.add_device(&new, Some(&dev.id), T0, &mut t.rng).unwrap();
+    // Padded to 64 KiB.
+    let note = item(&"x".repeat(40_000));
+    let mut records: Vec<ItemRecord> = (0..150).map(|_| s.put_item(None, &note, &mut t.rng).unwrap()).collect();
+    s.commit(&mut t.rng).unwrap();
+    let size = canonical(&put_body(&s, &records)).len();
+    assert!(size > rootpass_server::MAX_BODY, "{size}");
+    assert_eq!(put_store(&mut t, &token, &s, &records), (200, String::new()));
+
+    records = s.rotate(&[phone.id], &records, &mut t.rng).unwrap();
+    s.commit(&mut t.rng).unwrap();
+    assert_eq!(put_store(&mut t, &token, &s, &records), (200, String::new()));
+    let path = format!("/v0/stores/{}", base64url_encode(&s.head().store));
+    let (status, v) = t.call("GET", &path, Some(&token), None);
+    assert_eq!(status, 200);
+    assert!(canonical(&v).len() < rootpass_server::MAX_STORE_BODY);
+    let got = v.as_object().unwrap().get("records").unwrap().as_array().unwrap();
+    assert_eq!(got.len(), records.len());
+}
