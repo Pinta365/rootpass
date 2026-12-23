@@ -1,7 +1,7 @@
 # rootpass specification
 
-Format version **1**. Status: **first draft** (see [docs/DECISIONS.md](../docs/DECISIONS.md) and the issues). Nothing here is stable and
-no implementation exists yet. Until the external review (phase 7), any rule may change without a version bump.
+Format version **1**. Status: **draft, not externally reviewed** (see [docs/DECISIONS.md](../docs/DECISIONS.md) and the issues).
+The core, the server, the extension and the Android app in this repository implement it. Any rule may still change.
 
 This document is the normative definition of rootpass: an end-to-end encrypted password manager whose stores are
 unlocked by two independent halves, a secret kept in the user's [rootcard](https://github.com/rootcard/rootcard)
@@ -161,7 +161,8 @@ format, and an export file is a third (§12). The head chain (`rev`, `prev`) and
   of a rootcard identity (this section), or a master password (§3.1). The source is chosen once, when the identity's
   first store is created, and never changes: there is no conversion in place, since the account id is part of every key
   derivation, wrap and signature. A user who wants the other source sets up a new identity and moves the items with an
-  export and an import (§12). Every client knows both sources, whichever it can create.
+  export and an import (§12). Every client knows both sources, whichever it can create. A client that can create both
+  preselects the master password and asks for the rootcard host, handle and password only once the user picks rootcard.
 - **[S1-2]** **The account id tells the source.** A rootcard identity's account id is 52 characters of rootcard's base32
   (rootcard [ID-3]); a password identity's is `U` followed by 26 ([PW-1]). `U` is not in that alphabet and the lengths
   differ, so no id is both. A client or server decides the source from the id and from nothing else, and applies only
@@ -312,7 +313,8 @@ since. THREAT_MODEL.md T-P28 and AR-P30.
 - **[DEV-2]** **Extension.** `D` is the output of the WebAuthn PRF extension (`prf`, from `hmac-secret`) of a passkey
   created for the device, with `userVerification: "required"` and the evaluation input `first =
   SHA-256(frame("rootpass/device/prf/v1", canonical({ "account": …, "device": … })))`. The PRF output is used as `D`
-  directly. A client MUST check that the authenticator reported user verification.
+  directly. It MAY be evaluated when the passkey is created or with an assertion; either way a client MUST check that
+  the authenticator reported user verification in that same ceremony.
 - **[DEV-3]** **Extension fallback.** Where PRF is unavailable, a client MAY generate `D` at random and store it
   encrypted under a non-extractable WebCrypto AES-GCM key kept in IndexedDB. This has no user verification and protects
   only against copying the profile's files; such a device is marked `weak` in the head body ([HED-6]) and the client
@@ -592,7 +594,9 @@ new password of a change made elsewhere, checked against the body's `seed` ([PW-
 
 **[UNL-4]** With every device lost, a new device: obtains `R` ([RC-2]); obtains the stores' newest heads and items from
 the server or an export file (in direct mode only an export file, [PER-4]); parses the kit ([KIT-1]); derives `kit_secret` ([KIT-3]); unwraps `VK` from the `kit`
-entry; and enrolls itself in each store ([ENR-4]). Old devices stay in the heads until revoked (§10); the user SHOULD
+entry; and enrolls itself in each store ([ENR-4]). Each store is recovered on its own: one whose copy
+fails its checks, lacks items or does not open with the kit is left out, and the client says how many were left out; the
+recovery fails only when no store could be recovered. Old devices stay in the heads until revoked (§10); the user SHOULD
 revoke the lost devices at once.
 
 ---
@@ -679,9 +683,12 @@ THREAT_MODEL.md AR-P2.
   drops every registration and every session of the identity; each device then signs in again with a rootcard proof
   ([RC-6]). Removing a device at the server needs a session ([SRV-5]) and its device's signature ([SRV-23]). The server keeps at most 32 devices per
   identity; a new device beyond that → 507 `quota`, while a registered one may sign in again.
-- **[SRV-20]** **Password identities are the operator's choice.** A server accepts account ids of password identities
-  ([S1-2]) only if its operator has turned that on → 403 `not_allowed`. It is off by default, so a server that has
-  not been told otherwise serves rootcard identities exactly as before.
+- **[SRV-20]** **Which kinds of identity a server serves is the operator's choice.** The operator can turn off password
+  identities, or rootcard identities ([S1-2]); both are on by default, and at least one stays on. An account id of a
+  kind that is turned off is refused at every endpoint, also when the server already holds the identity → 403
+  `not_allowed`. Turning a kind off deletes nothing: what the server holds of it stays and is served again if the kind
+  is turned on, so an identity's owner cannot delete it there ([SRV-9]) in the meantime. A client tells the user that
+  the server does not accept this kind of identity.
 - **[SRV-21]** **Registering without a session (password identities).** There is no rootcard proof, and the server must
   not be given anything that tests a guess of the master password ([PW-4]). `POST /v0/register` with `{ account,
   device, auth, by, nonce, sig }`, where `nonce` is a fresh challenge and `sig` signs `frame("rootpass/server/register/v1",
@@ -752,12 +759,43 @@ THREAT_MODEL.md AR-P2.
   the other signed server messages. It is bound to one head (its `rev`), so it cannot be replayed after a write, and
   replaying it needs a session of the identity at a server that holds that very head; it is kept as it is (review S8).
 - **[SRV-10]** The server rate limits the sign-in endpoints (challenges, registrations, sign-ins, the mailbox without a
-  session, forgetting) per client address. It charges no identity for a request that proves nothing, such as a
-  challenge, a failed sign-in or a mailbox without a session, so that whoever knows an account id cannot stop that
-  identity's sign-ins. Behind the operator's own proxy the client address is the last element of `X-Forwarded-For`, the
-  one that proxy added. The server enforces quotas per identity
-  on stores and on bytes of heads and records, set by the operator (by default 16 stores and 64 MiB) → 507 `quota`,
-  and never logs request bodies. It keeps no replaced head and no dropped record ([SRV-7], §17 question 5).
+  session, forgetting) per client address, counting the addresses of an IPv6 /64 as one, and more strictly new password
+  identities ([SRV-21]) per client address (by default 10 an hour). It charges no identity for a request that proves
+  nothing, such as a challenge, a failed sign-in or a mailbox without a session, so that whoever knows an account id
+  cannot stop that identity's sign-ins. Behind the operator's own proxy the client address is the last element of
+  `X-Forwarded-For`, the one that proxy added. The server enforces quotas per identity on stores and on bytes of heads
+  and records, set by the operator (by default 16 stores and 64 MiB) → 507 `quota`, and never logs request bodies. It keeps no
+  replaced head and no dropped record ([SRV-7], §17 question 5).
+- **[SRV-25]** **Limits of the whole server.** The server MAY limit the identities and the bytes it holds in all. At the
+  limit of identities it refuses new ones → 507 `quota`. The limit of bytes is hard: the server refuses whatever would
+  take it past the limit → 507 `quota`: a new identity, a new store, a head write that makes its store larger, and a
+  registration ([SRV-3]) whose rootcard log makes the identity larger. At a limit of bytes, of the server or of the
+  identity ([SRV-10]), it never refuses for that reason a read, a sign-in ([SRV-5]), removing a device, deleting a store,
+  forgetting, or a head write that makes its store no larger, also when the operator has lowered the limit below what is
+  held.
+  - A store is counted as its encrypted body, its records (128 bytes added to each ciphertext) and, rounded up to whole
+    16 KiB together, the rest of its head and its epoch records. An identity adds its rootcard log four times (it is held
+    parsed) and 8 KiB for its devices, rounded up to whole 16 KiB together; this part counts only for the whole server.
+  - The operator can raise a limit at any time without losing data. A client that was refused keeps its changes, its
+    open store and its last agreed head as they were, and uploads or merges ([CLI-8]) at its next sync.
+
+  *Rationale:* a limit that stores already held may grow past does not protect the server's memory, and running out of
+  it stops sync for everyone. Padding ([PAD-1]) keeps an edit within a size class at the same size, and the rounding
+  leaves room for the keys, signatures and epoch records that a rotation ([ROT-1]) or an approval ([ENR-4]) adds, so
+  a full server does not hold up revoking a device, except in the rare case that a step is just full or that the same
+  upload carries larger changes. Also then the device is removed at the server at once ([CLI-15] item 1).
+
+- **[SRV-26]** **Memory in flight.** The server bounds what it holds only for a moment, apart from [SRV-25]:
+  - The bytes of request bodies being read or handled and of answers being written share a budget of the whole server,
+    set by the operator; what does not fit → 503 `busy`, and the client tries again at its next sync. A body counts as it
+    arrives. Requests and answers up to 64 KiB are not counted, and one alone may be larger than the budget.
+  - A body over 64 KiB is read only for a store ([SRV-6]) and for forgetting ([SRV-9]), after checking the session, and
+    for a first sign-in with a rootcard log ([SRV-3]) → 413 `too_large` elsewhere. A body with more than 500 000 of
+    `[`, `{` and `,` is refused before it is parsed → 413 `too_large`. A request arrives within 120 s.
+  - Signals ([SRV-17]) take at most 16 MiB and mailbox messages ([SRV-8]) at most 8 MiB in all, 256 bytes added to
+    each → 429 `rate_limited`.
+
+  *Rationale:* without this anyone who reaches the server could use up its memory without signing in.
 
 ### 11.4 HTTP binding
 
@@ -802,8 +840,8 @@ THREAT_MODEL.md AR-P2.
   and the stored `head` and `epochs`, so the device can adopt and retry ([HED-3]).
 - **[SRV-15]** Errors are `{code}` with a status: 400 for a malformed request and rootcard or rootpass verification codes,
   401 `unauthorized`, 403 `not_allowed` ([SRV-20], [SRV-22]), 404 `not_found`, 409 `stale` and `fork`, 409 `direct` (a head write in direct mode), 409 `taken` (a mailbox already holds another message, [SRV-8]) and
-  `not_empty` ([SRV-16]), 413 `too_large`, 429 `rate_limited`, 507 `quota` (more than the server's per-identity limit of
-  stores or bytes).
+  `not_empty` ([SRV-16]), 413 `too_large`, 429 `rate_limited`, 503 `busy` ([SRV-26]), 507 `quota` (more than a limit of the
+  identity, [SRV-10], or of the server, [SRV-25]).
 - **[SRV-19]** **Durable state.** The server keeps each identity's log, devices (with their last sign-in, [SRV-24]), kit `auth` key, mode, stores, epochs and records durably
   and makes a change durable before it answers; sessions, challenges, mailboxes and signals may live in memory only. A
   server that serves many identities keeps them apart, so that a change rewrites only the identity it touched and
@@ -926,7 +964,8 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
 - **[CLI-2]** A client never loads code from a server at run time. The extension's pages are its own; the rootcard
   password, the master password and the kit code are typed only there, never into a web page or a content script.
 - **[CLI-3]** Keys are kept only in memory and only while a store is unlocked; WebCrypto keys are imported
-  non-extractable. The client locks after an idle time and when the screen locks, and erases `VK` and derived keys.
+  non-extractable. The client locks after an idle time and when the screen locks, and erases `VK` and derived keys. A lock also
+  takes a kit code and a pending enrollment from the page, and one that comes during an unlock stops it.
   The extension's unlocked state lives in its own extension documents, never in the service worker: the vault page,
   and an offscreen document (the keeper) that the vault page hands `R` and `D` at unlock so that autofill works after
   the page closes. The keeper derives the device keys, erases the halves it received, answers only the extension's own
@@ -955,7 +994,8 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   changed on one side only takes that change; an item changed on both sides keeps the version with the later
   `modified` (the server's on a tie) and saves the other version as a new item, a **conflict copy** marked as such
   (docs/ITEMS.md [FLD-6]) and shown with a visible mark, so no edit is lost; an edit on one side wins over a delete on
-  the other. Store-level changes made since the agreed head are re-applied the same way: a device approved on this
+  the other. An edit made while a sync runs waits for it, or the sync for the edit, so neither replaces the other's
+  result. Store-level changes made since the agreed head are re-applied the same way: a device approved on this
   device is carried over with its keys, label, approver and time; a folder added, renamed or removed here takes
   effect where the server's side left that folder as it was (the server's version wins when both changed it); a
   revocation or a new kit made here is made again on top, and so is a new store key ([ROT-3]) unless the server's side
@@ -1024,7 +1064,8 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   key) is another extension: it cannot use the passkey or the storage of the first and is enrolled as a new device.
 - **[CLI-13]** **Sync settings.** Every client offers the same choice, in these words or their translation, and
   nothing else decides whether or where a device syncs:
-  1. **Only on this device**, or **Sync** with the address of one sync server.
+  1. **Only on this device**, or **Sync** with the address of one sync server. The user gives the address: a client
+     presets none.
   2. Under Sync, a checkbox **Keep an encrypted copy of the stores on the server**: on is the mode `copy`, off is
      `direct` ([SRV-16]). The mode belongs to the identity, so the client says that the checkbox applies to every
      device, shows the mode the server reports, and before it clears the checkbox it syncs, checks that the server's
@@ -1038,6 +1079,13 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   every other device its store lists ([SRV-22], `by` = `approver`), so that those devices only have to turn sync
   on. A device that holds the kit `auth` key ([KIT-5]) sets it again after a server refused its sign-in, because
   that server may have forgotten the identity.
+
+  **At setup:** the setup of an identity's first device asks the same choice, with *Only on this device* chosen until
+  the user picks Sync; the client asks for an address only then. With Sync, the device registers before the kit is shown
+  ([KIT-2]), with the rootcard session or the new password identity's own key, so that a refusal ends the setup while
+  nothing exists; the store is uploaded at the first sync. Where the server already holds a store of the identity, or in
+  `direct` mode another device, the client removes its registration ([SRV-23]), creates nothing and tells the user to
+  add the device instead: a second first store would share nothing with the one in use.
 
   **Turning sync off** asks which of two things the user means, and does nothing before the answer:
   - *Keep it for my other devices:* the device stops syncing and changes nothing at the server; its registration
@@ -1079,7 +1127,7 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
      unlock fails only when no store opens. A device change for every store (item 4) is recorded for it as well and
      made once it opens. A removal is recorded for every store the device holds, whether it lists the device or not. Autofill ([CLI-5], [CLI-9], [CLI-10]) answers from the
      items of every open store, and names an item by its store id and its item id. It syncs every open store
-     ([CLI-8]); a store the server refuses over its quota (`quota`, [SRV-10]) does not stop the others, and the client
+     ([CLI-8]); a store the server refuses over a limit (`quota`, [SRV-10], [SRV-25]) does not stop the others, and the client
      says how many stores were not synced. A move to another server ([CLI-14]) checks and uploads every store, and
      deletes the old server's copy only when that server holds no store the device lacks. A device removed from a
      store the server refuses over its quota is still removed at the server ([SRV-4]); the store's rotation is
@@ -1185,7 +1233,8 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   | Server challenge lifetime | 60 s |
   | Import file | 64 MiB |
   | A response a client reads from the server or the home | 64 MiB → `too_large` |
-| A breach-check range response ([BRE-2]) | 2 MiB → `too_large` |
+  | A server or home that sends nothing | 30 s, then the call fails |
+  | A breach-check range response ([BRE-2]) | 2 MiB → `too_large` |
 
 ---
 
@@ -1252,7 +1301,8 @@ the file alone. A second implementation passes both files.
 4. **Concurrent edits.** *Decided (owner, 2026-12-18):* the later edit wins and the other is kept as a visibly marked
    conflict copy ([CLI-8], [FLD-6]).
 5. **Quotas and retention.** *Decided (2026-12-19):* quotas are the operator's setting, by default 16 stores and
-   64 MiB per identity ([SRV-10]). The server keeps only the current head and the records it lists: replaced heads,
+   64 MiB per identity ([SRV-10]), and a hard limit of the whole server if the operator sets one ([SRV-25],
+   2026-12-22). The server keeps only the current head and the records it lists: replaced heads,
    dropped records and deleted stores are gone at once, and data stays until the owner deletes it or forgets the
    identity ([SRV-9]), with no expiry. Recovery from a mistaken delete is the export ([EXP-1]) and the copies on the
    other devices, not the server: old heads kept there would keep items the user removed, such as a leaked password,

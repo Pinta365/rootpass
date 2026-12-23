@@ -15,6 +15,7 @@ let device;
 let idle;
 let clipboard;
 let saveDeadline;
+let locks = 0; // lock messages: one that comes while `keep` loads the core counts too ([CLI-3])
 
 function lock() {
   device?.free();
@@ -66,11 +67,13 @@ const vaultPage = chrome.runtime.getURL('src/vault.html');
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (!ownPage(sender)) return false;
   if (msg?.to === 'all' && msg.kind === 'lock') {
+    locks++;
     lock();
     return false;
   }
   if (msg?.to !== 'keeper' && !(msg?.to === undefined && ASKS.includes(msg?.kind))) return false;
   if (msg.kind === 'keep' && sender.url?.split(/[?#]/)[0] === vaultPage) {
+    const gen = locks;
     (async () => {
       core ??= await loadCore();
       const meta = await db.get('meta', 'device');
@@ -78,6 +81,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       const d = unb64(msg.d);
       try {
         lock();
+        if (locks !== gen) throw new Error('locked_meanwhile');
         device = core.Device.derive(r, d, meta.account, unb64(meta.id));
         if (b64(device.id) !== meta.id) throw new Error('bad_device');
         touch();
@@ -109,6 +113,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     return false;
   }
   if (msg.kind === 'lock') {
+    locks++;
     lock();
     reply(true);
     return false;

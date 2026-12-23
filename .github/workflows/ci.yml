@@ -120,9 +120,9 @@ jobs:
       - name: Start the hosts and create a test identity
         run: |
           rootcard/target/debug/examples/host > "$RUNNER_TEMP/host.log" 2>&1 &
-          ROOTPASSD_PORT=8799 ROOTPASSD_PASSWORD_ACCOUNTS=1 ROOTPASSD_DATA="$RUNNER_TEMP/rootpassd/" target/debug/rootpassd > "$RUNNER_TEMP/rootpassd.log" 2>&1 &
+          ROOTPASSD_PORT=8799 ROOTPASSD_DATA="$RUNNER_TEMP/rootpassd/" target/debug/rootpassd > "$RUNNER_TEMP/rootpassd.log" 2>&1 &
           # A second server to move to ([CLI-14]).
-          ROOTPASSD_PORT=8798 ROOTPASSD_PASSWORD_ACCOUNTS=1 target/debug/rootpassd > "$RUNNER_TEMP/rootpassd2.log" 2>&1 &
+          ROOTPASSD_PORT=8798 target/debug/rootpassd > "$RUNNER_TEMP/rootpassd2.log" 2>&1 &
           for i in $(seq 1 30); do
             curl -fsS -o /dev/null http://127.0.0.1:8787/.well-known/rootcard && curl -sS -o /dev/null http://127.0.0.1:8799/ && curl -sS -o /dev/null http://127.0.0.1:8798/ && break
             sleep 1
@@ -202,7 +202,7 @@ jobs:
         run: |
           cargo build -p rootpass-ffi -p rootpass-server --release
           cargo run -q -p rootpass-ffi --example test_identity > "$RUNNER_TEMP/identity.json"
-          ROOTPASSD_PORT=8799 ROOTPASSD_PASSWORD_ACCOUNTS=1 ROOTPASSD_RATE_LIMIT=1000 target/release/rootpassd > "$RUNNER_TEMP/rootpassd.log" 2>&1 &
+          ROOTPASSD_PORT=8799 ROOTPASSD_RATE_LIMIT=1000 target/release/rootpassd > "$RUNNER_TEMP/rootpassd.log" 2>&1 &
           echo "ROOTPASS_TEST_SERVER=http://127.0.0.1:8799" >> "$GITHUB_ENV"
           echo "ROOTPASS_TEST_IDENTITY=$RUNNER_TEMP/identity.json" >> "$GITHUB_ENV"
       - name: Resolve the Gradle plugins (retried; the plugin portal fails now and then)
@@ -215,6 +215,11 @@ jobs:
         env:
           ROOTPASS_VERSION_CODE: ${{ github.run_number }}
         run: ./gradlew testDebugUnitTest lintDebug assembleDebug
+      - name: The licenses of every library in the release app are known (#135)
+        working-directory: apps/android
+        run: |
+          ./gradlew -q :app:dependencies --configuration releaseRuntimeClasspath > "$RUNNER_TEMP/deps.txt"
+          python3 ../../scripts/licenses.py --gradle "$RUNNER_TEMP/deps.txt"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rootpass-android-debug
@@ -382,6 +387,8 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      # The run takes about 5 minutes. One that hangs is stopped after 15, with the log kept, instead of at the job's limit
+      # without one.
       - name: Instrumented tests (a screen-lock PIN first, so the Keystore key can require user verification)
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
@@ -406,7 +413,7 @@ jobs:
             adb reverse tcp:8799 tcp:8799
             adb reverse tcp:8798 tcp:8798
             adb reverse tcp:8797 tcp:8797
-            ./gradlew -Pe2e connectedE2eAndroidTest -Pandroid.testInstrumentationRunnerArguments.rootpassServer2=http://127.0.0.1:8798 -Pandroid.testInstrumentationRunnerArguments.rootcardFresh=http://127.0.0.1:8797/fresh -Pandroid.testInstrumentationRunnerArguments.rootcardHost=http://127.0.0.1:8787 -Pandroid.testInstrumentationRunnerArguments.rootpassServer=http://127.0.0.1:8799 "-Pandroid.testInstrumentationRunnerArguments.rootcardHandle=$E2E_HANDLE" "-Pandroid.testInstrumentationRunnerArguments.rootcardPassword=$E2E_PASSWORD" || { mkdir -p app/build/reports/androidTests && adb logcat -d -b crash -b main > app/build/reports/androidTests/logcat.txt; exit 1; }
+            timeout 900 ./gradlew -Pe2e connectedE2eAndroidTest -Pandroid.testInstrumentationRunnerArguments.rootpassServer2=http://127.0.0.1:8798 -Pandroid.testInstrumentationRunnerArguments.rootcardFresh=http://127.0.0.1:8797/fresh -Pandroid.testInstrumentationRunnerArguments.rootcardHost=http://127.0.0.1:8787 -Pandroid.testInstrumentationRunnerArguments.rootpassServer=http://127.0.0.1:8799 "-Pandroid.testInstrumentationRunnerArguments.rootcardHandle=$E2E_HANDLE" "-Pandroid.testInstrumentationRunnerArguments.rootcardPassword=$E2E_PASSWORD" || { mkdir -p app/build/reports/androidTests && timeout 60 adb logcat -d -b crash -b main > app/build/reports/androidTests/logcat.txt; exit 1; }
       - name: The test made a fresh rootcard instance ([RC-5]), so the write-back was not skipped
         run: cat "$RUNNER_TEMP/fresh.log" && grep -q '"POST /fresh HTTP/1.1" 200' "$RUNNER_TEMP/fresh.log"
       - name: Host logs

@@ -2,12 +2,18 @@
 
 # rootpass
 
-End-to-end encrypted password manager unlocked with your [rootcard](https://github.com/rootcard/rootcard) identity, or with a master
-password instead. Chrome/Edge extension, Android app, Rust core and an optional sync server that only sees ciphertext.
+End-to-end encrypted password manager unlocked with a master password or your
+[rootcard](https://github.com/rootcard/rootcard) identity, together with a device you hold. Chrome/Edge extension, Android app, Rust core and an optional sync server that only sees ciphertext.
+
+> [!IMPORTANT]
+> **Android testers wanted.** Rootpass is in closed testing on Google Play, and we need testers for at least 14 days.
+> Email the Google account you use in Google Play, and your country, to
+> [hexagon@56k.guru](mailto:hexagon@56k.guru?subject=Rootpass%20tester) to be included.
+> Please keep a separate backup of your passwords.
 
 > **Not externally reviewed.** rootpass works end to end, but nobody outside the project has reviewed the design or the
-> code. Internal reviews, for example by Claude Fable, are made continuously ([docs/reviews](docs/reviews/)). Do not store passwords
-> you cannot afford to lose or leak, and keep an export file.
+> code. Internal reviews, for example by Claude Fable, are made continuously ([docs/reviews](docs/reviews/)). rootpass comes
+> with no guarantee that it works, so keep a separate backup of your passwords.
 
 ## How it works
 
@@ -26,14 +32,14 @@ password instead. Chrome/Edge extension, Android app, Rust core and an optional 
 - **Features.** Logins, notes, cards, identities, SSH keys and PKI keys with certificates, autofill, one-time codes (TOTP), a password generator, password health (weak, reused and old, and a breach check when you start it), import from
   Bitwarden, Proton Pass, KeePassXC, Chrome and Firefox, encrypted export, and unencrypted export to Bitwarden JSON or CSV.
 
-## Install a test build
+## Install a build from CI
 
 Builds come from CI: open the newest successful run on `main` under
 [Actions → CI](https://github.com/rootcard/rootpass/actions/workflows/ci.yml) and download the artifact you need.
 
 **Extension (Chrome or Edge).** Download `rootpass-extension` and unzip it. Open `chrome://extensions` (or
 `edge://extensions`), turn on Developer mode, choose *Load unpacked* and pick the folder. Then open rootpass from the
-toolbar and set it up with your rootcard identity or a master password. The build has the extension ID of the Chrome Web Store listing
+toolbar and set it up with a master password or your rootcard identity. The build has the extension ID of the Chrome Web Store listing
 (`acopaaadbgidpgfkfaneiiplmgnmlbnb`), so later builds and the store version update it in place. A build from before
 0.3.0 had another ID: remove it and join again as a device (after an export or with the kit at hand).
 
@@ -41,7 +47,8 @@ toolbar and set it up with your rootcard identity or a master password. The buil
 installs from your browser or file manager when Android asks. Builds signed with the same key update in place.
 Then turn on autofill under Settings in the app. See [docs/ANDROID.md](docs/ANDROID.md).
 
-**Sync server.** `rootpassd` runs at https://pass.56k.guru. To run your own, see [docs/DEPLOYING.md](docs/DEPLOYING.md).
+**Sync server.** Sync is optional. No server is preset: run `rootpassd` yourself ([docs/DEPLOYING.md](docs/DEPLOYING.md))
+or choose one somebody else runs.
 
 ## Documents
 

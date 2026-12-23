@@ -22,13 +22,12 @@ class RootpassApp : Application() {
         // The e2e build type talks to dev hosts over http on 127.0.0.1; every other build allows https only.
         if (BuildConfig.E2E) Http.loopbackForTests = true
         Vault.init(this)
-        // A crash restarts the app locked; keep the error's kind and place (no values) for the unlock screen.
+        // A crash restarts the app locked; keep the error's kind and place for the unlock screen. Never its message: that
+        // can quote a value of an item, and the note is stored unencrypted (#133).
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
             runCatching {
-                val at = e.stackTrace.firstOrNull { it.className.startsWith("guru.k56.rootpass") }
-                val what = "${e.javaClass.simpleName}: ${e.message?.take(160)}" + (at?.let { " (${it.fileName}:${it.lineNumber})" } ?: "")
-                Vault.db.put("meta", "lastLock", "${java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date())}: Rootpass stopped: $what")
+                Vault.db.put("meta", "lastLock", "${java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date())}: Rootpass stopped: ${crashNote(e)}")
             }
             previous?.uncaughtException(t, e)
         }
@@ -110,4 +109,10 @@ internal fun clipStillOurs(readable: Boolean, label: CharSequence?, plainText: B
 /** The alarm of [Clip]: clears the clipboard when the process ended before the timer ran. Not exported. */
 class ClipClearReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) = Clip.clear(context)
+}
+
+/** What is kept of a crash: the error's class and where in the app it was thrown, without its message. */
+internal fun crashNote(e: Throwable): String {
+    val at = e.stackTrace.firstOrNull { it.className.startsWith("guru.k56.rootpass") }
+    return e.javaClass.simpleName + (at?.let { " (${it.fileName}:${it.lineNumber})" } ?: "")
 }

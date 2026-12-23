@@ -9,8 +9,8 @@ const now = () => Math.floor(Date.now() / 1000);
 /** The most a rootcard home may answer: a log, a proof or the private data are far smaller. */
 const MAX_RESPONSE = 8 * 1024 * 1024;
 
-/** The response body as text, refused past `max` bytes without reading the rest. */
-export async function readCapped(res, max) {
+/** The response body as text, refused past `max` bytes without reading the rest. `onData` runs at each part of it. */
+export async function readCapped(res, max, onData = () => {}) {
   if (Number(res.headers.get('Content-Length')) > max) throw new rc.RootcardError('too_large');
   if (!res.body) return '';
   const reader = res.body.getReader();
@@ -19,6 +19,7 @@ export async function readCapped(res, max) {
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
+    onData();
     size += value.length;
     if (size > max) {
       await reader.cancel().catch(() => {});

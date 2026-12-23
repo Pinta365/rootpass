@@ -36,3 +36,28 @@ test('a rootcard home answer is read up to the cap and refused past it', async (
   const stream = new ReadableStream({ pull(c) { c.enqueue(new Uint8Array(64)); } }); // endless, no length
   await assert.rejects(readCapped(new Response(stream), 1000), (e) => e.message === 'too_large' || e.code === 'too_large');
 });
+
+test('[LIM-1] a sync server\'s answer is read up to the cap, and a server that goes quiet ends the call (#125)', async () => {
+  const limits = { response: 1000, quiet: 150, upload: 150 };
+  const s = createServer((req, res) => {
+    if (req.url.endsWith('/ok')) res.end('{"a":1}');
+    else if (req.url.endsWith('/large')) { for (let i = 0; i < 50; i++) res.write('x'.repeat(100)); res.end(); }
+    else if (req.url.endsWith('/slow')) { // slow, but never quiet
+      let n = 0;
+      const t = setInterval(() => { if (++n < 6) return res.write(' '); clearInterval(t); return res.end('{"b":2}'); }, 50);
+    } else if (req.url.endsWith('/half')) res.write('{'); // and nothing more
+  });
+  await new Promise((r) => s.listen(0, '127.0.0.1', r));
+  try {
+    const api = server(`http://127.0.0.1:${s.address().port}`, limits);
+    assert.deepEqual(await api.call('GET', '/ok'), { a: 1 });
+    assert.deepEqual(await api.call('GET', '/slow'), { b: 2 });
+    await assert.rejects(api.call('GET', '/large'), (e) => e.code === 'too_large');
+    await assert.rejects(api.call('GET', '/never'), (e) => e.code === 'timeout');
+    await assert.rejects(api.call('GET', '/half'), (e) => e.code === 'timeout');
+    await assert.rejects(api.call('PUT', '/never', { a: 1 }), (e) => e.code === 'timeout');
+  } finally {
+    s.closeAllConnections();
+    s.close();
+  }
+});

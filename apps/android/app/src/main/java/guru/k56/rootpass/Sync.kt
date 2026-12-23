@@ -324,9 +324,12 @@ class Sync(private val db: Kv) {
 
     /**
      * Tell the server to forget revoked devices once the rotation is uploaded ([SRV-4]). Each removal is signed by
-     * this device over a fresh challenge for the server at [origin] ([SRV-23]).
+     * this device over a fresh challenge for the server at [origin] ([SRV-23]). A device in [listed] (those the store
+     * still lists) was not rotated out yet: its mark stays, so that the next unlock or sync does it ([CLI-15] 4, #121).
      */
-    fun finishRevocations(api: StoreApi, storeId: String, device: Device, account: String, origin: String, keepMarks: Boolean = false) {
+    fun finishRevocations(
+        api: StoreApi, storeId: String, device: Device, account: String, origin: String, listed: Set<String>, keepMarks: Boolean = false,
+    ) {
         val key = "revoke:$storeId"
         val list = db.get("meta", key)?.let(::JSONArray) ?: JSONArray()
         for (i in 0 until list.length()) {
@@ -341,7 +344,7 @@ class Sync(private val db: Kv) {
         }
         // `keepMarks`: the store's rotation did not reach the server (refused over its quota), so the device is removed
         // at the server now, and the mark stays until the rotation is uploaded ([CLI-15] 1).
-        if (!keepMarks) db.put("meta", key, "[]")
+        if (!keepMarks) db.put("meta", key, JSONArray((0 until list.length()).map(list::getString).filter { it in listed }).toString())
     }
 
     /** Forget a pending new kit once a sync agreed on a head that holds it ([KIT-4]). */
@@ -487,7 +490,7 @@ class Sync(private val db: Kv) {
         recordsIn: MutableMap<String, String>,
         replace: (Store) -> Unit,
     ): Result {
-        var store = storeIn
+        val store = storeIn
         var records = recordsIn
         val sid = unb64(storeId)
         val path = "/stores/$storeId"
@@ -500,8 +503,8 @@ class Sync(private val db: Kv) {
                 null
             }
 
-            fun push(head: String, recs: Map<String, String>, have: Map<String, String>?): String {
-                val present = listed(store).keyList()
+            fun push(head: String, recs: Map<String, String>, have: Map<String, String>?, from: Store = store): String {
+                val present = listed(from).keyList()
                 val send = JSONArray()
                 for (id in present) {
                     val r = JSONObject(recs[id] ?: throw SyncError("incomplete"))
@@ -684,18 +687,25 @@ class Sync(private val db: Kv) {
                 recs.putAll(rotated)
                 head = fresh.commit() ?: head
             }
+            // The open store is given up only once the server has the result: a refused upload (`quota`, [SRV-10]) or one
+            // that got no answer leaves the store and what is saved as they were, and the next sync merges again.
+            var kept = false
+            try {
+                if (head == remoteHead || push(head, recs, remoteRevs, fresh) == "ok") {
+                    agreed(storeId, head, remoteEpochs, recs)
+                    kept = true
+                }
+            } finally {
+                if (!kept) {
+                    fresh.erase()
+                    fresh.destroy()
+                }
+            }
+            if (!kept) return@repeat // someone wrote in between: go again from their head
             store.erase()
             store.destroy()
-            store = fresh
             replace(fresh)
             keys.use(opener)
-            records = recs
-            if (head != remoteHead && push(head, recs, remoteRevs) != "ok") {
-                // Someone wrote in between: keep the rebased state locally and go again.
-                keep(storeId, recs, head, base = remoteHead, epochs = canon(knownEpochs(storeId, head, remoteEpochs)))
-                return@repeat
-            }
-            agreed(storeId, head, remoteEpochs, recs)
             return Result(recs, "merged")
         }
         throw SyncError("busy")

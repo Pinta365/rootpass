@@ -63,7 +63,6 @@ object Vault {
     /** At most this many stores per identity ([LIM-1]). */
     const val MAX_STORES = 64
     private const val CHECK_MS = 4_000L
-    const val DEFAULT_SERVER = "https://pass.56k.guru"
 
     lateinit var db: Db
         private set
@@ -260,6 +259,9 @@ object Vault {
         val o = open[sid] ?: return
         sync.catchUp(sid, o.store, o.records) { open[it]?.store }?.let { o.records = it }
     }
+
+    /** The devices that open store `sid` lists. */
+    private fun listedIn(sid: String): Set<String> = JSONObject(opened(sid).store.body()).getJSONObject("devices").keyList().toSet()
 
     /** The open store `sid`, or the selected one. */
     private fun opened(sid: String? = storeId): Open = sid?.let { open[it] } ?: throw IllegalStateException("Locked.")
@@ -1698,13 +1700,14 @@ object Vault {
         db.put("meta", "kitauth", JSONObject().put("key", ka.getString("key")).put("sent", a.origin).toString())
     }
 
-    /** [SRV-10]: the server holds no more for this identity; the stores it refused were not synced. */
+    /** [SRV-10]: the server is full, or holds no more for this identity; the stores it refused were not synced. */
     private fun quotaNote(n: Int) = (if (n == 1) "1 store was" else "$n stores were") +
-        " not synced: the server keeps no more for this identity (quota). Will try again later."
+        " not synced: the sync server is full, or keeps no more for this identity. Your changes stay on this phone until it has room."
 
     private fun syncFailed(code: String) = when (code) {
         "fetch_failed" -> "Could not reach the server. Will try again later."
         "busy" -> "The server was busy. Will try again later."
+        "not_allowed" -> friendly(SyncError(code))
         else -> "Sync failed ($code). Will try again later."
     }
 
@@ -1765,7 +1768,7 @@ object Vault {
                                 once(true)
                             }
                             o.records = res.records
-                            sync.finishRevocations(a, sid, serverKey ?: d, account, a.origin)
+                            sync.finishRevocations(a, sid, serverKey ?: d, account, a.origin, listedIn(sid))
                             seenAt = a
                             sync.finishKit(sid)
                             done += res.outcome
@@ -1782,7 +1785,7 @@ object Vault {
                     for (sid in refused) {
                         runCatching {
                             val a = session(cfg, false)
-                            sync.finishRevocations(a, sid, serverKey ?: d, account, a.origin, keepMarks = true)
+                            sync.finishRevocations(a, sid, serverKey ?: d, account, a.origin, listedIn(sid), keepMarks = true)
                         }
                     }
                     // [CLI-15] 5: a store the server holds and this phone does not is offered, never kept unasked.
@@ -2210,6 +2213,8 @@ object Vault {
             setSyncState("Direct sync needs Android System WebView, which is missing or turned off.")
             return
         }
+        // [CLI-15] 4: a device change that ended half-way is finished before the peers get the stores.
+        withContext(Dispatchers.IO) { mutex.withLock { for (sid in openIds()) catchUp(sid) } }
         val peers = trusted().keys
         if (peers.isEmpty()) {
             setSyncState("Directly: no other device yet.")
@@ -2237,14 +2242,18 @@ object Vault {
         val sids = openIds()
         withContext(Dispatchers.IO) {
             for (sid in sids) {
-                try {
-                    val d = device ?: throw IllegalStateException("locked")
-                    val account = account() ?: throw IllegalStateException("not_set_up")
-                    val origin = Http.origin(cfg.getString("url")) ?: throw SyncError("bad_url")
-                    sync.finishRevocations(serverApi(cfg), sid, serverKey ?: d, account, origin)
-                } catch (_: Exception) {
+                // The marks are read and written while no edit or sync of the store runs.
+                mutex.withLock {
+                    try {
+                        val d = device ?: throw IllegalStateException("locked")
+                        val account = account() ?: throw IllegalStateException("not_set_up")
+                        val origin = Http.origin(cfg.getString("url")) ?: throw SyncError("bad_url")
+                        sync.finishRevocations(serverApi(cfg), sid, serverKey ?: d, account, origin, listedIn(sid))
+                    } catch (_: Exception) {
+                        // Tried again at the next sync.
+                    }
+                    if (done.isNotEmpty() && away.isEmpty()) sync.finishKit(sid)
                 }
-                if (done.isNotEmpty() && away.isEmpty()) sync.finishKit(sid)
             }
             refreshSeen(serverApi(cfg), epoch.get())
         }

@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import guru.k56.rootpass.core.CoreException
 import guru.k56.rootpass.core.Device
@@ -42,6 +43,7 @@ data class SetupForm(
     val label: String,
     val mode: SetupMode,
     val strict: Boolean,
+    /** The sync server; for a new rootpass, empty when it stays only on this device ([CLI-13]). */
     val server: String,
     val kit: String,
     val file: ByteArray?,
@@ -89,6 +91,8 @@ class KitStep(
     internal val owner: String,
     internal val label: String,
     password: Boolean = false,
+    /** Whether this device already registered at a sync server ([CLI-13]). */
+    val sync: Boolean = false,
 ) : KitCode(kit, if (password) owner else null)
 
 /**
@@ -162,11 +166,10 @@ class Setup(private val db: Kv) {
                     withContext(Dispatchers.IO) { rcs.close() } // [RC-7]
                     session = null
                     progress("Recovering your stores…")
-                    val n = withContext(Dispatchers.IO) { recover(api, copies, device, account, f.label.trim(), kit, seed) }
+                    val done = withContext(Dispatchers.IO) { Recovery(db).run(api, copies, device, account, f.label.trim(), kit, seed) }
                     withContext(Dispatchers.IO) { api?.logout() }
                     device.erase()
-                    if (n == 0) throw IllegalStateException("No store in that copy opens with this kit.")
-                    return "Recovered $n store${if (n == 1) "" else "s"}. Remove the lost devices under Devices."
+                    return done.text("this kit")
                 }
                 SetupMode.JOIN -> {
                     val a = SyncServer(f.server.trim())
@@ -183,10 +186,11 @@ class Setup(private val db: Kv) {
                     return "Rootpass is set up with $n store${if (n == 1) "" else "s"}."
                 }
                 SetupMode.NEW -> {
+                    val sync = startSync(f, device, account, progress) { it.register(rcs, device) } // [SRV-3]
                     // [KIT-2]: show the kit once and have two groups retyped before the store exists.
                     val kit = kitGenerate()
                     val box = kitBox(kit, seed, account)
-                    return KitStep(kit, device, box, account, f.label.trim())
+                    return KitStep(kit, device, box, account, f.label.trim(), sync = sync)
                 }
             }
         } finally {
@@ -252,11 +256,10 @@ class Setup(private val db: Kv) {
                         }
                     }
                     progress("Recovering your stores…")
-                    val n = withContext(Dispatchers.IO) { recover(api, copies, device, account, label, kit, seed) }
+                    val done = withContext(Dispatchers.IO) { Recovery(db).run(api, copies, device, account, label, kit, seed) }
                     withContext(Dispatchers.IO) { api?.logout() }
                     device.erase()
-                    if (n == 0) throw IllegalStateException("No store in that copy opens with this kit and master password.")
-                    return "Recovered $n store${if (n == 1) "" else "s"}. Remove the lost devices under Devices."
+                    return done.text("this kit and master password")
                 }
                 SetupMode.JOIN -> {
                     val a = SyncServer(f.server.trim())
@@ -281,7 +284,8 @@ class Setup(private val db: Kv) {
                         }
                     }
                     db.put("meta", "kitauth", JSONObject().put("key", auth).toString())
-                    return KitStep(kit, device, kitBox(kit, seed, account), account, label, true)
+                    val sync = startSync(f, device, account, progress) { it.registerPassword("device", account, device) } // [SRV-21]
+                    return KitStep(kit, device, kitBox(kit, seed, account), account, label, true, sync)
                 }
             }
         } catch (e: HttpError) {
@@ -300,6 +304,46 @@ class Setup(private val db: Kv) {
     internal fun startOver() {
         check(db.all("heads").isEmpty()) { "Rootpass is already set up on this phone." }
         for (table in listOf("meta", "records", "epochs")) for (key in db.all(table).keys) db.del(table, key)
+    }
+
+    /**
+     * [CLI-13]: a new rootpass that syncs from the start registers this device before the kit is shown, so that a
+     * wrong address or a refusal ends the setup while nothing exists yet. The first unlock sends the store. `register`
+     * signs the device in at the server for the first time.
+     */
+    private suspend fun startSync(
+        f: SetupForm, device: Device, account: String, progress: (String) -> Unit, register: (SyncServer) -> Unit,
+    ): Boolean {
+        if (f.server.isBlank()) return false
+        progress("Connecting to the sync server…")
+        withContext(Dispatchers.IO) {
+            val a = SyncServer(f.server.trim())
+            register(a)
+            claimServer(a, a.origin, account, device)
+            db.put("meta", "sync", JSONObject().put("url", a.origin).put("registered", true).toString())
+            a.logout()
+        }
+        return true
+    }
+
+    /**
+     * [CLI-13]: a new rootpass starts at a server only where the identity has none yet; a second one beside it would
+     * share nothing with it. Otherwise this device's registration is taken back ([SRV-23]) and the user is told what to
+     * choose. As the extension's sync.js.
+     */
+    internal fun claimServer(api: StoreApi, origin: String, account: String, device: Device) {
+        // [SRV-16]: in direct mode the server keeps no copy, so other devices are the only sign of a rootpass in use.
+        val taken = api.call("GET", "/stores").getJSONArray("stores").length() > 0 ||
+            (api.call("GET", "/settings").optString("mode") == "direct" && api.call("GET", "/devices").getJSONArray("devices").length() > 1)
+        if (!taken) return
+        try {
+            val challenge = api.call("POST", "/challenge", JSONObject().put("account", account).toString()).getString("challenge")
+            val sig = device.signRemove(account, device.id(), unb64(challenge), origin)
+            api.call("POST", "/devices/${b64(device.id())}/remove", JSONObject().put("nonce", challenge).put("sig", b64(sig)).toString())
+        } catch (_: Exception) {
+            // The registration of a key that no longer exists opens nothing.
+        }
+        throw IllegalStateException("This server already has a Rootpass for this identity. Choose Add this phone, or Only on this phone.")
     }
 
     /** Create the first store once the kit is confirmed ([HED-2]). */
@@ -451,64 +495,93 @@ class Setup(private val db: Kv) {
         }
         return joined
     }
+}
 
-    /**
-     * Recover with the kit ([UNL-4]): open every store of `copies` (from the server or an export file) with `K ‖ R`
-     * ([KIT-3]), enroll this device in it ([ENR-4]) and, with a server, upload the new head.
-     */
-    private fun recover(
-        api: SyncServer?,
-        copies: List<JSONObject>,
-        device: Device,
-        account: String,
-        label: String,
-        kit: String,
-        r: ByteArray,
-    ): Int {
+/** The outcome of [Recovery.run]: stores recovered, with another kit, and damaged, incomplete or refused by the server. */
+data class Recovered(val n: Int, val other: Int, val failed: Int) {
+    /** What the user is told; throws when no store was recovered. `opens`: what should have opened it. */
+    fun text(opens: String): String {
+        fun stores(k: Int) = "$k store${if (k == 1) "" else "s"}"
+        val notes = mutableListOf<String>()
+        if (other > 0) notes += "${stores(other)} did not open with $opens."
+        if (failed > 0) {
+            notes += "${stores(failed)} could not be recovered: the copy is damaged or incomplete, or the server refused it. " +
+                "Keep the kit and any export file, and try another copy."
+        }
+        if (n == 0) throw IllegalStateException(if (notes.isEmpty()) "There is no store in that copy." else notes.joinToString(" "))
+        return (listOf("Recovered ${stores(n)}.") + notes + "Remove the lost devices under Devices.").joinToString(" ")
+    }
+}
+
+/**
+ * Recovery with the kit ([UNL-4]): open every store of `copies` (from the server or an export file) with `K ‖ R`
+ * ([KIT-3]), enroll this device in it ([ENR-4]) and, with a server, upload the new head. Each store on its own, so that
+ * one that cannot be recovered does not keep the user from the others; losing the server ends the recovery. As the
+ * extension's recover.js.
+ */
+class Recovery(private val db: Kv) {
+    fun run(api: StoreApi?, copies: List<JSONObject>, device: Device, account: String, label: String, kit: String, r: ByteArray): Recovered {
         var n = 0
+        var other = 0
+        var failed = 0
         for (copy in copies) {
-            val headObj = copy.getJSONObject("head")
-            val head = canon(headObj)
-            val sid = headObj.getString("store")
-            val epochs = copy.getJSONArray("epochs")
-            verifyHead(head, "", canon(epochs), account, unb64(sid)) // first contact ([HED-2])
-            val store = try {
-                Store.openWithKit(head, kit, r.copyOf(), account)
-            } catch (e: CoreException) {
-                if (e.code() == "not_enrolled") continue // a store without a kit
-                throw e
-            }
             try {
-                val listed = JSONObject(store.body()).getJSONObject("items")
-                val records = mutableMapOf<String, String>()
-                val recs = copy.getJSONArray("records")
-                for (j in 0 until recs.length()) {
-                    val rec = recs.getJSONObject(j)
-                    if (!listed.has(rec.getString("id"))) continue
-                    val c = canon(rec)
-                    store.read(c) // [HED-11]
-                    records[rec.getString("id")] = c
-                }
-                if (records.size != listed.length()) throw IllegalStateException("The copy is incomplete.")
-                // Enroll this device as after an approval, without an approver ([ENR-4]: `by` empty after a kit unlock).
-                val t = enrollmentCode()
-                store.addDevice(t, device.enrollmentRequest(t, account, label, false), ByteArray(0), now())
-                t.wipe()
-                val next = store.commit() ?: head
-                if (api != null) {
-                    api.call("PUT", "/stores/$sid", "{\"head\":$next,\"present\":${JSONArray(listed.keyList())},\"records\":[]}")
-                    db.put("meta", "base:$sid", next)
-                }
-                for ((id, c) in records) db.put("records", "$sid/$id", c)
-                db.put("heads", sid, next)
-                db.put("epochs", sid, chainEpochs(next, epochs.toString())) // [ROT-5]
-                db.put("meta", "dirty:$sid", "{}")
+                one(api, copy, device, account, label, kit, r)
                 n++
-            } finally {
-                store.erase()
-                store.destroy()
+            } catch (e: CoreException) {
+                // A store without a kit, or with another kit ([KIT-4]); any other code is a copy that fails its checks.
+                if (e.code() == "not_enrolled" || e.code() == "unlock_failed") other++ else failed++
+            } catch (_: JSONException) {
+                failed++
+            } catch (_: Incomplete) {
+                failed++
+            } catch (e: HttpError) {
+                // The server's answer about this store; without an answer, or signed out, no other store would get further.
+                if (e.status == 0 || e.code == "unauthorized") throw e
+                failed++
             }
         }
-        return n
+        return Recovered(n, other, failed)
+    }
+
+    private class Incomplete : Exception()
+
+    private fun one(api: StoreApi?, copy: JSONObject, device: Device, account: String, label: String, kit: String, r: ByteArray) {
+        val headObj = copy.getJSONObject("head")
+        val head = canon(headObj)
+        val sid = headObj.getString("store")
+        val epochs = copy.getJSONArray("epochs")
+        verifyHead(head, "", canon(epochs), account, unb64(sid)) // first contact ([HED-2])
+        val store = Store.openWithKit(head, kit, r.copyOf(), account)
+        try {
+            val listed = JSONObject(store.body()).getJSONObject("items")
+            val records = mutableMapOf<String, String>()
+            val recs = copy.getJSONArray("records")
+            for (j in 0 until recs.length()) {
+                val rec = recs.getJSONObject(j)
+                if (!listed.has(rec.getString("id"))) continue
+                val c = canon(rec)
+                store.read(c) // [HED-11]
+                records[rec.getString("id")] = c
+            }
+            if (records.size != listed.length()) throw Incomplete()
+            // Enroll this device as after an approval, without an approver ([ENR-4]: `by` empty after a kit unlock).
+            val t = enrollmentCode()
+            store.addDevice(t, device.enrollmentRequest(t, account, label, false), ByteArray(0), now())
+            t.wipe()
+            val next = store.commit() ?: head
+            val chain = chainEpochs(next, epochs.toString()) // [ROT-5]
+            if (api != null) {
+                api.call("PUT", "/stores/$sid", "{\"head\":$next,\"present\":${JSONArray(listed.keyList())},\"records\":[]}")
+                db.put("meta", "base:$sid", next)
+            }
+            for ((id, c) in records) db.put("records", "$sid/$id", c)
+            db.put("epochs", sid, chain)
+            db.put("meta", "dirty:$sid", "{}")
+            db.put("heads", sid, next)
+        } finally {
+            store.erase()
+            store.destroy()
+        }
     }
 }

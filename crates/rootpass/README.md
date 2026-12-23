@@ -1,7 +1,7 @@
 # rootpass (core)
 
-**Pre-release. Not externally reviewed. Do not store real passwords with it.** The format may still change without
-migration. Internal reviews, for example by Claude Fable, are made continuously
+**Pre-release. Not externally reviewed.** It comes with no guarantee that it works, and the format may still change
+without migration: keep a separate backup. Internal reviews, for example by Claude Fable, are made continuously
 ([docs/reviews](https://github.com/rootcard/rootpass/tree/main/docs/reviews)).
 
 The core of [rootpass](https://github.com/rootcard/rootpass), an end-to-end encrypted password manager unlocked with a

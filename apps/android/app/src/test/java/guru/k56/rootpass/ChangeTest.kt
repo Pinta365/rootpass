@@ -20,7 +20,7 @@ import java.io.File
 
 /**
  * A master password change (SPEC §3.2) on Android: the step machine ([PW-9]–[PW-13]), the change record, and with
- * `ROOTPASS_TEST_SERVER` (a rootpassd with `ROOTPASSD_PASSWORD_ACCOUNTS=1`) a change synced to another device that
+ * `ROOTPASS_TEST_SERVER` (a rootpassd) a change synced to another device that
  * keeps opening and then rekeys itself, while the server takes the new auth key ([SRV-22]).
  */
 class ChangeTest {

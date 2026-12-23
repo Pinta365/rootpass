@@ -1,6 +1,6 @@
 # rootpass: decisions
 
-The spec comes before the code, and no real passwords go in before an external review.
+The spec comes before the code.
 
 Settled design decisions. The roadmap and open work are the [GitHub issues](https://github.com/rootcard/rootpass/issues)
 ([TRIAGE.md](TRIAGE.md)); open design questions are issues labelled `decision` and SPEC §17.
@@ -12,28 +12,32 @@ Settled design decisions. The roadmap and open work are the [GitHub issues](http
 | Data | Local-first; a server copy is optional per store |
 | Server copy | Owner's choice per identity (2026-12-19): `copy` (default) or `direct`, where the server keeps no store and the devices sync with each other over WebRTC ([SRV-16], [PER-1]–[PER-4]) |
 | Server | `rootpassd`, run by another operator than the rootcard home; sees ciphertext only |
-| Unlock | A first half `R` plus a device half `D` (SPEC §3, §4). `R` comes from the rootcard vault (`app.rootpass.seed`), the default, or from a master password ([S1-1]) |
+| Unlock | A first half `R` plus a device half `D` (SPEC §3, §4). `R` comes from a master password, preselected at setup in every client (owner, 2026-12-22), or from the rootcard vault (`app.rootpass.seed`) ([S1-1]) |
 | Master password instead of rootcard | Allowed as an alternative source of `R` (owner, 2026-12-20, #50, [review](reviews/2026-12-20-master-password.md)): chosen once, when the first store is created, and exclusive; `R` is derived with Argon2id and stored nowhere; nothing outside the user's head tests a guess without `D` or the kit ([PW-1]–[PW-7]). Every client knows both kinds ([S1-2]) |
 | Switching between rootcard and a master password | Not in place (2026-12-20): the account id is part of every key, wrap and signature, so the other source is a new identity, and the items move with an export and an import ([S1-1]) |
 | Master password change | Allowed (2026-12-20, #57, SPEC §3.2): the device where it is changed rotates the store key in one head that moves its own keys and the kit to the new password and sets the new `pin(R')`; every other device keeps opening with its old keys and rekeys itself at its next unlock, after the user types the new password; a change record under `D` makes each step repeatable; two changes at once end with the one the store took first ([PW-8]–[PW-14], T-P28, AR-P30) |
-| Password identities at a server | Off unless the operator turns them on (`ROOTPASSD_PASSWORD_ACCOUNTS=1`, [SRV-20]) |
+| Sync server address | None is preset in any client; the user gives one ([CLI-13], owner, 2026-12-22) |
+| Kinds of identity at a server | Master password and rootcard are both on by default, and the operator can turn off either, not both (`ROOTPASSD_PASSWORD_ACCOUNTS=0`, `ROOTPASSD_ROOTCARD_ACCOUNTS=0`, [SRV-20], owner, 2026-12-22). Until 0.6.2 password identities were off by default |
 | Everyday unlock | Passkey with WebAuthn PRF in the extension; biometrics or screen lock through Android Keystore |
 | PIN unlock | Deferred until after v1: a 6-digit PIN only holds if a server counts attempts |
 | Emergency kit | Requires the first half: rootcard, or in a password identity the master password (`K ‖ R`, [KIT-3]). The kit alone opens nothing |
 | Feature level | Comparable to Proton Pass (brief, "Funktioner") |
 | License | `MIT OR Apache-2.0` |
-| Roadmap | GitHub issues with labels and milestones (`v1`, `External review`, `v1.1`, `v2`), triaged as TRIAGE.md says (owner, 2026-12-19) |
+| Roadmap | GitHub issues with labels and milestones (`v1`, `v1.1`, `v2`), triaged as TRIAGE.md says (owner, 2026-12-19) |
+| Review and guarantees | An external review (#4) is not a condition for a release, a store listing or real use. Clients, listings and documents say that none has been done, that nothing is guaranteed to work, and that the user should keep a separate backup (owner, 2026-12-22, #131) |
+| Name shown to users | "Rootpass", with a capital, in both clients and both stores (owner, 2026-12-22). The project, the repository, packages, file names and every technical identifier stay `rootpass` |
 | Sharing and the desktop client | Sharing between identities (#31) belongs to v1 and the native desktop client (#52) to v1.1 (owner, 2026-12-22) |
 | Unlock default | Everyday mode; strict mode is the user's choice (SPEC §17 question 1, 2026-12-19) |
 | Re-entry interval | 30 days by default and at most; the user may only shorten it ([UNL-3], 2026-12-19) |
 | Concurrent edits | The later edit wins; the other is kept as a visibly marked conflict copy ([CLI-8], [FLD-6], 2026-12-18) |
 | Site matching | No implicit www rule: `www.example.com` and `example.com` are different origins; at most 32 addresses per login ([ITM-4], 2026-12-19). Whole-site addresses (`*.example.com`, https only) are opt-in per address and match by the registrable domain from a Public Suffix List pinned in the core, refreshed before each release ([ITM-4], #38, 2026-12-21) |
 | Favorites | None: removed to keep the list simple; old `favorite` flags are ignored ([FLD-8], owner, 2026-12-19) |
-| Passkeys | Not in v1 (#24, v2): ES256 is outside rootcard's primitives ([CRY-1]) and an extension provider needs `webAuthenticationProxy`; both widen what the external review covers (2026-12-19) |
+| Passkeys | Not in v1 (#24, v2): ES256 is outside rootcard's primitives ([CRY-1]) and an extension provider needs `webAuthenticationProxy` (2026-12-19) |
 | Enrollment without a server | Not in v1: local-only devices are added from an export file with the kit ([UNL-4]); the enrollment code is typed, or on Android shown and scanned as a QR code (SPEC §17 question 3, 2026-12-19; QR #39) |
 | Autofill in frames | The top frame, or a frame of the same origin whose ancestors are all that origin ([CLI-5], 2026-12-19) |
 | Extension autofill without the vault tab | An offscreen keeper holds the device keys after unlock and locks on idle, Lock and screen lock ([CLI-3], AR-P22, 2026-12-19) |
 | Server data | One durable file per identity ([SRV-19]); quotas set by the operator, by default 16 stores and 64 MiB per identity; no old heads and no expiry, recovery is the export (SPEC §17 question 5, [SRV-10], 2026-12-19) |
+| Full server | The limit of the whole server is hard: what grows is refused, while reading, deleting, edits of the same size and rotations go on; the operator raises limits for everyone, not per identity, since the hard limit bounds the whole ([SRV-25], AR-P33, owner, 2026-12-22) |
 | Android package | `guru.k56.rootpass`, own RSA 4096 signing key (docs/ANDROID.md) |
 | Extension ID | `acopaaadbgidpgfkfaneiiplmgnmlbnb`, fixed by the Chrome Web Store listing; the Load unpacked build carries the listing's public key so it has the same ID, the store upload carries none ([CLI-12], owner, 2026-12-20) |
 | Item icons | Drawn locally (a letter tile or the type's icon); no favicons are fetched, since a favicon request would tell a third party or the network which sites the user has accounts on ([ITM-5], 2026-12-19) |

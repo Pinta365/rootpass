@@ -142,7 +142,11 @@ class SyncFlowTest {
         a.commit()
         a.sync.saveRecords(a.sid, a.records, a.store.head())
         assertEquals("pushed", a.sync(account))
-        a.sync.finishRevocations(a.api, a.sid, a.device, account, a.api.origin)
+        // While the store lists the device, its mark stays; once rotated out, the mark goes (#121).
+        a.sync.finishRevocations(a.api, a.sid, a.device, account, a.api.origin, setOf(bId))
+        assertEquals(listOf(bId), a.sync.pendingRevocations(a.sid))
+        a.sync.finishRevocations(a.api, a.sid, a.device, account, a.api.origin, setOf(b64(a.device.id())))
+        assertEquals(emptyList<String>(), a.sync.pendingRevocations(a.sid))
         assertEquals(2, a.items().size)
         val refused = runCatching { b.sync(account) }.exceptionOrNull()
         assertTrue(

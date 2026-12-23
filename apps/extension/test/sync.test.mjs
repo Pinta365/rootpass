@@ -399,6 +399,70 @@ test('[CLI-8] a sync that ends half-way leaves a store that unlocks, before or a
   }
 });
 
+/** `honest`, but it refuses every upload with `quota` while `full.is` is true, as a server without room ([SRV-10]). */
+const withLimit = (honest, full) => ({
+  call: async (method, path, body) => {
+    if (method === 'PUT' && full.is) throw new SyncError('quota', 507);
+    return honest.call(method, path, body);
+  },
+});
+
+test('[SRV-10] changes refused by a full server stay, and sync once the limit is raised', async () => {
+  const { ctx, device, honest } = await deviceWithLocalChange();
+  const full = { is: true };
+  const api = withLimit(honest, full);
+  const before = honest.state().head;
+  // Refused more than once, with another edit in between: nothing here or there changes.
+  await assert.rejects(syncStore(api, ctx), (e) => e.code === 'quota');
+  await save(ctx, undefined, item('new', 'pw-new', now + 20));
+  await assert.rejects(syncStore(api, ctx), (e) => e.code === 'quota');
+  assert.equal(honest.state().head, before);
+  const all = [...expected, 'pw-new'].sort();
+  assert.deepEqual(passwords(await unlock(device)), all);
+  full.is = false;
+  const r = await syncStore(api, ctx);
+  assert.equal(r.outcome, 'pushed');
+  assert.equal(honest.state().head, r.store.head());
+  assert.equal(honest.state().records.size, 5);
+});
+
+test('[SRV-10] a merge refused by a full server leaves the open store usable, and is made once the limit is raised', async () => {
+  const { ctx, device, honest } = await deviceWithLocalChange();
+  await otherDeviceWrites(honest, device, 3);
+  const full = { is: true };
+  const api = withLimit(honest, full);
+  await assert.rejects(syncStore(api, ctx), (e) => e.code === 'quota');
+  // The open store still takes edits, and what is saved opens.
+  await save(ctx, undefined, item('new', 'pw-new', now + 20));
+  assert.deepEqual(passwords(await unlock(device)), [...expected, 'pw-new'].sort());
+  await assert.rejects(syncStore(api, ctx), (e) => e.code === 'quota');
+  full.is = false;
+  const r = await syncStore(api, ctx);
+  assert.equal(r.outcome, 'merged');
+  // Everything from both sides, once each: the refused tries left no conflict copies.
+  const all = [...expected, 'pw-new', 'pw-other-0', 'pw-other-1', 'pw-other-2'].sort();
+  assert.deepEqual(passwords(await unlock(device)), all);
+  assert.equal(honest.state().head, r.store.head());
+});
+
+test('[CLI-8] a merge that loses to another upload is made again from the newer head', async () => {
+  const { ctx, device, honest } = await deviceWithLocalChange();
+  await otherDeviceWrites(honest, device, 1);
+  let raced = false;
+  const r = await syncStore({
+    call: async (method, path, body) => {
+      if (method === 'PUT' && !raced) {
+        raced = true;
+        await otherDeviceWrites(honest, device, 1);
+      }
+      return honest.call(method, path, body);
+    },
+  }, ctx);
+  assert.equal(r.outcome, 'merged');
+  assert.deepEqual(passwords(await unlock(device)), [...expected, 'pw-other-0', 'pw-other-0'].sort());
+  assert.equal(honest.state().head, r.store.head());
+});
+
 test('[HED-11] a record the device lacks is taken from the server where it matches the device\'s head (SY5)', async () => {
   const { ctx, device } = await deviceWithLocalChange();
   const honest = honestServer();
@@ -689,6 +753,82 @@ test('[CLI-15] 1, [SRV-4]: a removal in a store refused over its quota reaches t
   await finishRevocations(api, ctx.storeId, auth, { keepMarks: true });
   assert.deepEqual(removed, [`/devices/${phoneId}/remove`]);
   assert.deepEqual(await db.get('meta', `revoke:${ctx.storeId}`), [phoneId], 'kept until the rotation is uploaded');
+  // A device the store still lists (a rotation that did not land here yet) keeps its mark, so a later sync revokes it (#121).
+  await finishRevocations(api, ctx.storeId, auth, { listed: [phoneId] });
+  assert.deepEqual(await db.get('meta', `revoke:${ctx.storeId}`), [phoneId], 'kept while the store lists it');
   await finishRevocations(api, ctx.storeId, auth);
   assert.deepEqual(await db.get('meta', `revoke:${ctx.storeId}`), []);
+});
+
+test('[UNL-4] recovery takes every store that can be recovered and counts the others (#132)', async () => {
+  const { recover, recoveredText } = await import('../src/recover.js');
+  const r = rp.seedGenerate(random);
+  const account = 'MSWAQRX4DSKWMQ503P8J2NYWB34Q9BT7VJDDPN9NMX72A2NWJ36G';
+  const kit = rp.kitGenerate(random);
+  const copyOf = (name, withKit = kit) => {
+    const s = rp.Store.create(account, name, rp.Device.create(r, rand(32), account, random), 'Lost', false, rp.kitBox(withKit, r, account), now, random);
+    const rec = s.putItem(new Uint8Array(), item(name, 'pw'), random);
+    const head = s.commit(random);
+    s.free();
+    return { head: JSON.parse(head), epochs: [], records: [JSON.parse(rec)] };
+  };
+  const good = copyOf('Good');
+  const incomplete = { ...copyOf('Incomplete'), records: [] };
+  const forged = copyOf('Forged');
+  forged.head.rev += 1;
+  const otherKit = copyOf('Other kit', rp.kitGenerate(random));
+  const refused = copyOf('Refused');
+  const last = copyOf('Last');
+  const sent = [];
+  const api = {
+    call: async (method, path) => {
+      if (path.endsWith(refused.head.store)) throw new SyncError('quota', 507);
+      sent.push(path);
+      return {};
+    },
+  };
+  const device = rp.Device.create(r, rand(32), account, random);
+  const how = { device, account, label: 'New', kit, r };
+  const done = await recover(rp, api, [incomplete, forged, otherKit, refused, good, last], how, random);
+  assert.deepEqual(done, { n: 2, other: 1, failed: 3 });
+  assert.deepEqual(sent, [good, last].map((c) => `/stores/${c.head.store}`));
+  for (const c of [good, last]) {
+    const s = rp.Store.open(await db.get('heads', c.head.store), device);
+    assert.equal(JSON.parse(s.read(await db.get('records', `${c.head.store}/${c.records[0].id}`))).type, 'login');
+  }
+  for (const c of [incomplete, forged, otherKit, refused]) assert.equal(await db.get('heads', c.head.store), undefined);
+  assert.match(recoveredText(done, 'this kit'), /^Recovered 2 stores\. 1 store did not open with this kit\. 3 stores could not/);
+
+  // None at all is a failure that says why; without an answer from the server the recovery ends.
+  assert.throws(() => recoveredText({ n: 0, other: 0, failed: 1 }, 'this kit'), /^Error: 1 store could not be recovered/);
+  const gone = { call: async () => { throw new SyncError('timeout'); } };
+  await assert.rejects(recover(rp, gone, [good, last], how, random), (e) => e.code === 'timeout');
+});
+
+// [CLI-13]: a new rootpass starts only where the identity has none, and a refused start takes its registration back.
+test('a server that holds the identity\'s stores is not claimed for a new one', async () => {
+  const { claimServer } = await import('../src/sync.js');
+  const account = 'MSWAQRX4DSKWMQ503P8J2NYWB34Q9BT7VJDDPN9NMX72A2NWJ36G';
+  const device = rp.Device.create(rand(32), rand(32), account, random);
+  const at = (stores, mode, devices) => {
+    const calls = [];
+    const api = {
+      origin: 'https://sync.example',
+      call: async (method, path) => {
+        calls.push(`${method} ${path}`);
+        if (path === '/challenge') return { challenge: b64(rand(32)) };
+        return { stores, mode, devices };
+      },
+    };
+    return { calls, run: () => claimServer(api, { account, device }) };
+  };
+  const removal = `POST /devices/${b64(device.id)}/remove`;
+  for (const free of [at([], 'copy', [{}, {}]), at([], 'direct', [{}])]) {
+    await free.run();
+    assert.ok(!free.calls.includes(removal));
+  }
+  for (const taken of [at([{}], 'copy', [{}]), at([], 'direct', [{}, {}])]) {
+    await assert.rejects(taken.run(), /already has a Rootpass/);
+    assert.ok(taken.calls.includes(removal));
+  }
 });
