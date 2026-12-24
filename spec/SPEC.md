@@ -995,8 +995,8 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   non-extractable. The client locks after an idle time and when the screen locks, and erases `VK` and derived keys. A lock also
   takes a kit code and a pending enrollment from the page, and one that comes during an unlock stops it.
   The extension's unlocked state lives in its own extension documents, never in the service worker: the vault page,
-  and an offscreen document (the keeper) that the vault page hands `R` and `D` at unlock so that autofill works after
-  the page closes. The keeper derives the device keys, erases the halves it received, answers only the extension's own
+  the toolbar popup while it unlocks ([CLI-5]), and an offscreen document (the keeper) that either hands `R` and `D` at
+  unlock so that autofill works after the page closes. The keeper derives the device keys, erases the halves it received, answers only the extension's own
   popup, locks after the same idle time without use, and locks with the vault page's Lock and with the screen.
   Firefox has no offscreen documents: there the keeper is the background event page, which keeps itself running only
   while it has something to keep, and ending early is a lock. Firefox does not report the screen lock either, so there
@@ -1016,9 +1016,13 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   is at least 4 by 4 CSS pixels, its centre lies in the viewport (after scrolling it into view) and the field or its
   label is the topmost element there.
   In the extension the user picks the entry in the toolbar popup. While rootpass is locked the popup offers only
-  *Unlock*: the vault page then unlocks in a window of its own, because a browser may close a popup when the passkey
-  dialog opens, and shows the same entries for the tab the popup was opened on, and for no other tab. Unlocking fills
-  nothing by itself.
+  *Unlock*. Where the browser keeps a popup open during a passkey request (Chrome and Edge), the popup asks for the
+  passkey itself, hands the halves to the keeper ([CLI-3]) and shows the entries. The vault page unlocks instead, in a
+  window of its own, and shows the same entries for the tab the popup was opened on, and for no other tab: in Firefox;
+  after a popup that closed during its passkey request; and whenever the unlock needs more than the passkey, that is in
+  strict mode, when the password is due ([RC-6], [UNL-3]), during a master password change ([PW-9]), while a device
+  change waits to be finished ([CLI-15] 4), and with sync on in direct mode, while changes wait to be sent, or when the
+  last sync is more than 24 hours old, since only the vault page syncs. Unlocking fills nothing by itself.
 - **[CLI-6]** The extension requests the fewest permissions that autofill needs and declares a strict content security
   policy without remote code. It has no host permissions, except in Firefox the one of [DEV-7], where no site is.
 - **[CLI-7]** Every comparison of secrets is constant-time (rootcard [IMP-4]). Nothing that failed verification is used,

@@ -98,7 +98,7 @@ Legend: ✓ done · `#n` missing, tracked in that issue · n/a not relevant, wit
 | Feature | Rules | Extension | Android |
 |---|---|---|---|
 | Fill logins after a user action, only on a matching origin | [CLI-5], [ITM-4] | ✓ popup and keyboard shortcut | ✓ Autofill Service ([CLI-9]) |
-| Fill while locked: unlock, then pick the login, without starting over | [CLI-5], [CLI-9] | ✓ *Unlock* in the popup opens a small window that unlocks and lists what fits the tab | ✓ the autofill prompt unlocks and fills |
+| Fill while locked: unlock, then pick the login, without starting over | [CLI-5], [CLI-9] | ✓ *Unlock* in the popup asks for the passkey there and lists what fits the tab; in Firefox, and when more than the passkey is needed, a small window does | ✓ the autofill prompt unlocks and fills |
 | Fill one-time codes into a code field | [TOT-2] | ✓ | ✓ (or to the clipboard when the screen has no code field) |
 | Fill cards and identities into marked fields | [CLI-10], [CLI-9] | ✓ | ✓ (in an app only from rootpass's own picker, which names the app) |
 | Fill logins in other apps, verified by Digital Asset Links | [CLI-9] | n/a (a browser has no other apps) | ✓ |

@@ -49,6 +49,7 @@ export function launch() {
     }
     return evaluate(s, expr);
   };
+  /** Adds a virtual authenticator to `s`; resolves to `{ authenticatorId }`. */
   const authenticator = (s) => send('WebAuthn.enable', {}, s).then(() => send('WebAuthn.addVirtualAuthenticator', {
     options: {
       protocol: 'ctap2', ctap2Version: 'ctap2_1', transport: 'internal', hasResidentKey: true,
@@ -67,7 +68,12 @@ export function launch() {
   };
   /** A context of the extension that is no tab: the service worker. */
   const background = async () => {
-    const sw = (await send('Target.getTargets')).targetInfos.find((t) => t.type === 'service_worker' && t.url.startsWith('chrome-extension://'));
+    // Not one of the extensions Chrome brings itself; ours takes a moment to start after it is loaded.
+    let sw;
+    for (let i = 0; i < 40 && !sw; i++) {
+      sw = (await send('Target.getTargets')).targetInfos.find((t) => t.type === 'service_worker' && t.url.endsWith('/src/background.js'));
+      if (!sw) await sleep(250);
+    }
     return (await send('Target.attachToTarget', { targetId: sw.targetId, flatten: true })).sessionId;
   };
   /** The screen lock, as the service worker passes it on (background.js); its sender has no origin. */
@@ -103,6 +109,13 @@ export function launch() {
     const t = (await send('Target.getTargets')).targetInfos.find((x) => x.type === 'page' && x.url.includes(part));
     return t && (await send('Target.attachToTarget', { targetId: t.targetId, flatten: true })).sessionId;
   };
+  /** The real toolbar popup, opened as the extension may open it: without the activeTab permission a click gives. */
+  const openPopup = async () => {
+    await evaluate(await background(), "chrome.action.openPopup().then(() => 'ok', (e) => e.message)");
+    let s;
+    for (let i = 0; i < 40 && !(s = await find('/src/popup.html')); i++) await sleep(250);
+    return s;
+  };
   const closePage = async (s) => send('Target.closeTarget', { targetId: (await send('Target.getTargetInfo', {}, s)).targetInfo.targetId });
   const close = async () => {
     const exited = new Promise((r) => chrome.once('exit', r));
@@ -117,6 +130,6 @@ export function launch() {
   };
   return {
     send, evaluate, page, waitFor, authenticator, close, loadExtension, navigate, front, downloadTo, setFile, background, clipboard, frames,
-    runIn, closePage, lockScreen, find,
+    runIn, closePage, lockScreen, find, openPopup,
   };
 }

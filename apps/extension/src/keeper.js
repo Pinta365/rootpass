@@ -1,5 +1,6 @@
-// The keeper: an offscreen document (in Firefox the background page, firefox.js) that keeps this device unlocked for autofill after the vault page closes ([CLI-3],
-// [CLI-5]). The vault page, or in Chrome and Edge the popup, hands it the two halves `R` and `D` once it has unlocked; the keeper derives the device keys
+// The keeper: an offscreen document (in Firefox the background page, firefox.js) that keeps this device unlocked for
+// autofill after the vault page closes ([CLI-3], [CLI-5]). The vault page, or in Chrome and Edge the popup, hands it the
+// two halves `R` and `D` once it has unlocked; the keeper derives the device keys
 // and drops the halves. It answers the popup from the store as the vault page last saved it in IndexedDB, and locks
 // after IDLE_MS without use, when the vault page locks, and when the screen locks. It also clears the clipboard after the
 // vault page copies a secret ([CLI-4]), locked or not. The service worker holds nothing.

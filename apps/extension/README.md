@@ -48,9 +48,11 @@ It is gone when Firefox closes. Firefox for Android is not supported: the Androi
 
 *Open Rootpass* in the toolbar popup opens the vault in a window of its own, or brings an open one to the front, and
 the page starts its unlock at once (`#unlock` in its address, used once). While Rootpass is locked the popup shows
-*Unlock* instead: on a page that can be filled, the vault page opens small (`#fill=<tab id>`), unlocks, and lists what
-fits that tab (`src/fill.js`, the same list as the popup's); a pick fills the tab and closes the window. The passkey is
-never asked for in the popup itself: Firefox closes a popup when the passkey dialog opens (bug 2026687).
+*Unlock* instead. In Chrome and Edge the popup then asks for the passkey itself and hands the keys to the keeper
+(`src/popup-unlock.js`). In Firefox, which closes a popup when the passkey dialog opens (bug 2026687), and where the
+unlock needs more than the passkey (`src/due.js`), the vault page opens small (`#fill=<tab id>`), unlocks, and lists
+what fits that tab (`src/fill.js`, the same list as the popup's); a pick fills the tab and closes the window. A popup
+that closed during its passkey request leaves a mark, and the vault page unlocks until the browser is restarted.
 
 The last step of setup opens it with `#setup`: the vault page asks the setup page, once, for the device half it just got
 (`src/handoff.js`) and unlocks with it, so that a new user is not asked for the passkey again ([UNL-1], AR-P37).
