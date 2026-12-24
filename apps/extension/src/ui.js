@@ -23,9 +23,9 @@ export const growToVault = () => chrome.windows.getCurrent().then((w) => chrome.
  * opened it is the only one; `fill` is the id of a tab, and has the page unlock in a small window and then show what
  * fits that tab instead of the whole vault (vault.js). The page takes both from its address's fragment.
  */
-export async function openVault({ unlock = false, fill } = {}) {
+export async function openVault({ unlock = false, setup = false, fill } = {}) {
   const url = chrome.runtime.getURL('src/vault.html');
-  const ask = fill !== undefined ? `#fill=${fill}` : unlock ? '#unlock' : '';
+  const ask = fill !== undefined ? `#fill=${fill}` : setup ? '#setup' : unlock ? '#unlock' : '';
   const [open] = await chrome.runtime.getContexts({ contextTypes: ['TAB'] })
     .then((c) => c.filter((x) => x.documentUrl?.startsWith(url)));
   if (open) {

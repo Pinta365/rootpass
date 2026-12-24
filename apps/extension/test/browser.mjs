@@ -5,7 +5,7 @@
 // node test/browser.mjs --firefox [path to firefox]. Needs scripts/build-wasm.sh first.
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -421,6 +421,23 @@ try {
     check('a password identity stores no pin of R', meta && !('pin' in meta) && meta.account === account, JSON.stringify(Object.keys(meta ?? {})));
     // The button has a box of its own: with the id of the vault's `open` section it once took that section's `display: contents` and showed as white text on white.
     check('setup ends with a button that opens the vault', await a.evaluate(tabA, "!document.getElementById('done').hidden && document.getElementById('open-vault').getBoundingClientRect().width > 40"), '');
+    // [UNL-1]: Open Rootpass there opens the vault with the device half setup just got. The new
+    // window has no authenticator in Chrome, so it could not unlock by asking for the passkey itself.
+    // This tab has the authenticator and stays for the steps that follow.
+    await a.front(tabA);
+    await a.evaluate(tabA, "window.close = () => { window.closed_ = true; }; document.getElementById('open-vault').click(); 0");
+    let first;
+    for (let i = 0; i < 40 && !(first = await a.find('/src/vault.html')); i++) await sleep(250);
+    const handed = first && await a.waitFor(first, "!document.getElementById('open').hidden && document.getElementById('store-name').textContent", 10000);
+    check('the vault that setup opens is open without asking for the passkey again', handed === 'Personal', String(handed || (first && await text(a, first))));
+    check('setup closes once the vault took over', await a.waitFor(tabA, 'window.closed_ === true', 5000) === true);
+    // The keeper got the keys as at any unlock, and Lock ends it all: the next unlock asks for the passkey.
+    if (first) {
+      await a.evaluate(first, "document.getElementById('lock').click()");
+      const again = await a.evaluate(first, "import('./handoff.js').then((h) => h.takeHalf()).then((x) => x === undefined)");
+      check('the half is handed on once', again === true, String(again));
+      await a.closePage(first);
+    }
     // A browser that holds a store is never set up again from the setup page.
     await a.navigate(tabA, `${baseA}/src/setup.html`);
     await sleep(1000);
@@ -471,7 +488,9 @@ try {
     check('a wrong master password is refused', /not the master password/.test(refused ?? '') && readdirSync(plainDir).length === 0, String(refused));
     const exported = await exportWith(master);
     check('the master password allows the unencrypted export', /^Downloaded 1 items unencrypted/.test(exported ?? ''), String(exported));
-    rmSync(plainDir, { recursive: true, force: true });
+    // Chrome may still be writing the file when the page says so: removed under it, the folder would not be empty.
+    for (let i = 0; i < 40 && !readdirSync(plainDir).some((n) => n.endsWith('.json') && statSync(join(plainDir, n)).size > 0); i++) await sleep(250);
+    rmSync(plainDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 
     // [UNL-3], [PW-4], [PW-6]: when the master password is due, it is compared with the cached R behind the passkey.
     await a.evaluate(tabA, "document.getElementById('lock').click()");

@@ -12,6 +12,7 @@ import { HOST_HELP } from './prf.js';
 import { FIREFOX, NO_CONSENT, askFirefox, checkConsent, checkPasskeyHost } from './platform.js';
 import { generatePassword } from './generator.js';
 import { ASKS, IDLE_MS, answer, ownPage } from './answer.js';
+import { takeHalf } from './handoff.js';
 import { CLIPBOARD_MS } from './clipboard.js';
 import { SAVE_WAIT_MS, originOf, savePlan } from './autofill.js';
 import { showFills } from './fill.js';
@@ -98,6 +99,7 @@ let change;
 let heldR;
 let serverKey; // the keys this device signed in with at the sync server: during a change, perhaps the old ones ([PW-12])
 let strictNew; // a typed password that did not open this device in strict mode: perhaps the new one ([PW-11])
+let half; // the device half that setup handed on, until the unlock it is for ([UNL-1])
 let locks = 0; // counts locks: work that awaited across one keeps nothing it opened (review A8)
 
 // [CLI-3]: the locked page says when and why the store last locked (no secrets: the time and this message only).
@@ -108,6 +110,8 @@ function showLastLock(last) {
 
 function lock(why) {
   locks++;
+  half?.fill(0);
+  half = undefined;
   if (store && why) {
     const last = { at: now(), why };
     db.put('meta', 'lastLock', last).catch(() => {});
@@ -1868,6 +1872,8 @@ $('unlock').addEventListener('submit', async (ev) => {
   const stillHere = () => { if (locks !== gen) throw new Error('locked_meanwhile'); };
   let opened;
   let shown = false;
+  const given = half; // for this unlock only
+  half = undefined;
   try {
     await allowed;
     core = await loadCore();
@@ -1888,7 +1894,7 @@ $('unlock').addEventListener('submit', async (ev) => {
     let halves;
     let typed;
     ({ device, restore, others, cacheKey, change, r: heldR, typed } = await unlockDevice(readR, {
-      forceR: !!reason, keep: (r, d) => { halves = { r: b64(r), d: b64(d) }; },
+      half: given, forceR: !!reason, keep: (r, d) => { halves = { r: b64(r), d: b64(d) }; },
     }));
     if (restore) {
       status('');
@@ -2032,6 +2038,7 @@ $('unlock').addEventListener('submit', async (ev) => {
         ? 'That password does not open this device. If you changed the master password on another device, unlock once with the previous one; this device then moves to the new one.'
         : `Unlock failed: ${wrong ? S1_ERRORS.wrong_password : S1_ERRORS[e.message] ?? e.message}`);
   } finally {
+    given?.fill(0);
     if (!shown) unlocking = false; // a later unlock may be running by now
   }
 });
@@ -3485,9 +3492,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
 });
 for (const e of ['click', 'keydown']) document.addEventListener(e, () => store && touch());
 
-// What the toolbar popup opened this page for, in the address's fragment (ui.js): `#unlock` starts the unlock at
-// once, and `#fill=<tab id>` also shows, once unlocked, only what fits that tab ([CLI-5]): the user came to fill a
-// page, not to see the vault. The fragment is taken once, so that a reload or a restored window asks for nothing.
+// What the toolbar popup or setup opened this page for, in the address's fragment (ui.js): `#unlock` starts the unlock
+// at once, `#setup` does so with the device half of the setup that just ended (handoff.js), and `#fill=<tab id>` also
+// shows, once unlocked, only what fits that tab ([CLI-5]): the user came to fill a page, not to see the vault. The
+// fragment is taken once, so that a reload or a restored window asks for nothing.
 let fillTab; // the tab to fill, while the page shows only that
 let fillOwn = false; // whether this window was opened for it, and so closes after it
 
@@ -3535,11 +3543,11 @@ const focused = (ms = 3000) => new Promise((resolve) => {
 });
 
 async function takeAsk(first) {
-  const m = /^#(?:unlock|fill=(\d+))$/.exec(location.hash);
+  const m = /^#(?:unlock|(setup)|fill=(\d+))$/.exec(location.hash);
   if (!m) return;
   history.replaceState(null, '', location.pathname);
-  if (m[1] !== undefined) {
-    fillTab = Number(m[1]);
+  if (m[2] !== undefined) {
+    fillTab = Number(m[2]);
     fillOwn = first;
     document.body.classList.add('fill');
   } else {
@@ -3549,6 +3557,17 @@ async function takeAsk(first) {
   // Start the unlock as the Unlock button does. Not where it could only fail: without a device, without the focus, or
   // in Firefox without the passkey's host permission, which can be asked for only in a click ([DEV-7]).
   if (unlocking || !(await db.get('meta', 'device'))) return;
+  if (m[1]) {
+    // Not over a half that a lock or another unlock meanwhile has made void.
+    const gen = locks;
+    const got = await takeHalf();
+    if (got && locks === gen && !unlocking && !store) {
+      half = got;
+      $('unlock').requestSubmit();
+      return;
+    }
+    got?.fill(0);
+  }
   if (!(await focused()) || await checkPasskeyHost().then(() => false, () => true)) return;
   if (!unlocking && !store) $('unlock').requestSubmit();
 }

@@ -20,9 +20,10 @@ const credentialOf = (meta) => ({ id: unb64(meta.credentialId), transports: meta
 /**
  * Set up this device for `account` with the rootcard half `r`: a passkey with PRF, the device keys, and the cached R
  * (unless strict). `onConfirm` is called before the passkey is asked for once more, which happens when it gave no PRF
- * output at creation. Returns `{ device, meta }`; the caller frees `device`.
+ * output at creation. `keepHalf`, if given, receives `D`, which it then owns, for the unlock that follows setup
+ * (handoff.js); never in strict mode. Returns `{ device, meta }`; the caller frees `device`.
  */
-export async function setUpDevice({ account, r, label, strict, onConfirm }) {
+export async function setUpDevice({ account, r, label, strict, onConfirm, keepHalf }) {
   const core = await loadCore();
   let id = crypto.getRandomValues(new Uint8Array(16));
   const credential = await createDeviceCredential(`Rootpass ${label}`, core.prfInput(account, id));
@@ -53,7 +54,8 @@ export async function setUpDevice({ account, r, label, strict, onConfirm }) {
       const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await cacheCipherKey(core, d, account, id), r));
       meta.cache = { iv: b64(iv), ct: b64(ct) };
     }
-    d.fill(0);
+    if (keepHalf && !strict) keepHalf(d);
+    else d.fill(0);
     await db.put('meta', 'device', meta);
     return { device, meta };
   }
@@ -66,6 +68,8 @@ export async function setUpDevice({ account, r, label, strict, onConfirm }) {
  * `{ device, meta, restore, cacheKey, change, others, r }`; the caller frees `device` and `others`. `restore` is set
  * when `readR` found no seed in the rootcard vault and R came from this device's cache: the seed value to write back
  * once the user confirms ([RC-5]). `keep`, if given, receives `R` and `D` once they check out, to hand to the keeper.
+ * `half` is the `D` that setup just got and handed on (handoff.js), used instead of asking for the passkey; it is erased
+ * here, and strict mode does not use it.
  *
  * A password identity also gets, while a master password change is under way or recent ([PW-9]): `cacheKey` (the
  * non-extractable key under which the cache and the change record are kept), `change` (the decrypted record) and
@@ -73,12 +77,13 @@ export async function setUpDevice({ account, r, label, strict, onConfirm }) {
  * `r`, a copy of the `R` its own keys come from, and `typed`, a typed master password's `R` that is not one this
  * device knows (perhaps the new one of a change made elsewhere, [PW-11]); the caller checks and erases both.
  */
-export async function unlockDevice(readR, { forceR = false, keep } = {}) {
+export async function unlockDevice(readR, { forceR = false, keep, half } = {}) {
   const core = await loadCore();
   const meta = await db.get('meta', 'device');
   if (!meta) throw new Error('not_set_up');
   const id = unb64(meta.id);
-  const { d, transports } = await deviceHalf(credentialOf(meta), core.prfInput(meta.account, id));
+  if (meta.strict) half = undefined;
+  const { d, transports } = half ? { d: half } : await deviceHalf(credentialOf(meta), core.prfInput(meta.account, id));
   let r;
   try {
     if (!meta.transports && transports) {

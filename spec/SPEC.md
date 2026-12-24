@@ -577,7 +577,10 @@ from each `R` it holds and opens each head with the one its entry needs; at a re
 new password of a change made elsewhere, checked against the body's `seed` ([PW-11]).
 
 **[UNL-1]** A device unlocks in this order:
-1. Obtain `D` with user verification ([DEV-2]–[DEV-4]).
+1. Obtain `D` with user verification ([DEV-2]–[DEV-4]). The unlock that a user starts from the last step of setup MAY use
+   the `D` that setup obtained, so that the authenticator is not asked for again seconds later. Setup then keeps `D` (not
+   `R`) in memory until that unlock takes it, once, and erases it after the idle time without use and at a lock
+   ([CLI-3]). In strict mode ([UNL-2]) it is never kept.
 2. Obtain `R`: decrypt the device's cached copy with `cache_key = HKDF(D, "", frame("rootpass/device/cache/v1",
    canonical({ "account": …, "device": … })))` (AES-256-GCM, aad = empty), or, in strict mode or when no cache exists,
    read it from the rootcard vault ([RC-2]) and check its pin ([RC-4]) → `seed_changed`.
