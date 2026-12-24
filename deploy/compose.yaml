@@ -19,6 +19,7 @@ services:
       ROOTPASSD_MAX_IDENTITIES: ${ROOTPASSD_MAX_IDENTITIES:-100}
       ROOTPASSD_MAX_TOTAL_MIB: ${ROOTPASSD_MAX_TOTAL_MIB:-256}
     volumes:
+      # Everything the server keeps. The volume outlives the container; only `docker compose down -v` deletes it.
       - data:/data
     read_only: true
     cap_drop: [ALL]
