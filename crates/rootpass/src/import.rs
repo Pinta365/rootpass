@@ -13,6 +13,10 @@ pub const IMPORT_LIMIT: usize = 64 * 1024 * 1024;
 /// The most items one import returns ([LIM-1], items per store).
 pub const ITEM_LIMIT: usize = crate::head::ITEMS_MAX;
 
+/// The most fields in one row of a CSV file ([LIM-1]): no export has near as many, and a file of separators alone
+/// would otherwise take many times its size in memory.
+pub const CSV_FIELDS_MAX: usize = 256;
+
 /// Longest title, in UTF-16 code units as the extension counts them (docs/ITEMS.md [FLD-2]).
 const TITLE_MAX: usize = 256;
 
@@ -470,6 +474,9 @@ fn csv(text: &str) -> Result<Vec<Vec<String>>> {
             ',' => {
                 row.push(core::mem::take(&mut field));
                 any = true;
+                if row.len() >= CSV_FIELDS_MAX {
+                    return Err(Error::Rootcard(rootcard::Error::TooLarge));
+                }
             }
             '\r' | '\n' => {
                 if c == '\r' && chars.peek() == Some(&'\n') {

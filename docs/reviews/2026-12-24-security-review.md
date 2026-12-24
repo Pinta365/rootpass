@@ -128,7 +128,30 @@ These are the places where a flaw was most likely, and what was looked for:
 
 - Nothing was run in a browser or on a phone for this review, and `cargo clippy`, `cargo deny`, the extension's and
   the Android app's own tests were not run again; CI runs them on every change.
-- Each import format's parser, most of the Android screens and the editor part of `vault.js` were not read line by
-  line.
+- The editor part of `vault.js` was not read line by line. Each import format's parser and the Android screens that
+  handle secrets were read afterwards (below).
 - The draft for sharing between identities (#31, SPEC and THREAT_MODEL drafts) and pull request 152 were left out.
 - `rootcard` itself, WebAuthn authenticators and the Android Keystore are trusted as the threat model says.
+
+## Read afterwards
+
+The parts left out above were read the same night, at the same commit.
+
+**The import parsers** (`crates/rootpass/src/import.rs`, every format; not the 1Password parser of pull request 152).
+Every item an import returns passes the same check as an item typed in ([ITM-3]), the JSON parser bounds the nesting,
+and no index or slice can leave a string. One finding:
+
+- **I1 (low).** A CSV file of separators alone took many times its size in memory, since each empty field is a string
+  of its own: 32 MiB of commas took 800 MiB here, and the limit is 64 MiB. The client could stop. Nothing is read or
+  lost that way, and the file is one the user picks. Fixed: a row holds at most 256 fields ([LIM-1]).
+
+A JSON file of very many empty values costs memory as well, less for each byte; left as it is.
+
+**The Android screens** (`MainActivity.kt`, `Ui.kt`). No screen keeps a secret in saved state, secret fields use a
+password keyboard without suggestions, every screen sets `FLAG_SECURE` unless the user allowed screenshots and hides
+other apps' overlays, and the plain export asks for the password and wipes its bytes. Two findings:
+
+- **A1 (info).** The export file picked in setup was read whole on the main thread, whatever its size. Fixed: read
+  off the main thread with the limit of [LIM-1].
+- **A2 (info).** The two groups of the kit code that the user types to confirm the kit used the normal keyboard, which
+  may learn what is typed. Fixed: a password keyboard, as for the kit code field.
