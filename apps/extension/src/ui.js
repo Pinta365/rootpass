@@ -40,3 +40,31 @@ export async function openVault({ unlock = false, fill } = {}) {
     url: url + ask, type: 'popup', ...(isPrivate() ? { incognito: false } : {}), ...centred(fill !== undefined ? FILL : VAULT),
   });
 }
+
+/**
+ * Print a kit ([KIT-2]): a sheet with the kit's text, a `note` and nothing else of the page, sent to the browser's print
+ * dialog.
+ * The sheet is in the page only while that dialog is open; `dropKitSheet` takes it away at once, as a lock does.
+ */
+export function printKit(text, note = '') {
+  dropKitSheet();
+  const sheet = Object.assign(document.createElement('section'), { id: 'kit-sheet' });
+  const code = Object.assign(document.createElement('pre'), { textContent: text });
+  sheet.append(
+    Object.assign(document.createElement('h1'), { textContent: 'Rootpass emergency kit' }), code,
+    ...(note ? [Object.assign(document.createElement('p'), { textContent: note })] : []),
+    Object.assign(document.createElement('p'), { textContent: `Printed ${new Date().toLocaleDateString()}. Keep this paper where only you can reach it.` }),
+  );
+  document.body.append(sheet);
+  document.body.classList.add('print-kit');
+  window.addEventListener('afterprint', dropKitSheet, { once: true });
+  window.print();
+}
+
+export function dropKitSheet() {
+  document.getElementById('kit-sheet')?.remove();
+  document.body.classList.remove('print-kit');
+}
+
+/** What a rootcard identity's printed kit says under the code ([KIT-2], [KIT-3]); a password identity's text has its own. */
+export const ROOTCARD_KIT_NOTE = 'This kit and your rootcard password together open everything. Keep the kit apart from your rootcard recovery card.';

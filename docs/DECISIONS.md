@@ -21,6 +21,7 @@ Settled design decisions. The roadmap and open work are the [GitHub issues](http
 | Everyday unlock | Passkey with WebAuthn PRF in the extension; biometrics or screen lock through Android Keystore |
 | PIN unlock | Deferred until after v1: a 6-digit PIN only holds if a server counts attempts |
 | Emergency kit | Requires the first half: rootcard, or in a password identity the master password (`K ‖ R`, [KIT-3]). The kit alone opens nothing |
+| Emergency kit on paper | Written down or printed, never a file (2026-12-24, #168, [KIT-2]): the extension prints the kit as a sheet of its own and says not to save it as a file; no client writes a kit file, since a file is copied, synced and backed up without the user seeing it. Android does not print: its print services can be another company's app or cloud |
 | Feature level | Comparable to Proton Pass (brief, "Funktioner") |
 | License | `MIT OR Apache-2.0` |
 | Roadmap | GitHub issues with labels and milestones (`v1`, `v1.1`, `v2`), triaged as TRIAGE.md says (owner, 2026-12-19) |

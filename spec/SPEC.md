@@ -354,13 +354,15 @@ enrolled.
   of `SHA-256(frame("rootpass/kit/check/v1", K))`; these 56 characters in 14 groups of four separated by `-`, prefixed
   `RP1-`. A client accepts it
   case-insensitively with the substitutions of rootcard §3.2 and rejects a bad checksum → `bad_kit`.
-- **[KIT-2]** The kit is created at setup, shown once as printable text and a file, and confirmed by retyping two groups
-  chosen at random, numbered as the kit is written (`RP1` is group 1 and never asked). In a password identity the kit also states the account id ([PW-1]), and the user confirms that
+- **[KIT-2]** The kit is created at setup, shown once as text that the user writes down or prints, and confirmed by
+  retyping two groups chosen at random, numbered as the kit is written (`RP1` is group 1 and never asked). In a password identity the kit also states the account id ([PW-1]), and the user confirms that
   it is saved instead of retyping groups, since the master password was confirmed at the start ([PW-3]). There the
   kit and the master password are everything ([KIT-3]): the client says so at setup and on the kit itself, and tells
   the user to keep the kit apart from anything that holds the password and never to write the password on it. It is the
-  only way back when every device is lost (§8.3). The kit SHOULD be stored apart from the
-  rootcard recovery card, since the kit alone opens nothing but together with a rootcard password it opens everything
+  only way back when every device is lost (§8.3). A client that can print offers to print the kit as a sheet of its
+  own, with the same advice on it, and tells the user not to save it as a file. No client writes the kit to a file: a
+  file is copied by backups and sync tools and can sit beside what holds the password. The kit SHOULD be stored apart
+  from the rootcard recovery card, since the kit alone opens nothing but together with a rootcard password it opens everything
   ([KIT-3]).
 
 ### 5.2 Kit key

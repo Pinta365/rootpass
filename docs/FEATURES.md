@@ -22,6 +22,7 @@ Legend: ✓ done · `#n` missing, tracked in that issue · n/a not relevant, wit
 |---|---|---|---|
 | Setup starts with a master password and only on this device; the rootcard fields show only with rootcard. Sync is one control that is off, *Sync with a server*: the server's address and what a sync server is show only with it on, or where a server is needed (adding a device, recovery without an export file). The device's name and strict mode are under *More options* | [S1-1], [CLI-13] | ✓ | ✓ |
 | Sign in with the rootcard identity and create the first store with an emergency kit, kit shown once and two groups retyped | [KIT-2], §3 | ✓ | ✓ |
+| Print the emergency kit as a sheet of its own (at setup, with a new kit and with a master password change); no kit file is written | [KIT-2] | ✓ | n/a (Android prints through print services, which can be another company's app or its cloud; the kit is written down, and screenshots are blocked) |
 | A master password instead of a rootcard identity: chosen when the first store is created, typed twice as the first step (no kit groups retyped), kit states the account id | [S1-1], [PW-1]–[PW-6], [KIT-2] | ✓ | ✓ |
 | Join, recover, unlock, strict mode and re-entry in a password identity; the app names the right secret for the identity's kind and shows the account id for a new device | [S1-2], [PW-4], [PW-5], [SRV-21], [SRV-22] | ✓ | ✓ |
 | Sync, new kit and unencrypted export in a password identity (no rootcard password asked) | [SRV-21], [SRV-22], [KIT-5], [EXP-3] | ✓ | ✓ |

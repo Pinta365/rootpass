@@ -2,7 +2,7 @@
 // and on demand; the keeper (keeper.js) keeps the device unlocked for the popup until its own idle time ([CLI-3]). Values are shown as text only ([ITM-5]); secrets are hidden until revealed
 // ([FLD-4]).
 import { loadCore, random } from './core.js';
-import { ERROR, growToVault } from './ui.js';
+import { ERROR, ROOTCARD_KIT_NOTE, dropKitSheet, growToVault, printKit } from './ui.js';
 import { b64, keysFor, readChange, same, sealCache, sealChange, unlockDevice, unb64 } from './device.js';
 import { KEEP_OLD_DAYS, equal, nextStep, storesStep } from './change.js';
 import { compareLogs, fetchLog, signIn } from './rootcard-client.js';
@@ -542,12 +542,16 @@ $('kit-new').addEventListener('submit', async (ev) => {
 
 function hideKit() {
   newKit = undefined;
+  dropKitSheet(); // a sheet that waits in the print dialog ([CLI-3])
   $('kit-code').textContent = '';
   $('kit-confirm').reset();
   $('kit-show').hidden = true;
   $('kit-new').hidden = false;
 }
 $('kit-cancel').addEventListener('click', hideKit);
+// [KIT-2]: the kit on paper, from the two places that show a new one.
+$('kit-print').addEventListener('click', () => printKit($('kit-code').textContent, pw ? '' : ROOTCARD_KIT_NOTE));
+$('pw-kit-print').addEventListener('click', () => printKit($('pw-kit-code').textContent));
 $('add-custom').addEventListener('click', () => $('custom').append(customRow()));
 $('filter').addEventListener('change', render);
 
@@ -983,6 +987,7 @@ function hidePwChange() {
   pwChange?.r.fill(0);
   pwChange?.r2.fill(0);
   pwChange = undefined;
+  dropKitSheet();
   $('pw-kit-code').textContent = '';
   $('pw-change-show').hidden = true;
   $('pw-change').hidden = false;

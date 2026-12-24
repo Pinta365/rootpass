@@ -376,6 +376,14 @@ try {
     const [kit, account] = [(kitText ?? '').split('\n')[0], /Account id: (U[0-9A-Z]{26})\n/.exec(kitText ?? '')?.[1]];
     check('password setup shows the kit with the account id', /^RP1-/.test(kit) && !!account, kitText ? 'RP1-… / account id' : await text(a, tabA));
     check('the kit says to keep it apart from the master password', /together open everything\. Keep the kit apart/.test(kitText ?? ''), '');
+    // [KIT-2]: Print sends a sheet with the kit's text and nothing else of the page; it is gone when the dialog closes.
+    const printed = JSON.parse(await a.evaluate(tabA, `(() => { let seen = 'not printed';
+      window.print = () => { const sheet = document.getElementById('kit-sheet');
+        seen = sheet && document.body.classList.contains('print-kit') && sheet.parentElement === document.body ? sheet.textContent : 'no sheet'; };
+      document.getElementById('kit-print').click(); window.dispatchEvent(new Event('afterprint'));
+      return JSON.stringify([seen, !document.getElementById('kit-sheet') && !document.body.classList.contains('print-kit')]); })()`));
+    check('the kit prints as a sheet of its own, which is then gone', printed[0].includes(kit) && printed[0].includes(account) && /never write the password on it/.test(printed[0]) && printed[1] === true,
+      printed[0].replace(/RP1-[0-9A-Z-]+/g, 'RP1-…'));
     const groups = await a.evaluate(tabA, "[...document.querySelectorAll('.kit-group')].every((l) => l.hidden)");
     check('no kit groups are retyped in a password identity', groups === true, String(groups));
     await a.evaluate(tabA, "document.getElementById('kit-confirm').requestSubmit()");
@@ -495,9 +503,11 @@ try {
       await a.waitFor(tabA, "!document.getElementById('open').hidden && 'open'", 30000);
       await a.evaluate(tabA, `(() => { const f = document.getElementById('kit-new'); f.password.value = ${JSON.stringify(master)}; f.requestSubmit(); })()`);
       const kitUp = await a.waitFor(tabA, "!document.getElementById('kit-show').hidden && /RP1-/.test(document.getElementById('kit-code').textContent)", 30000);
+      // [KIT-2]: with the print dialog open (it never closes here), the sheet for the printer holds the kit too.
+      const sheetUp = await a.evaluate(tabA, "window.print = () => {}; document.getElementById('kit-print').click(); /RP1-/.test(document.getElementById('kit-sheet')?.textContent ?? '')");
       await a.lockScreen();
-      const kitLeft = await a.waitFor(tabA, "document.getElementById('open').hidden && [document.getElementById('kit-code').textContent, document.getElementById('kit-show').hidden].join('/')", 10000);
-      check('a lock clears a new kit that is on screen', kitUp === true && kitLeft === '/true', kitLeft === '/true' ? '' : 'the code is still there');
+      const kitLeft = await a.waitFor(tabA, "document.getElementById('open').hidden && [document.getElementById('kit-code').textContent, document.getElementById('kit-show').hidden, !document.getElementById('kit-sheet')].join('/')", 10000);
+      check('a lock clears a new kit that is on screen, and its sheet for the printer', kitUp === true && sheetUp === true && kitLeft === '/true/true', kitLeft === '/true/true' ? '' : `the code is still there (${sheetUp} ${kitLeft})`);
       await a.evaluate(tabA, "document.getElementById('unlock').requestSubmit()");
       await a.waitFor(tabA, "!document.getElementById('open').hidden && 'open'", 30000);
     }

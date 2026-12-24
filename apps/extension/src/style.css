@@ -297,3 +297,13 @@ button.back { display: none; }
 #code-list .text > :first-child { font-weight: 600; }
 #code-list .text .sub { font-size: 12.5px; }
 #code-list .left { font-size: 12px; }
+
+/* A printed kit ([KIT-2]): the sheet alone, black on white. On the screen it does not show. */
+#kit-sheet { display: none; }
+.print-note { font-size: 13px; }
+@media print {
+  body.print-kit { background: #fff; color: #000; }
+  body.print-kit > :not(#kit-sheet) { display: none !important; }
+  body.print-kit > #kit-sheet { display: block; padding: 24px; font-size: 14px; }
+  body.print-kit > #kit-sheet pre { background: #fff; color: #000; border: 1px solid #000; font-size: 18px; }
+}

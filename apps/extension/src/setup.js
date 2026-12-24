@@ -1,5 +1,5 @@
 import { loadCore, random } from './core.js';
-import { ERROR, openVault } from './ui.js';
+import { ERROR, ROOTCARD_KIT_NOTE, dropKitSheet, openVault, printKit } from './ui.js';
 import { signIn } from './rootcard-client.js';
 import { setUpDevice } from './device.js';
 import { HOST_HELP, PRF_HELP } from './prf.js';
@@ -282,10 +282,14 @@ function showKit(core, { account, kit, kitBox, device, label, text, check, sync 
     store.free();
     device.free();
     $('kit-code').textContent = '';
+    dropKitSheet();
     $('kit').hidden = true;
     finished('Rootpass is set up.', { local: !sync, sync });
   }, { once: false });
 }
+
+// [KIT-2]: the kit on paper. A password identity's text says what to keep it apart from; a rootcard identity's gets a note.
+$('kit-print').addEventListener('click', () => printKit($('kit-code').textContent, $('kit-text-rootcard').hidden ? '' : ROOTCARD_KIT_NOTE));
 
 const confirmPasskey = () => status('Passkey created. Confirm with it once more, so that Rootpass can read this device\'s key from it…');
 

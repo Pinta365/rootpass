@@ -36,7 +36,7 @@ belongs to.
 | P2 | Store key `VK` and keys derived from it | Client memory while unlocked; wrapped in heads | Wraps to device and kit boxes ([HED-8]) |
 | P3 | rootcard half `R` | rootcard vault private data; device cache under `D` (everyday mode) | rootcard vault encryption; `D` |
 | P4 | Device half `D` | Authenticator (PRF), Android Keystore | User verification ([DEV-1]–[DEV-4]) |
-| P5 | Kit code `K` | Paper or file kept by the user | User custody ([KIT-2]) |
+| P5 | Kit code `K` | Paper kept by the user | User custody ([KIT-2]) |
 | P6 | rootcard password | User's head; client memory during unlock | rootcard (Argon2id, never sent) |
 | P10 | Master password of a password identity ([PW-2]); `R` derived from it | User's head; client memory during unlock; `R` cached under `D` (everyday mode) | Argon2id; no verifier anywhere without `D` or `K` ([PW-4]) |
 | P7 | Heads and item records | Devices, server, export files | Encryption, head signature, chain ([HED-2]) |
@@ -152,6 +152,8 @@ it still lacks `D` (G-P1).
   place; replace it after any doubt ([KIT-4]). In a password identity the pair is the kit and the master password:
   the kit is kept apart from anything that holds the password (a note, a hint, another password manager), and the
   password is never written on it. The client says so at setup and prints it on the kit ([KIT-2]).
+  A kit that is printed passes through the printer and its queue, and the print dialog can save a PDF: the client offers
+  no kit file, and says to use a printer of one's own and not to save a file. Writing it by hand avoids both.
 - **AR-P2: A stolen device that is not yet revoked can race the revocation.** It holds `VK` and can sign a new epoch of
   its own. The server keeps whichever head arrives first; the owner then sees `fork` and moves the items to a new store
   from a trusted device. With the server's help a revoked device can also give a device that has not yet seen the real
