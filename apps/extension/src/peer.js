@@ -7,13 +7,16 @@ import { random } from './core.js';
 import { SyncError } from './sync.js';
 
 const CHUNK = 16 * 1024;
-const MAX_MESSAGE = 16 * 1024 * 1024;
+const MAX_MESSAGE = 64 * 1024 * 1024; // a whole store ([LIM-1])
 // A message in more chunks than this is refused: frames with little or no payload would otherwise grow the buffer.
-const MAX_FRAMES = MAX_MESSAGE / 1024;
+const MAX_FRAMES = 16 * 1024;
+// Chromium closes a channel with more than 16 MiB waiting to be sent, so a large message goes out as the channel drains.
+const BUFFERED_MAX = 1024 * 1024;
+const BUFFERED_LOW = 256 * 1024;
 const GATHER_MS = 4000;
 const ANSWER_MS = 20_000;
 const OPEN_MS = 15_000;
-const CALL_MS = 60_000;
+const QUIET_MS = 60_000; // a call fails when nothing has moved on its channel for this long
 const POLL_MS = 2000;
 
 const now = () => Math.floor(Date.now() / 1000);
@@ -56,28 +59,51 @@ function gathered(pc) {
  * A request/reply link over an open data channel ([PER-2]). Messages are canonical-enough JSON, split into chunks of at
  * most 16 KiB: one byte (1 = more follows, 0 = last) and the data. `serve(request)` answers the other side's requests.
  */
-export function link(channel, serve) {
+export function link(channel, serve, quietMs = QUIET_MS) {
   channel.binaryType = 'arraybuffer';
+  channel.bufferedAmountLowThreshold = BUFFERED_LOW;
   let parts = [];
   let size = 0;
   let next = 1;
   const waiting = new Map();
   let closed = false;
+  let moved = 0; // when a chunk last went out or came in
+  let sending = Promise.resolve(); // messages go out one after the other, never mixed
   const fail = (code) => {
     closed = true;
     for (const w of waiting.values()) w.reject(new SyncError(code));
     waiting.clear();
   };
-  const send = (value) => {
-    const bytes = enc.encode(JSON.stringify(value));
-    if (bytes.length > MAX_MESSAGE) throw new SyncError('too_large');
+  const drained = () => new Promise((resolve) => {
+    const done = () => {
+      channel.removeEventListener('bufferedamountlow', done);
+      channel.removeEventListener('close', done);
+      resolve();
+    };
+    channel.addEventListener('bufferedamountlow', done);
+    channel.addEventListener('close', done);
+  });
+  const chunks = async (bytes) => {
     for (let i = 0; i < bytes.length || i === 0; i += CHUNK) {
+      if (channel.bufferedAmount > BUFFERED_MAX) await drained();
+      if (closed) return;
       const piece = bytes.subarray(i, i + CHUNK);
       const frame = new Uint8Array(piece.length + 1);
       frame[0] = i + CHUNK < bytes.length ? 1 : 0;
       frame.set(piece, 1);
       channel.send(frame);
+      moved = Date.now();
     }
+  };
+  const send = (value) => {
+    const bytes = enc.encode(JSON.stringify(value));
+    if (bytes.length > MAX_MESSAGE) throw new SyncError('too_large');
+    sending = sending.then(() => chunks(bytes)).catch(() => {
+      // Now and then (about 1 in 500 connections) Chromium leaves the answering side's open channel `connecting` for
+      // good: it receives, but `send` throws (#160). Close it, so the other device does not wait for its timeout.
+      channel.close();
+      fail('closed');
+    });
   };
   const receive = async (msg) => {
     if (msg.id === undefined) return;
@@ -92,14 +118,7 @@ export function link(channel, serve) {
       try {
         send({ id: msg.id, reply });
       } catch (e) {
-        if (e.code === 'too_large') {
-          send({ id: msg.id, reply: { code: 'too_large' } });
-          return;
-        }
-        // Now and then (about 1 in 500 connections) Chromium leaves the answering side's open channel `connecting` for
-        // good: it receives, but `send` throws (#160). Close it, so the other device does not wait for its timeout.
-        channel.close();
-        fail('closed');
+        send({ id: msg.id, reply: { code: e.code ?? 'failed' } }); // `too_large`
       }
     } else if (waiting.has(msg.id)) {
       const w = waiting.get(msg.id);
@@ -111,6 +130,7 @@ export function link(channel, serve) {
   channel.addEventListener('message', (ev) => {
     const frame = new Uint8Array(ev.data);
     if (frame.length === 0) return;
+    moved = Date.now();
     size += frame.length - 1;
     if (size > MAX_MESSAGE || parts.length >= MAX_FRAMES) {
       channel.close();
@@ -138,9 +158,26 @@ export function link(channel, serve) {
     ask(req) {
       if (closed) return Promise.reject(new SyncError('closed'));
       const id = next++;
-      const p = new Promise((resolve, reject) => waiting.set(id, { resolve, reject }));
       send({ id, req });
-      return race(p, CALL_MS, 'timeout');
+      moved = Date.now();
+      return new Promise((resolve, reject) => {
+        let timer;
+        // A large store may take minutes on a slow connection: only silence ends the call.
+        const look = () => {
+          const left = moved + quietMs - Date.now();
+          if (left > 0) {
+            timer = setTimeout(look, left);
+          } else {
+            waiting.delete(id);
+            reject(new SyncError('timeout'));
+          }
+        };
+        waiting.set(id, {
+          resolve: (v) => { clearTimeout(timer); resolve(v); },
+          reject: (e) => { clearTimeout(timer); reject(e); },
+        });
+        look();
+      });
     },
     close() {
       closed = true;

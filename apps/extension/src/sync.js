@@ -319,16 +319,17 @@ export function align(store, records, ref, shared, { rekeyed = false } = {}) {
 
 /**
  * [CLI-15] 1: sync each store of `ids` in turn with `one`. A store the server refuses over its quota ([SRV-10]
- * `quota`) does not stop the others; any other error does. Returns the stores refused.
+ * `quota`), or that is too large to sync ([SRV-28], [LIM-1] `too_large`), does not stop the others; any other error does.
+ * Returns the stores refused, a map from store to code.
  */
 export async function eachStore(ids, one) {
-  const refused = [];
+  const refused = new Map();
   for (const sid of ids) {
     try {
       await one(sid);
     } catch (e) {
-      if (e.code !== 'quota') throw e;
-      refused.push(sid);
+      if (e.code !== 'quota' && e.code !== 'too_large') throw e;
+      refused.set(sid, e.code);
     }
   }
   return refused;

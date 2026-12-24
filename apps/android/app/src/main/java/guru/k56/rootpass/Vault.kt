@@ -1704,6 +1704,10 @@ object Vault {
     private fun quotaNote(n: Int) = (if (n == 1) "1 store was" else "$n stores were") +
         " not synced: the sync server is full, or keeps no more for this identity. Your changes stay on this phone until it has room."
 
+    /** [SRV-28], [PER-2]: stores of more than a device sends or reads whole. */
+    private fun tooLargeNote(n: Int) = (if (n == 1) "1 store is" else "$n stores are") +
+        " too large to sync: delete some items. Your changes stay on this phone until then."
+
     private fun syncFailed(code: String) = when (code) {
         "fetch_failed" -> "Could not reach the server. Will try again later."
         "busy" -> "The server was busy. Will try again later."
@@ -1751,7 +1755,7 @@ object Vault {
                     var seenAt: SyncServer? = null
                     var failed: String? = null
                     // [CLI-15] 1: every open store, each on its own; a core error in one leaves the others, and so does
-                    // a store the server refuses over its quota.
+                    // a store the server refuses over its quota, or that is too large.
                     val refused = eachStore(openIds()) { sid ->
                         val o = open[sid] ?: return@eachStore
                         fun once(fresh: Boolean): Pair<SyncServer, Sync.Result> {
@@ -1779,10 +1783,17 @@ object Vault {
                             failed = reopenSaved(e.code(), listOf(sid)) ?: return@withLock null
                         }
                     }
-                    if (refused.isNotEmpty()) failed = failed ?: quotaNote(refused.size)
-                    // A store refused over its quota did not upload its rotation, but a device removed from it is removed
+                    if (refused.isNotEmpty()) {
+                        val large = refused.values.count { it == "too_large" }
+                        val notes = listOfNotNull(
+                            (refused.size - large).takeIf { it > 0 }?.let(::quotaNote),
+                            large.takeIf { it > 0 }?.let(::tooLargeNote),
+                        )
+                        failed = failed ?: notes.joinToString(" ")
+                    }
+                    // A store refused did not upload its rotation, but a device removed from it is removed
                     // at the server now; its mark stays until the rotation is uploaded ([CLI-15] 1, [SRV-4]).
-                    for (sid in refused) {
+                    for (sid in refused.keys) {
                         runCatching {
                             val a = session(cfg, false)
                             sync.finishRevocations(a, sid, serverKey ?: d, account, a.origin, listedIn(sid), keepMarks = true)
@@ -2223,12 +2234,13 @@ object Vault {
         setSyncState("Looking for your other devices…")
         val done = mutableListOf<String>()
         val away = mutableListOf<String>()
+        val large = mutableSetOf<String>()
         for (peer in peers) {
             var l: Link? = null
             try {
                 l = withContext(Dispatchers.IO) { n.connect(peer) }
                 links[peer] = l
-                done += syncWithPeer(l)
+                done += syncWithPeer(l, large)
             } catch (e: SyncError) {
                 away += e.code()
             } catch (e: HttpError) {
@@ -2252,7 +2264,7 @@ object Vault {
                     } catch (_: Exception) {
                         // Tried again at the next sync.
                     }
-                    if (done.isNotEmpty() && away.isEmpty()) sync.finishKit(sid)
+                    if (done.isNotEmpty() && away.isEmpty() && sid !in large) sync.finishKit(sid)
                 }
             }
             refreshSeen(serverApi(cfg), epoch.get())
@@ -2263,7 +2275,8 @@ object Vault {
         publish()
         setSyncState(
             if (done.isNotEmpty()) {
-                "Synced directly with ${done.size} device${if (done.size == 1) "" else "s"} at ${timeNow()}."
+                "Synced directly with ${done.size} device${if (done.size == 1) "" else "s"} at ${timeNow()}." +
+                    if (large.isEmpty()) "" else " " + tooLargeNote(large.size)
             } else {
                 "Directly: no other device reachable at ${timeNow()}. Devices sync when both are unlocked."
             },
@@ -2272,9 +2285,10 @@ object Vault {
 
     /**
      * Sync with one peer over an open link: each store both hold, as with a server, and on a fork let the peer merge
-     * onto ours ([PER-2]). A store the peer holds and this phone does not is offered ([CLI-15] 5).
+     * onto ours ([PER-2]). A store too large to send does not stop the others ([CLI-15] 1) and is added to `large`. A
+     * store the peer holds and this phone does not is offered ([CLI-15] 5).
      */
-    private suspend fun syncWithPeer(l: Link): String = withContext(Dispatchers.IO) {
+    private suspend fun syncWithPeer(l: Link, large: MutableSet<String>): String = withContext(Dispatchers.IO) {
         val stores = l.ask(JSONObject().put("t", "stores")).optJSONArray("stores") ?: JSONArray()
         val theirs = (0 until stores.length()).map { stores.getJSONObject(it).optString("store") }
         val outcomes = mutableListOf<String>()
@@ -2290,15 +2304,20 @@ object Vault {
                     res.outcome
                 } catch (e: Exception) {
                     val code = if (e is HttpError) e.code else e.code()
-                    if (code != "stale" && code != "fork") throw e
+                    if (code == "too_large" && !l.closed) large += sid else if (code != "stale" && code != "fork") throw e
                     null
                 }
             }
             if (outcome != null) {
                 outcomes += outcome
-            } else {
-                l.ask(JSONObject().put("t", "pull").put("store", sid))
-                outcomes += "merged there"
+            } else if (sid !in large) {
+                try {
+                    l.ask(JSONObject().put("t", "pull").put("store", sid))
+                    outcomes += "merged there"
+                } catch (e: HttpError) {
+                    if (e.code != "too_large" || l.closed) throw e
+                    large += sid
+                }
             }
         }
         for (sid in theirs) {

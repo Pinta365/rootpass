@@ -118,6 +118,10 @@ When users say that sync reports a full server:
 2. Raise that setting (for `ROOTPASSD_MAX_TOTAL_MIB`, the memory limit with it) and restart. Nothing held is lost.
 3. The clients kept their changes and upload them at their next sync: at an unlock, after an edit or with *Sync now*.
 
+A store that would take more than 63 MiB as JSON (about 47 MiB of what the limits count) is refused with `too_large`,
+whatever the settings, since no client could read it ([SRV-28]). The user has to delete items; raising a limit does not
+help, and the log names no setting.
+
 Limits can be lowered the same way, also below what is held: nothing is deleted, and what is over the limit can still be
 read, edited and made smaller. There is no limit for a single identity: raise `ROOTPASSD_MAX_MIB` for everyone, since
 `ROOTPASSD_MAX_TOTAL_MIB` still bounds the whole.

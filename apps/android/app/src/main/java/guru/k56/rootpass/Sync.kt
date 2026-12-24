@@ -12,17 +12,18 @@ import guru.k56.rootpass.core.verifyHead
 class SyncError(code: String) : Exception(code)
 
 /**
- * [CLI-15] 1: sync each store of `ids` in turn with `one`. A store the server refuses over its quota ([SRV-10] `quota`)
- * does not stop the others; any other error does. Returns the stores refused.
+ * [CLI-15] 1: sync each store of `ids` in turn with `one`. A store the server refuses over its quota ([SRV-10] `quota`),
+ * or that is too large to sync ([SRV-28], [LIM-1] `too_large`), does not stop the others; any other error does. Returns the
+ * stores refused, with the code.
  */
-inline fun eachStore(ids: List<String>, one: (String) -> Unit): List<String> {
-    val refused = mutableListOf<String>()
+inline fun eachStore(ids: List<String>, one: (String) -> Unit): Map<String, String> {
+    val refused = linkedMapOf<String, String>()
     for (sid in ids) {
         try {
             one(sid)
         } catch (e: HttpError) {
-            if (e.code != "quota") throw e
-            refused += sid
+            if (e.code != "quota" && e.code != "too_large") throw e
+            refused[sid] = e.code
         }
     }
     return refused

@@ -794,6 +794,13 @@ THREAT_MODEL.md AR-P2.
   a full server does not hold up revoking a device, except in the rare case that a step is just full or that the same
   upload carries larger changes. Also then the device is removed at the server at once ([CLI-15] item 1).
 
+- **[SRV-28]** **A store stays readable.** The server refuses a head write that makes its store larger when the store,
+  written as one head write that carries every record, would take more than 63 MiB → 413 `too_large`, whatever the
+  quotas ([SRV-10], [SRV-25]). A write that makes the store no larger is never refused for this. The client keeps its
+  changes and says that the store is too large ([CLI-15] item 1). *Rationale:* a client reads and sends at most 64 MiB
+  ([LIM-1]); a store that grew past that in small steps could not be read by another device, nor rotated ([ROT-1]). The
+  last MiB leaves room for what a rotation or an approval adds.
+
 - **[SRV-26]** **Memory in flight.** The server bounds what it holds only for a moment, apart from [SRV-25]:
   - The bytes of request bodies being read or handled and of answers being written share a budget of the whole server,
     set by the operator; what does not fit → 503 `busy`, and the client tries again at its next sync. A body counts as it
@@ -908,8 +915,11 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   certificate fingerprint, so a signed description binds the connection to the two devices; the server and a TURN
   relay cannot take part in it. Neither `box` key travels ([HED-12]).
 - **[PER-2]** **Channel.** The devices open one ordered, reliable data channel named `rootpass/1`. Each message is the
-  canonical JSON of a request or a reply, sent in chunks of at most 16 KiB, at most 16 MiB in all → `too_large`; a
-  receiver MAY refuse a message in more than 16 384 chunks → `too_large`. The
+  canonical JSON of a request or a reply, sent in chunks of at most 16 KiB, at most 64 MiB in all → `too_large`; a
+  receiver MAY refuse a message in more than 16 384 chunks → `too_large`. A sender hands the channel more only as it
+  drains, and sends one message after the other. A call waits as long as chunks go out or come in, and fails after 60 s
+  without any → `timeout`. *Rationale:* 64 MiB is what a device exchanges with a server too ([LIM-1]), so a store that
+  syncs one way syncs the other; browsers close a channel with too much waiting to be sent (Chromium: 16 MiB). The
   offering device asks and the answering device serves, with the same meaning as the server's endpoints:
   `{"t": "stores"}` → `{stores: [{store, epoch, rev}]}`; `{"t": "get", store}` → `{head, epochs, records}`;
   `{"t": "put", store, head, present, records, epochs?}` → `{rev}`, or an error `{code}`. The answering device treats a
@@ -1163,10 +1173,11 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
      unlock fails only when no store opens. A device change for every store (item 4) is recorded for it as well and
      made once it opens. A removal is recorded for every store the device holds, whether it lists the device or not. Autofill ([CLI-5], [CLI-9], [CLI-10]) answers from the
      items of every open store, and names an item by its store id and its item id. It syncs every open store
-     ([CLI-8]); a store the server refuses over a limit (`quota`, [SRV-10], [SRV-25]) does not stop the others, and the client
-     says how many stores were not synced. A move to another server ([CLI-14]) checks and uploads every store, and
+     ([CLI-8]); a store the server refuses over a limit (`quota`, [SRV-10], [SRV-25]), or that is too large for the server
+     or a peer (`too_large`, [SRV-28], [PER-2]), does not stop the others, and the client says how many stores were not
+     synced and why. A move to another server ([CLI-14]) checks and uploads every store, and
      deletes the old server's copy only when that server holds no store the device lacks. A device removed from a
-     store the server refuses over its quota is still removed at the server ([SRV-4]); the store's rotation is
+     store the server refuses for either reason is still removed at the server ([SRV-4]); the store's rotation is
      uploaded once the server takes it.
   2. It shows one store at a time, chosen in a store selector that lists every open store by name. New items, folders
      and imports from other password managers ([EXP-4]) go to the selected store, and the selected store can be
@@ -1274,6 +1285,8 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   | Server challenge lifetime | 60 s |
   | Import file | 64 MiB, and 256 fields in one row of a CSV file → `too_large` |
   | A request to the server ([SRV-11]) | 8 MiB, a head write 64 MiB → `too_large` |
+  | A message between two devices ([PER-2]) | 64 MiB → `too_large` |
+  | A store at the server, as one head write ([SRV-28]) | 63 MiB to grow → `too_large` |
   | A response a client reads from the server or the home | 64 MiB → `too_large` |
   | A server or home that sends nothing | 30 s, then the call fails |
   | A breach-check range response ([BRE-2]) | 2 MiB → `too_large` |
