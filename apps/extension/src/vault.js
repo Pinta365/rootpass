@@ -5,8 +5,9 @@ import { loadCore, random } from './core.js';
 import { ERROR, ROOTCARD_KIT_NOTE, dropKitSheet, growToVault, printKit } from './ui.js';
 import { b64, keysFor, readChange, same, sealCache, sealChange, unlockDevice, unb64 } from './device.js';
 import { KEEP_OLD_DAYS, equal, nextStep, storesStep } from './change.js';
-import { compareLogs, fetchLog, signIn } from './rootcard-client.js';
-import { REASONS, REENTRY_DAYS, passwordReason } from './instance.js';
+import { signIn } from './rootcard-client.js';
+import { REASONS, REENTRY_DAYS } from './instance.js';
+import { passwordDue } from './due.js';
 import { S1_ERRORS, isPassword, kitSheet, secretName, typedR } from './s1.js';
 import { HOST_HELP } from './prf.js';
 import { FIREFOX, NO_CONSENT, askFirefox, checkConsent, checkPasskeyHost } from './platform.js';
@@ -1806,29 +1807,6 @@ function askRestore() {
   });
 }
 
-// [RC-6], [UNL-3]: whether this unlock needs the rootcard password. Online, the identity's log is fetched from its
-// home and compared with the one this device confirmed; offline, only the interval applies.
-async function passwordDue() {
-  const meta = await db.get('meta', 'device');
-  if (meta?.strict) return undefined; // strict mode asks every time anyway
-  const identity = await db.get('meta', 'identity');
-  const confirmed = await db.get('meta', 'rootcard');
-  if (isPassword(core, meta.account)) {
-    // [PW-6], [PW-7]: no instance and no log; only the interval, which keeps the password in the user's memory.
-    return confirmed?.at !== undefined && now() - confirmed.at <= REENTRY_DAYS * 86400 ? undefined : 'interval';
-  }
-  let relation;
-  let instance;
-  try {
-    const fresh = await fetchLog({ base: identity.home, account: identity.account });
-    instance = fresh.state.instance?.hash;
-    relation = confirmed?.events ? await compareLogs(confirmed.events, fresh.events) : undefined;
-  } catch {
-    // Offline or the home is unreachable: [UNL-1] step 3 applies only when online.
-  }
-  return passwordReason({ confirmed, relation, instance, now: now() });
-}
-
 // After the password: record the confirmation and, after a new instance, register the device at the sync server
 // again with a rootcard proof ([SRV-4]).
 async function confirmDevice(reason) {
@@ -1883,7 +1861,7 @@ $('unlock').addEventListener('submit', async (ev) => {
     if (!account || (await db.all('heads')).length === 0) throw new Error('not_set_up');
     pw = isPassword(core, account);
     applySource(account);
-    const reason = await passwordDue();
+    const reason = await passwordDue(core);
     if (reason && !$('unlock').password.value) {
       $('strict-pw').hidden = false;
       $('unlock').password.focus();
@@ -2761,6 +2739,7 @@ async function runSync() {
     const quota = refused.length === 0 ? '' : `; ${refused.length === 1 ? '1 store' : `${refused.length} stores`} not ` +
       'synced: the sync server is full, or keeps no more for this identity. Your changes stay on this device until it has room';
     syncState(`with ${cfg.url}: ${[...new Set(outcomes)].join(', ')}${quota} at ${new Date().toLocaleTimeString()}`);
+    if (locks === gen && refused.length === 0) await db.put('meta', 'synced', now()); // for the popup's own unlock (due.js)
     done();
     await settle();
   } catch (e) {
