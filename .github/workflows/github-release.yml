@@ -28,6 +28,10 @@ jobs:
     permissions:
       contents: write
       actions: read
+    outputs:
+      run: ${{ steps.ci.outputs.run }}
+      server: ${{ steps.files.outputs.server }}
+      latest: ${{ steps.publish.outputs.latest }}
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
       GH_TOKEN: ${{ github.token }}
@@ -59,6 +63,7 @@ jobs:
           echo "CI did not finish in time" >&2
           exit 1
       - name: Files
+        id: files
         run: |
           v="${TAG#v}"
           mkdir -p out dl
@@ -79,6 +84,12 @@ jobs:
           else
             echo "::warning::no signed Android build in CI run ${{ steps.ci.outputs.run }} (signing secrets missing)"
           fi
+          # A tag from before the packaged server has none.
+          if [ -f deploy/Dockerfile ]; then
+            gh run download "${{ steps.ci.outputs.run }}" -n rootpassd -D dl/server
+            cp dl/server/rootpassd-linux-*.tar.gz deploy/compose.yaml out/
+            echo "server=true" >> "$GITHUB_OUTPUT"
+          fi
           (cd out && sha256sum * > SHA256SUMS)
           ls -l out
       - name: Notes
@@ -97,11 +108,13 @@ jobs:
             printf '\n**Full Changelog**: https://github.com/%s/compare/%s...%s\n' "$GH_REPO" "$prev" "$TAG" >> notes.md
           fi
       - name: Create or update the release
+        id: publish
         run: |
           # "Latest" only for the highest version without a suffix, so that a run for an older tag does not take it.
           newest="$(git tag --list 'v[0-9]*' --sort=-v:refname | grep -v '[-]' | head -n 1 || true)"
           case "$TAG" in *-*) pre=true ;; *) pre=false ;; esac
           if [ "$TAG" = "$newest" ]; then latest=true; else latest=false; fi
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
           flags="--prerelease=$pre --latest=$latest"
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh release edit "$TAG" --title "$(cat title.txt)" --notes-file notes.md $flags
@@ -109,3 +122,41 @@ jobs:
           else
             gh release create "$TAG" out/* --verify-tag --title "$(cat title.txt)" --notes-file notes.md $flags
           fi
+
+  image:
+    name: Image of the sync server
+    needs: release
+    if: needs.release.outputs.server == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      LATEST: ${{ needs.release.outputs.latest }}
+      IMAGE: ghcr.io/rootcard/rootpassd
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+          persist-credentials: false
+      - name: The binaries that CI built and tested
+        run: gh run download "${{ needs.release.outputs.run }}" -n rootpassd -D target/server
+      - name: Build for amd64 and arm64, and push
+        run: |
+          v="${TAG#v}"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx create --use
+          set -- -t "$IMAGE:$v"
+          if [ "$LATEST" = true ]; then set -- "$@" -t "$IMAGE:latest"; fi
+          docker buildx build --platform linux/amd64,linux/arm64 -f deploy/Dockerfile \
+            --label "org.opencontainers.image.version=$v" --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
+            "$@" --push target/server
+      - name: Anyone can pull it
+        run: |
+          docker logout ghcr.io
+          docker buildx imagetools inspect "$IMAGE:${TAG#v}" \
+            || { echo "::error::the package is private: the owner makes it public once (docs/RELEASING.md, Setup)"; exit 1; }

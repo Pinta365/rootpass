@@ -9,55 +9,67 @@ data. Identities with a master password and rootcard identities are both served 
 origin it is configured with is part of every sign-in ([SRV-5]) and proof ([SRV-3]); changing it signs every device out
 and makes them register again.
 
-## Build
+## Install with Docker
+
+The image `ghcr.io/rootcard/rootpassd` is made for x86_64 and arm64 at every release (after 0.7.0), and nothing has to
+be built. [deploy/compose.yaml](../deploy/compose.yaml) runs it together with Caddy, which gets the TLS certificate. It
+needs Docker Compose 2.24 or later, a domain name that points to the machine, and ports 80 and 443 free and reachable:
 
 ```bash
-cargo build --release -p rootpass-server      # target/release/rootpassd
+mkdir rootpass && cd rootpass
+curl -fLo compose.yaml https://github.com/rootcard/rootpass/releases/latest/download/compose.yaml
+echo 'ROOTPASS_DOMAIN=pass.example.org' > .env      # your domain
+docker compose up -d
 ```
 
-## Service (systemd)
+Then type `https://` and the domain in the client, under Sync, and do the checks at the end of this page.
 
-```ini
-# /etc/systemd/system/rootpassd.service
-[Unit]
-Description=rootpass sync server
-After=network.target
+- **Settings:** add any `ROOTPASSD_…` from below to `.env` and run `docker compose up -d` again. The compose file limits
+  the whole server to 100 identities and 256 MiB, since anybody who finds it can make an identity:
+  `ROOTPASSD_MAX_IDENTITIES` and `ROOTPASSD_MAX_TOTAL_MIB` change that.
+- **Upgrade:** read the release notes, then `docker compose pull && docker compose up -d`. `ROOTPASSD_VERSION=X.Y.Z` in
+  `.env` stays at one version.
+- **Backup:** `docker compose cp rootpassd:/data backup` copies the data, also while the server runs. Keep the copy on
+  another machine.
+- **Log:** `docker compose logs rootpassd`.
 
-[Service]
-Environment=ROOTPASSD_URL=https://pass.example.org
-Environment=ROOTPASSD_PORT=8788
-Environment=ROOTPASSD_DATA=/var/lib/rootpassd/
-Environment=ROOTPASSD_TRUST_PROXY=1
-# Which kinds of identity are served ([SRV-20]): master password and rootcard, 1 (the default) or 0. At least one must
-# stay on.
-#Environment=ROOTPASSD_PASSWORD_ACCOUNTS=1
-#Environment=ROOTPASSD_ROOTCARD_ACCOUNTS=1
-# Quotas per identity ([SRV-10]); these are the defaults.
-#Environment=ROOTPASSD_MAX_STORES=16
-#Environment=ROOTPASSD_MAX_MIB=64
-# Limits for the whole server ([SRV-25]), none by default. At the first, new identities are refused; at the second,
-# whatever takes more room. Set both on a server open to anyone (see Limits below).
-#Environment=ROOTPASSD_MAX_IDENTITIES=500
-#Environment=ROOTPASSD_MAX_TOTAL_MIB=256
-# MiB of large requests and answers held in memory at once ([SRV-26]); the default.
-#Environment=ROOTPASSD_MAX_IN_FLIGHT_MIB=64
-# Sign-in requests per client address (IPv6: per /64 network) and minute ([SRV-10]); the default. An
-# address can make a third as many password identities an hour (10).
-#Environment=ROOTPASSD_RATE_LIMIT=30
-# Optional, for direct sync between networks ([SRV-18]): STUN and TURN servers as a JSON array.
-#Environment=ROOTPASSD_ICE=[{"urls":"stun:turn.example.com:3478"},{"urls":"turn:turn.example.com:3478","username":"rootpass","credential":"…"}]
-ExecStart=/usr/local/bin/rootpassd
-DynamicUser=yes
-StateDirectory=rootpassd
-NoNewPrivileges=yes
-ProtectSystem=strict
-ProtectHome=yes
-PrivateTmp=yes
-Restart=on-failure
+With a TLS proxy of your own, run only the image, and set the proxy up as below:
 
-[Install]
-WantedBy=multi-user.target
+```bash
+docker run -d --name rootpassd --restart unless-stopped -p 127.0.0.1:8788:8788 -v rootpassd:/data \
+  -e ROOTPASSD_URL=https://pass.example.org -e ROOTPASSD_TRUST_PROXY=1 ghcr.io/rootcard/rootpassd
 ```
+
+Keep `127.0.0.1:` in `-p`: without it, Docker opens the port to the network, past most firewalls. This way has no limits
+for the whole server until you set them. rootpassd runs as user 65532, so a folder mounted at `/data` in place of a
+volume must belong to that user.
+
+## Install without Docker
+
+Every release (after 0.7.0) has a static binary that runs on any Linux, for `x86_64` and `aarch64`:
+
+```bash
+name=rootpassd-linux-$(uname -m)
+curl -fLO https://github.com/rootcard/rootpass/releases/latest/download/$name.tar.gz
+curl -fLO https://github.com/rootcard/rootpass/releases/latest/download/SHA256SUMS
+sha256sum --ignore-missing -c SHA256SUMS && tar -xzf $name.tar.gz
+sudo install -m 755 $name/rootpassd /usr/local/bin/
+sudo install -m 644 $name/rootpassd.service /etc/systemd/system/
+sudoedit /etc/systemd/system/rootpassd.service       # set ROOTPASSD_URL to your address
+sudo systemctl daemon-reload && sudo systemctl enable --now rootpassd
+```
+
+Then set up the TLS proxy (below). To upgrade, read the release notes, install the new binary the same way and run
+`sudo systemctl restart rootpassd`; the service file stays yours.
+
+To build it yourself: `cargo install rootpass-server --locked`, or `cargo build --release -p rootpass-server` in the
+repository. `sh scripts/package-server.sh` makes the files of a release, and [deploy/Dockerfile](../deploy/Dockerfile)
+the image.
+
+## Settings
+
+[deploy/rootpassd.service](../deploy/rootpassd.service) lists the settings with their defaults. They are environment
+variables, the same with and without Docker.
 
 `ROOTPASSD_DATA` ending in `/` (or naming an existing directory) keeps one file per identity, `<account id>.json`; a
 change rewrites only that identity's file, atomically and synced to disk, and forgetting an identity deletes its file
@@ -144,8 +156,8 @@ exactly one proxy: behind two, the last element is the first proxy's address and
 **Direct sync** ([SRV-16]–[SRV-18]): an identity that chooses `direct` keeps no store here; the server only queues
 signals in memory for 60 s. Without `ROOTPASSD_ICE`, two devices connect only when they reach each other directly (the
 same network). For devices on different networks, run a STUN/TURN server such as coturn and list it in
-`ROOTPASSD_ICE` (in a systemd unit, quote the whole assignment). The list, TURN credentials included, is given only to
-signed-in devices; a TURN server relays DTLS-encrypted traffic it cannot read.
+`ROOTPASSD_ICE` (in a systemd unit, quote the whole assignment; in `.env`, put the value in single quotes). The list,
+TURN credentials included, is given only to signed-in devices; a TURN server relays DTLS-encrypted traffic it cannot read.
 
 ## Checks after a deploy
 

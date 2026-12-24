@@ -179,6 +179,11 @@ fn bad_switches_stop_the_start() {
 
 /// Make a password identity with one device ([SRV-21]). Returns its account id and the answer.
 fn register(addr: &str, rng: &mut rootcard::testing::TestRandom) -> (String, String) {
+    register_at(addr, &format!("http://{addr}"), rng)
+}
+
+/// [`register`] at a server whose origin is not its address.
+fn register_at(addr: &str, origin: &str, rng: &mut rootcard::testing::TestRandom) -> (String, String) {
     let post = |path: &str, body: &str| {
         let mut s = TcpStream::connect(addr).unwrap();
         s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
@@ -192,8 +197,7 @@ fn register(addr: &str, rng: &mut rootcard::testing::TestRandom) -> (String, Str
     let nonce = member(&challenge, "challenge");
     let n = rootcard::encoding::base64url_decode_fixed::<32>(nonce).unwrap();
     let by = rootpass::server::Registrar::Device;
-    let input =
-        rootpass::server::register_input(by, &account, &dev.id, &dev.auth_public, &n, &format!("http://{addr}"));
+    let input = rootpass::server::register_input(by, &account, &dev.id, &dev.auth_public, &n, origin);
     let id = rootcard::encoding::base64url_encode(&dev.id);
     let auth = rootcard::keys::format_key(rootcard::keys::KeyType::Ed25519, &dev.auth_public);
     let sig = rootcard::encoding::base64url_encode(&dev.sign(&input));
@@ -201,6 +205,19 @@ fn register(addr: &str, rng: &mut rootcard::testing::TestRandom) -> (String, Str
         "{{\"account\":\"{account}\",\"auth\":\"{auth}\",\"by\":\"device\",\"device\":\"{id}\",\"nonce\":\"{nonce}\",\"sig\":\"{sig}\"}}"
     );
     (account, post("/v0/register", &body))
+}
+
+/// For deploy/test.sh: make an identity at the server it installed.
+#[test]
+#[ignore = "needs an installed server"]
+fn an_installed_server_takes_an_identity() {
+    let (addr, origin) = (
+        std::env::var("TEST_ADDR").unwrap(),
+        std::env::var("TEST_ORIGIN").unwrap(),
+    );
+    let mut rng = rootcard::testing::TestRandom::new(b"rootpassd-installed");
+    let (_, answer) = register_at(&addr, &origin, &mut rng);
+    assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
 }
 
 /// The string member `name` of the JSON in an answer.

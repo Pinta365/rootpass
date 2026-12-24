@@ -21,8 +21,11 @@ code); the first real release of each must be a higher version.
    Web Store key; `rootpass-extension-webstore-X.Y.Z.zip` to upload to the Chrome Web Store, without a key, [CLI-12]),
    the Firefox add-on (`rootpass-firefox-X.Y.Z.zip`, to upload to addons.mozilla.org, which signs it) and the source its
    reviewers build it from (`rootpass-source-X.Y.Z.zip`),
-   the signed APK and AAB, and `SHA256SUMS`. The highest version
-   without a suffix is marked as the latest release; a tag with one, such as `v1.0.0-rc.1`, as a pre-release. For an
+   the signed APK and AAB, `rootpassd` for Linux (`rootpassd-linux-x86_64.tar.gz` and `rootpassd-linux-aarch64.tar.gz`)
+   with its `compose.yaml`, and `SHA256SUMS`. The names of the server's files have no version, so that
+   `releases/latest/download/…` in [DEPLOYING.md](DEPLOYING.md) always works. The same run then pushes the image
+   `ghcr.io/rootcard/rootpassd:X.Y.Z` with those binaries, and moves `latest` to it when the release is the latest. The
+   highest version without a suffix is marked as the latest release; a tag with one, such as `v1.0.0-rc.1`, as a pre-release. For an
    existing tag, run the workflow by hand with the tag as input.
 4. **Publish (CI):** `.github/workflows/release.yml` verifies (fmt, clippy, tests, tag = version, `cargo publish
    --dry-run`) and then publishes in the `release` environment with crates.io and npm trusted publishing. A tag with a
@@ -45,3 +48,6 @@ and `rootpass-ffi` are not published (`publish = false`).
   workflow `release.yml`, environment `release`.
 - GitHub: the `release` environment has no required reviewers for now, by the owner's choice, so a pushed tag
   publishes on its own. Add reviewers or a tag rule before the first real release.
+- GitHub Packages: the first run creates the package `rootpassd`, which may start as private; the job *Image of the sync
+  server* then fails at its last step. The owner makes it public once, under the package's settings, and runs the job
+  again.

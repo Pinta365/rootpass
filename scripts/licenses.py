@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Write the license texts that go with the packaged clients (#135).
+"""Write the license texts that go with the packaged clients (#135) and the server.
 
 Usage: scripts/licenses.py [--check] [--gradle <file>]
 
-Writes apps/extension/src/licenses.txt and apps/android/app/src/main/assets/licenses.txt: the license of rootpass and
+Writes apps/extension/src/licenses.txt, apps/android/app/src/main/assets/licenses.txt and deploy/licenses.txt: the license of rootpass and
 of everything compiled or copied into each package. The Rust crates and their texts come from cargo (Cargo.lock);
 where a crate offers MIT, MIT is used. The Android libraries are in ANDROID below, by Gradle group. Run it after a
 dependency is added or removed. --check fails when a file is not current. --gradle takes the output of
@@ -113,6 +113,11 @@ def android() -> list:
     return out
 
 
+def server() -> list:
+    musl = ("musl libc", "MIT", read(os.path.join(TEXTS, "musl.txt")))
+    return common("rootpass-server", "x86_64-unknown-linux-musl") + [musl]
+
+
 def check_gradle(path: str) -> None:
     groups = set(re.findall(r"--- ([\w.-]+):[\w.-]+", open(path, encoding="utf-8").read()))
     if not groups:
@@ -131,6 +136,7 @@ def main() -> None:
     for path, entries in {
         "apps/extension/src/licenses.txt": common("rootpass-wasm", "wasm32-unknown-unknown"),
         "apps/android/app/src/main/assets/licenses.txt": android(),
+        "deploy/licenses.txt": server(),
     }.items():
         full, text = os.path.join(ROOT, path), render(entries)
         if "--check" in args:

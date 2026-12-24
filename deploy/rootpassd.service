@@ -1,0 +1,40 @@
+# Goes to /etc/systemd/system/rootpassd.service. See docs/DEPLOYING.md in https://github.com/rootcard/rootpass.
+[Unit]
+Description=rootpass sync server
+After=network.target
+
+[Service]
+# The address the clients use, without a path. Change it before the first start.
+Environment=ROOTPASSD_URL=https://pass.example.org
+Environment=ROOTPASSD_PORT=8788
+Environment=ROOTPASSD_DATA=/var/lib/rootpassd/
+Environment=ROOTPASSD_TRUST_PROXY=1
+# Which kinds of identity are served ([SRV-20]): master password and rootcard, 1 (the default) or 0. At least one must
+# stay on.
+#Environment=ROOTPASSD_PASSWORD_ACCOUNTS=1
+#Environment=ROOTPASSD_ROOTCARD_ACCOUNTS=1
+# Quotas per identity ([SRV-10]); these are the defaults.
+#Environment=ROOTPASSD_MAX_STORES=16
+#Environment=ROOTPASSD_MAX_MIB=64
+# Limits for the whole server ([SRV-25]), none by default. At the first, new identities are refused; at the second,
+# whatever takes more room. Set both on a server open to anyone (see Limits below).
+#Environment=ROOTPASSD_MAX_IDENTITIES=500
+#Environment=ROOTPASSD_MAX_TOTAL_MIB=256
+# MiB of large requests and answers held in memory at once ([SRV-26]); the default.
+#Environment=ROOTPASSD_MAX_IN_FLIGHT_MIB=64
+# Sign-in requests per client address (IPv6: per /64 network) and minute ([SRV-10]); the default. An
+# address can make a third as many password identities an hour (10).
+#Environment=ROOTPASSD_RATE_LIMIT=30
+# Optional, for direct sync between networks ([SRV-18]): STUN and TURN servers as a JSON array.
+#Environment=ROOTPASSD_ICE=[{"urls":"stun:turn.example.com:3478"},{"urls":"turn:turn.example.com:3478","username":"rootpass","credential":"…"}]
+ExecStart=/usr/local/bin/rootpassd
+DynamicUser=yes
+StateDirectory=rootpassd
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
