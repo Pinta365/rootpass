@@ -47,12 +47,15 @@ jobs:
         run: |
           case "$TAG" in v[0-9]*.[0-9]*.[0-9]*) ;; *) echo "not a version tag: $TAG" >&2; exit 1 ;; esac
           sha="$(git rev-parse HEAD)"
+          # Only the run of the push to main counts: it alone builds the commit itself and signs the Android build. A run
+          # for a pull request with the same head commit builds that commit merged into another branch.
           for i in $(seq 1 120); do
-            run="$(gh run list --workflow ci.yml --commit "$sha" --limit 1 --json databaseId,status,conclusion \
+            run="$(gh run list --workflow ci.yml --commit "$sha" --event push --branch main --limit 1 \
+              --json databaseId,status,conclusion \
               --jq '.[0] | "\(.databaseId) \(.status) \(.conclusion)"')"
             set -- $run
             if [ -z "${1:-}" ] || [ "$1" = null ]; then
-              echo "no CI run for $sha yet"
+              echo "no CI run of a push to main for $sha yet"
             elif [ "$2" = completed ]; then
               [ "$3" = success ] || { echo "CI run $1 ended with $3" >&2; exit 1; }
               echo "run=$1" >> "$GITHUB_OUTPUT"
@@ -78,12 +81,11 @@ jobs:
             (cd dl/firefox && zip -qr "../../out/rootpass-firefox-$v.zip" .)
             git archive --format=zip --prefix="rootpass-$v/" -o "out/rootpass-source-$v.zip" HEAD
           fi
-          if gh run download "${{ steps.ci.outputs.run }}" -n rootpass-android-release -D dl/android; then
-            cp "$(find dl/android -name app-release.apk)" "out/rootpass-$v.apk"
-            cp "$(find dl/android -name app-release.aab)" "out/rootpass-$v.aab"
-          else
-            echo "::warning::no signed Android build in CI run ${{ steps.ci.outputs.run }} (signing secrets missing)"
-          fi
+          # The run on main always holds the signed build: a release without it would be missing the app.
+          gh run download "${{ steps.ci.outputs.run }}" -n rootpass-android-release -D dl/android \
+            || { echo "::error::no signed Android build in CI run ${{ steps.ci.outputs.run }}"; exit 1; }
+          cp "$(find dl/android -name app-release.apk)" "out/rootpass-$v.apk"
+          cp "$(find dl/android -name app-release.aab)" "out/rootpass-$v.aab"
           # A tag from before the packaged server has none.
           if [ -f deploy/Dockerfile ]; then
             gh run download "${{ steps.ci.outputs.run }}" -n rootpassd -D dl/server

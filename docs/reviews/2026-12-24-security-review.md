@@ -75,14 +75,14 @@ the method an endpoint handles, and refuse requests whose `Origin` names a web p
 those fails, the store keeps the new key with the old head: every later commit fails its own check, and an item
 written in between does not read under any head. No head that fails verification is returned, both clients reopen the
 saved copy after a core error, and the clients do not reach the failure today (a rotation does not make the body
-larger). #173 proposes to replace the key only once the new head verified.
+larger). #173 proposes to replace the key only once the new head verified. Fixed that way since.
 
 ### CI1: which CI run a release takes its files from
 
 `github-release.yml` asks for the newest `ci.yml` run of the tagged commit. A pull request whose head is that commit,
 from a fork too, has such a run. The release would then carry extension packages built from the merge of the commit
 into that pull request's base branch, and no Android files. Nobody can add code of their own that way, and a first
-pull request from a fork needs approval before it runs. #174 proposes to ask for the push to `main` only.
+pull request from a fork needs approval before it runs. #174 proposes to ask for the push to `main` only. Fixed that way since; a run without the signed Android build now fails the release.
 
 ### S2, W1, F1
 

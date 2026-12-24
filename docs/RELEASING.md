@@ -16,7 +16,8 @@ code); the first real release of each must be a higher version.
    candidate's number after it (`0.6.3.1`) in `version`, and `0.7.0-rc.1` in `version_name`.
 2. **Tag (owner):** push the tag `vX.Y.Z` from the remote crossbox. The tag must equal the workspace version.
 3. **GitHub release (CI):** `.github/workflows/github-release.yml` runs on the same tag. It waits for CI of the tagged
-   commit, then creates or updates the release: the notes come from `docs/releases/vX.Y.Z.md` (the agent writes them
+   commit, and takes only the run of its push to `main` (a tag is always on `main`; a run for a pull request with the
+   same commit is not used), then creates or updates the release: the notes come from `docs/releases/vX.Y.Z.md` (the agent writes them
    in step 1), and the files are the packaged extension (`rootpass-extension-X.Y.Z.zip` for Load unpacked, with the
    Web Store key; `rootpass-extension-webstore-X.Y.Z.zip` to upload to the Chrome Web Store, without a key, [CLI-12]),
    the Firefox add-on (`rootpass-firefox-X.Y.Z.zip`, to upload to addons.mozilla.org, which signs it) and the source its
