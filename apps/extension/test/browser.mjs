@@ -172,6 +172,33 @@ try {
     other.close();
   }
 
+  if (part('pages')) {
+    // [PER-2]: a message larger than a browser lets wait on a channel goes over a real one, both ways (#158).
+    const largest = await evaluate(popup, `(async () => {
+      const { link } = await import(${JSON.stringify(`${base}/src/peer.js`)});
+      const [x, y] = [new RTCPeerConnection(), new RTCPeerConnection()];
+      x.onicecandidate = (e) => e.candidate && y.addIceCandidate(e.candidate);
+      y.onicecandidate = (e) => e.candidate && x.addIceCandidate(e.candidate);
+      const ch = x.createDataChannel('rootpass/1', { ordered: true });
+      const other = new Promise((resolve) => { y.ondatachannel = (e) => resolve(e.channel); });
+      await x.setLocalDescription(await x.createOffer());
+      await y.setRemoteDescription(x.localDescription);
+      await y.setLocalDescription(await y.createAnswer());
+      await x.setRemoteDescription(y.localDescription);
+      link(await other, async (req) => ({ s: req.s }));
+      if (ch.readyState !== 'open') await new Promise((resolve) => { ch.onopen = resolve; });
+      try {
+        return (await link(ch, async () => ({})).ask({ s: 'x'.repeat(24 * 1024 * 1024) })).s.length;
+      } catch (e) {
+        return e.code ?? String(e);
+      } finally {
+        x.close();
+        y.close();
+      }
+    })()`);
+    check('a store of 24 MiB goes over a data channel', largest === 24 * 1024 * 1024, String(largest));
+  }
+
   // [CLI-11], review E6: a captured login waits at most five minutes even when no vault page is unlocked to take it.
   // The keeper's timer counts from the capture time, so a capture dated almost five minutes ago is dropped within
   // seconds; a newer one stays.
@@ -1158,6 +1185,10 @@ try {
         check('deleting everything on the server needs the rootcard password', /Could not turn sync off: wrong rootcard password/.test(noProof ?? ''), noProof);
         const forgot = await offWith(password);
         check('the server deletes everything with a rootcard proof', /deleted everything/.test(forgot ?? ''), forgot);
+        // [CLI-13], #177: the other browser, in direct sync, says so and stops; it does not go on signing in every two
+        // seconds, which would use up the sign-in limit of everyone at its address ([SRV-10]).
+        const told = await c.waitFor(tabC, "/no longer knows this browser/.test(document.getElementById('status').textContent) && document.getElementById('sync-state').textContent", 10000);
+        check('the other browser in direct sync turns sync off when the server refuses it', told === '(off)', told || await c.evaluate(tabC, "document.getElementById('sync-state').textContent"));
         await evaluate(tab, "(() => { document.getElementById('status').textContent = ''; document.querySelector('#sync-choice input[value=sync]').click(); })()");
         await evaluate(tab, "document.getElementById('connect').requestSubmit()");
         const asks = await waitFor(tab, "!document.getElementById('connect-password').hidden && document.getElementById('status').textContent", 30000);

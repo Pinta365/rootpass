@@ -1,5 +1,6 @@
 package guru.k56.rootpass.peer
 
+import guru.k56.rootpass.HttpError
 import guru.k56.rootpass.StoreApi
 import guru.k56.rootpass.SyncError
 import guru.k56.rootpass.b64
@@ -15,6 +16,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -23,7 +25,8 @@ import java.util.concurrent.TimeoutException
  * Direct connections for this device ([PER-1]–[PER-4]), as the extension's `peers()` in peer.js. `api` is a signed-in
  * server client (signals and ICE servers only), `trusted()` returns the peers' auth keys `{ "<device id>": "ed25519:…" }`
  * ([PER-3]), `serve(peer, request)` answers a peer's requests and `onLink(peer, link)` receives each connection this
- * device answered. Blocking calls: use them off the main thread.
+ * device answered. `onRefused()` is called once, and collecting ends, when the server refuses this device's sign-in: it
+ * was removed or the identity forgotten ([CLI-13]). Blocking calls: use them off the main thread.
  */
 class Peers(
     private val rtc: Rtc,
@@ -36,12 +39,29 @@ class Peers(
     private val api: StoreApi,
     private val trusted: () -> Map<String, String>,
     private val serve: (String, JSONObject) -> JSONObject,
+    private val onRefused: () -> Unit = {},
     private val onLink: (String, Link) -> Unit = { _, l -> l.close() },
 ) {
     companion object {
         const val ANSWER_MS = 20_000L
         const val OPEN_MS = 15_000L
         const val POLL_MS = 2000L
+
+        /**
+         * After failed polls the wait doubles up to this, so that a client that cannot sign in stays far below the
+         * server's sign-in limit, which every device behind its address shares ([SRV-10]).
+         */
+        const val POLL_MAX_MS = 30_000L
+
+        /**
+         * The wait before the next poll, after one that waited `last` and ended with `error` (null: it worked). Null:
+         * no more polls, the server refuses this device ([CLI-13]).
+         */
+        fun nextPoll(last: Long, error: Exception?): Long? = when {
+            error == null -> POLL_MS
+            error is HttpError && error.refused -> null
+            else -> minOf(last * 2, POLL_MAX_MS)
+        }
 
         /** [PER-4]: whether device id `a` is lower than `b`, by bytes. */
         fun lower(a: String, b: String): Boolean {
@@ -68,6 +88,7 @@ class Peers(
     private val offers = ConcurrentHashMap<String, Offer>()
     private val work = Executors.newCachedThreadPool()
     private val timer = Executors.newSingleThreadScheduledExecutor()
+    @Volatile
     private var polling: ScheduledFuture<*>? = null
     private var ice: JSONArray? = null
 
@@ -148,16 +169,28 @@ class Peers(
         }
     }
 
-    private fun poll() {
+    private fun poll(last: Long) {
         if (stopped) return
-        try {
+        val error = try {
             val signals = api.call("GET", "/signals").optJSONArray("signals") ?: JSONArray()
             for (i in 0 until signals.length()) {
                 val x = signals.getJSONObject(i)
                 handle(x.optString("from"), x.optString("msg"))
             }
-        } catch (_: Exception) {
-            // The next poll tries again.
+            null
+        } catch (e: Exception) {
+            e
+        }
+        if (stopped) return
+        val wait = nextPoll(last, error)
+        if (wait == null) onRefused() else schedule(wait, wait)
+    }
+
+    private fun schedule(delay: Long, wait: Long) {
+        polling = try {
+            timer.schedule({ poll(wait) }, delay, TimeUnit.MILLISECONDS)
+        } catch (_: RejectedExecutionException) {
+            null // stopped meanwhile
         }
     }
 
@@ -165,7 +198,7 @@ class Peers(
     fun start() {
         stopped = false
         polling?.cancel(false)
-        polling = timer.scheduleWithFixedDelay(::poll, 0, POLL_MS, TimeUnit.MILLISECONDS)
+        schedule(0, POLL_MS)
     }
 
     fun stop() {

@@ -2305,7 +2305,10 @@ async function session(cfg, fresh = false) {
         signer = k;
         break;
       } catch (e) {
-        if (e.code !== 'unauthorized' || k === others[others.length - 1] || others.length === 0) throw e;
+        if (e.code === 'unauthorized' && k !== [device, ...others].at(-1)) continue;
+        // The sign-in itself is refused, not a session that ended: signing in again would not help.
+        e.refused = e.code === 'unauthorized';
+        throw e;
       }
     }
     serverKey = signer;
@@ -2315,12 +2318,12 @@ async function session(cfg, fresh = false) {
   return api;
 }
 
-/** A server call that signs in again once if the session ended. */
+/** A server call that signs in again once if the session ended; an error has `refused` when the sign-in was refused. */
 async function call(cfg, ...args) {
   try {
     return await (await session(cfg)).call(...args);
   } catch (e) {
-    if (e.code !== 'unauthorized' || !api?.signedIn) throw e;
+    if (e.code !== 'unauthorized' || e.refused) throw e;
     return (await session(cfg, true)).call(...args);
   }
 }
@@ -2476,8 +2479,23 @@ function startDirect(cfg) {
     signers: () => [device, ...(change ? others : [])],
     api: { call: (...args) => call(cfg, ...args) },
     onLink: (peer, l) => links.set(peer, l),
+    onRefused: () => { if (net === mine) signInRefused(cfg).catch(() => {}); },
   });
+  const mine = net;
   net.start();
+}
+
+/** [CLI-13]: a device whose sign-in is refused never registers again by itself; it says why sync is off. */
+async function signInRefused(cfg) {
+  api = undefined;
+  stopDirect();
+  await db.put('meta', 'sync', { url: cfg.url, registered: false, why: REFUSED });
+  const ka = await db.get('meta', 'kitauth');
+  if (ka) await db.put('meta', 'kitauth', { key: ka.key }); // the server may have forgotten it too ([KIT-5])
+  await showSync();
+  await showBackup();
+  syncState('(off)');
+  status(REFUSED);
 }
 
 function stopDirect() {
@@ -2498,11 +2516,15 @@ if (FIREFOX) {
   });
 }
 
+/** What the sync state says of `n` stores too large to sync ([SRV-28], [PER-2]). */
+const tooLargeNote = (n) => (n === 0 ? '' : `; ${n === 1 ? '1 store' : `${n} stores`} too large to sync: delete some ` +
+  'items. Your changes stay on this device until then');
+
 /**
  * Sync with one peer over an open link, store by store: as with a server, and on a fork let the peer merge onto ours
- * ([PER-2]). A store the peer holds and this device does not is offered to the user ([CLI-15] 5).
+ * ([PER-2]). A store too large to send does not stop the others ([CLI-15] 1) and is added to `large`. A store the peer holds and this device does not is offered to the user ([CLI-15] 5).
  */
-async function syncWithPeer(l) {
+async function syncWithPeer(l, large) {
   const { stores } = await l.ask({ t: 'stores' });
   const theirs = stores.map((x) => x.store);
   const outcomes = [];
@@ -2516,12 +2538,19 @@ async function syncWithPeer(l) {
         outcomes.push(r.outcome);
       });
     } catch (e) {
-      if (!['stale', 'fork'].includes(e.code ?? e.message)) throw e;
-      turn = true;
+      const code = e.code ?? e.message;
+      if (code === 'too_large' && !l.closed) large.add(sid);
+      else if (['stale', 'fork'].includes(code)) turn = true;
+      else throw e;
     }
     if (turn) {
-      await l.ask({ t: 'pull', store: sid });
-      outcomes.push('merged there');
+      try {
+        await l.ask({ t: 'pull', store: sid });
+        outcomes.push('merged there');
+      } catch (e) {
+        if (e.code !== 'too_large' || l.closed) throw e;
+        large.add(sid);
+      }
     }
   }
   setTimeout(() => { settle().catch(() => {}); }, 0);
@@ -2564,12 +2593,13 @@ async function directOnce(cfg) {
   syncState('looking for your other devices…');
   const done = [];
   const away = [];
+  const large = new Set();
   for (const peer of peersOf) {
     let l;
     try {
       l = await net.connect(peer);
       links.set(peer, l);
-      done.push(await syncWithPeer(l));
+      done.push(await syncWithPeer(l, large));
     } catch (e) {
       if (!(e instanceof SyncError) && !['stale', 'fork'].includes(e.message)) throw e;
       away.push(e.code ?? e.message);
@@ -2583,18 +2613,19 @@ async function directOnce(cfg) {
     await finishRevocations({ call: (...args) => call(cfg, ...args) }, sid, {
       account: JSON.parse(store.head()).account, device: serverKey ?? device, origin: new URL(cfg.url).origin,
     }, listedIn(sid));
-    if (done.length > 0 && away.length === 0) await finishKit(sid);
+    if (done.length > 0 && away.length === 0 && !large.has(sid)) await finishKit(sid);
     // [PER-4]: changes that no device took yet are offered again while unlocked.
     dirty ||= Object.keys((await db.get('meta', `dirty:${sid}`)) ?? {}).length > 0;
   }
   await refreshSeen({ call: (...args) => call(cfg, ...args) });
+  if (!net) return; // the server refused this device meanwhile, or the vault locked: that is what the page says
   const t = new Date().toLocaleTimeString();
   if (away.length > 0 && dirty && store) {
     clearTimeout(syncTimer);
     syncTimer = setTimeout(() => { runSync().catch(() => {}); }, 30_000);
   }
   syncState(done.length > 0
-    ? `directly with ${done.length} device${done.length === 1 ? '' : 's'} at ${t}`
+    ? `directly with ${done.length} device${done.length === 1 ? '' : 's'}${tooLargeNote(large.size)} at ${t}`
     : `directly: no other device reachable at ${t} (they sync when both are unlocked)${away.length ? ` [${away.join(',')}]` : ''}`);
 }
 
@@ -2725,7 +2756,7 @@ async function runSync() {
     };
     const outcomes = [];
     let s;
-    // [CLI-15] 1: a store the server refuses over its quota does not stop the others.
+    // [CLI-15] 1: a store the server refuses over its quota, or that is too large, does not stop the others.
     const refused = await eachStore(openIds(), async (one) => {
       sid = one;
       await catchUpHere(sid);
@@ -2734,7 +2765,7 @@ async function runSync() {
         res = await once(false);
       } catch (e) {
         // The session may have ended at the server (restart, expiry): sign in again once.
-        if (e.code !== 'unauthorized' || !api?.signedIn) throw e;
+        if (e.code !== 'unauthorized' || e.refused) throw e;
         res = await once(true);
       }
       s = res.s;
@@ -2745,9 +2776,9 @@ async function runSync() {
     });
     sid = storeId;
     s ??= await session(cfg, false);
-    // A store refused over its quota did not upload its rotation, but a device removed from it is removed at the
+    // A store refused did not upload its rotation, but a device removed from it is removed at the
     // server now; its mark stays until the rotation is uploaded ([CLI-15] 1, [SRV-4]).
-    for (const one of refused) {
+    for (const one of refused.keys()) {
       await finishRevocations(s, one, { account: meta.account, device: serverKey ?? device, origin: s.origin }, { ...listedIn(one), keepMarks: true })
         .catch(() => {});
     }
@@ -2758,9 +2789,11 @@ async function runSync() {
       if (!entry(other)) await offer(other, () => s.call('GET', `/stores/${other}`)).catch(() => {});
     }
     await refreshSeen(s);
-    const quota = refused.length === 0 ? '' : `; ${refused.length === 1 ? '1 store' : `${refused.length} stores`} not ` +
+    const codes = [...refused.values()];
+    const quota = codes.filter((c) => c === 'quota').length;
+    const full = quota === 0 ? '' : `; ${quota === 1 ? '1 store' : `${quota} stores`} not ` +
       'synced: the sync server is full, or keeps no more for this identity. Your changes stay on this device until it has room';
-    syncState(`with ${cfg.url}: ${[...new Set(outcomes)].join(', ')}${quota} at ${new Date().toLocaleTimeString()}`);
+    syncState(`with ${cfg.url}: ${[...new Set(outcomes)].join(', ')}${full}${tooLargeNote(codes.length - quota)} at ${new Date().toLocaleTimeString()}`);
     done();
     await settle();
   } catch (e) {
@@ -2771,16 +2804,7 @@ async function runSync() {
       return;
     }
     if (e.code === 'unauthorized') {
-      // [CLI-13]: a refused device never registers again by itself; it says why sync is off.
-      api = undefined;
-      stopDirect();
-      await db.put('meta', 'sync', { url: cfg.url, registered: false, why: REFUSED });
-      const ka = await db.get('meta', 'kitauth');
-      if (ka) await db.put('meta', 'kitauth', { key: ka.key }); // the server may have forgotten it too ([KIT-5])
-      await showSync();
-      await showBackup();
-      syncState('(off)');
-      status(REFUSED);
+      await signInRefused(cfg);
     } else if (e.code === 'direct') {
       // Another device switched to direct sync ([SRV-16]). A server that refuses uploads while it reports copy mode
       // is not asked again at once, which would loop.

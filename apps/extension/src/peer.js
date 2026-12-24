@@ -7,14 +7,20 @@ import { random } from './core.js';
 import { SyncError } from './sync.js';
 
 const CHUNK = 16 * 1024;
-const MAX_MESSAGE = 16 * 1024 * 1024;
+const MAX_MESSAGE = 64 * 1024 * 1024; // a whole store ([LIM-1])
 // A message in more chunks than this is refused: frames with little or no payload would otherwise grow the buffer.
-const MAX_FRAMES = MAX_MESSAGE / 1024;
+const MAX_FRAMES = 16 * 1024;
+// Chromium closes a channel with more than 16 MiB waiting to be sent, so a large message goes out as the channel drains.
+const BUFFERED_MAX = 1024 * 1024;
+const BUFFERED_LOW = 256 * 1024;
 const GATHER_MS = 4000;
 const ANSWER_MS = 20_000;
 const OPEN_MS = 15_000;
-const CALL_MS = 60_000;
+const QUIET_MS = 60_000; // a call fails when nothing has moved on its channel for this long
 const POLL_MS = 2000;
+// After failed polls the wait doubles up to this, so that a client that cannot sign in stays far below the server's
+// sign-in limit, which every device behind its address shares ([SRV-10]).
+const POLL_MAX_MS = 30_000;
 
 const now = () => Math.floor(Date.now() / 1000);
 const lower = (a, b) => {
@@ -56,28 +62,51 @@ function gathered(pc) {
  * A request/reply link over an open data channel ([PER-2]). Messages are canonical-enough JSON, split into chunks of at
  * most 16 KiB: one byte (1 = more follows, 0 = last) and the data. `serve(request)` answers the other side's requests.
  */
-export function link(channel, serve) {
+export function link(channel, serve, quietMs = QUIET_MS) {
   channel.binaryType = 'arraybuffer';
+  channel.bufferedAmountLowThreshold = BUFFERED_LOW;
   let parts = [];
   let size = 0;
   let next = 1;
   const waiting = new Map();
   let closed = false;
+  let moved = 0; // when a chunk last went out or came in
+  let sending = Promise.resolve(); // messages go out one after the other, never mixed
   const fail = (code) => {
     closed = true;
     for (const w of waiting.values()) w.reject(new SyncError(code));
     waiting.clear();
   };
-  const send = (value) => {
-    const bytes = enc.encode(JSON.stringify(value));
-    if (bytes.length > MAX_MESSAGE) throw new SyncError('too_large');
+  const drained = () => new Promise((resolve) => {
+    const done = () => {
+      channel.removeEventListener('bufferedamountlow', done);
+      channel.removeEventListener('close', done);
+      resolve();
+    };
+    channel.addEventListener('bufferedamountlow', done);
+    channel.addEventListener('close', done);
+  });
+  const chunks = async (bytes) => {
     for (let i = 0; i < bytes.length || i === 0; i += CHUNK) {
+      if (channel.bufferedAmount > BUFFERED_MAX) await drained();
+      if (closed) return;
       const piece = bytes.subarray(i, i + CHUNK);
       const frame = new Uint8Array(piece.length + 1);
       frame[0] = i + CHUNK < bytes.length ? 1 : 0;
       frame.set(piece, 1);
       channel.send(frame);
+      moved = Date.now();
     }
+  };
+  const send = (value) => {
+    const bytes = enc.encode(JSON.stringify(value));
+    if (bytes.length > MAX_MESSAGE) throw new SyncError('too_large');
+    sending = sending.then(() => chunks(bytes)).catch(() => {
+      // Now and then (about 1 in 500 connections) Chromium leaves the answering side's open channel `connecting` for
+      // good: it receives, but `send` throws (#160). Close it, so the other device does not wait for its timeout.
+      channel.close();
+      fail('closed');
+    });
   };
   const receive = async (msg) => {
     if (msg.id === undefined) return;
@@ -92,14 +121,7 @@ export function link(channel, serve) {
       try {
         send({ id: msg.id, reply });
       } catch (e) {
-        if (e.code === 'too_large') {
-          send({ id: msg.id, reply: { code: 'too_large' } });
-          return;
-        }
-        // Now and then (about 1 in 500 connections) Chromium leaves the answering side's open channel `connecting` for
-        // good: it receives, but `send` throws (#160). Close it, so the other device does not wait for its timeout.
-        channel.close();
-        fail('closed');
+        send({ id: msg.id, reply: { code: e.code ?? 'failed' } }); // `too_large`
       }
     } else if (waiting.has(msg.id)) {
       const w = waiting.get(msg.id);
@@ -111,6 +133,7 @@ export function link(channel, serve) {
   channel.addEventListener('message', (ev) => {
     const frame = new Uint8Array(ev.data);
     if (frame.length === 0) return;
+    moved = Date.now();
     size += frame.length - 1;
     if (size > MAX_MESSAGE || parts.length >= MAX_FRAMES) {
       channel.close();
@@ -138,9 +161,26 @@ export function link(channel, serve) {
     ask(req) {
       if (closed) return Promise.reject(new SyncError('closed'));
       const id = next++;
-      const p = new Promise((resolve, reject) => waiting.set(id, { resolve, reject }));
       send({ id, req });
-      return race(p, CALL_MS, 'timeout');
+      moved = Date.now();
+      return new Promise((resolve, reject) => {
+        let timer;
+        // A large store may take minutes on a slow connection: only silence ends the call.
+        const look = () => {
+          const left = moved + quietMs - Date.now();
+          if (left > 0) {
+            timer = setTimeout(look, left);
+          } else {
+            waiting.delete(id);
+            reject(new SyncError('timeout'));
+          }
+        };
+        waiting.set(id, {
+          resolve: (v) => { clearTimeout(timer); resolve(v); },
+          reject: (e) => { clearTimeout(timer); reject(e); },
+        });
+        look();
+      });
     },
     close() {
       closed = true;
@@ -170,9 +210,13 @@ export function asServer(l) {
 /**
  * Direct connections for this device ([PER-1]–[PER-4]). `api` is a signed-in server client, `trusted()` returns the
  * peers' auth keys `{ "<device id>": "ed25519:…" }` ([PER-3]), `serve(peer, request)` answers a peer's requests and
- * `onLink(peer, link)` receives each connection this device answered.
+ * `onLink(peer, link)` receives each connection this device answered. `onRefused()` is called once, and collecting ends,
+ * when the server refuses this device's sign-in (an error with `refused`): it was removed or the identity forgotten
+ * ([CLI-13]).
  */
-export function peers({ core, device, signers = () => [device], account, api, trusted, serve, onLink = () => {} }) {
+export function peers({
+  core, device, signers = () => [device], account, api, trusted, serve, onLink = () => {}, onRefused = () => {},
+}) {
   // `signers()` is this device's current keys first; during a master password change also its keys from the other
   // half with the same id, so that a peer that has not yet seen the change verifies one of the two signals ([PW-13]).
   const own = () => signers()[0];
@@ -181,6 +225,7 @@ export function peers({ core, device, signers = () => [device], account, api, tr
   let ice;
   let timer;
   let stopped = false;
+  let wait = POLL_MS;
 
   const iceServers = async () => {
     ice ??= await api.call('GET', '/ice').then((v) => v.servers ?? []).catch(() => []);
@@ -253,17 +298,24 @@ export function peers({ core, device, signers = () => [device], account, api, tr
     if (stopped) return;
     try {
       const { signals } = await api.call('GET', '/signals');
+      wait = POLL_MS;
       for (const x of signals) await handle(x);
-    } catch {
-      // The next poll tries again.
+    } catch (e) {
+      if (stopped) return;
+      if (e.refused) {
+        onRefused();
+        return;
+      }
+      wait = Math.min(wait * 2, POLL_MAX_MS); // tried again, less often
     }
-    if (!stopped) timer = setTimeout(poll, POLL_MS);
+    if (!stopped) timer = setTimeout(poll, wait);
   };
 
   return {
     /** Collect signals until stopped ([PER-4]). */
     start() {
       stopped = false;
+      wait = POLL_MS;
       clearTimeout(timer);
       poll();
     },

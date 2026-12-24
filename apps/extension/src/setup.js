@@ -68,15 +68,8 @@ $('more-toggle').addEventListener('click', () => showMore($('more').hidden));
 // A device name that was emptied cannot be reported while its field is hidden.
 $('signin').elements.label.addEventListener('invalid', () => showMore(true));
 
-// A name the user recognizes in the device list ("Chrome on Windows"), where the browser tells it.
-$('signin').label.value = await browserLabel() ?? $('signin').label.value;
-
 // A browser that holds a store is set up: this page never replaces it. One without a store may hold what an earlier,
 // unfinished setup left (a device without a store, a sync server, a kit auth key): a new attempt forgets that first.
-if ((await db.all('heads')).length > 0) {
-  $('signin').hidden = true;
-  $('already').hidden = false;
-}
 async function startOver() {
   if ((await db.all('heads')).length > 0) throw new Error('Rootpass is already set up in this browser.');
   await db.batch((await Promise.all(['meta', 'records', 'epochs'].map(async (t) => (await db.keys(t)).map((k) => ['del', t, k])))).flat());
@@ -502,3 +495,14 @@ $('signin').addEventListener('submit', async (ev) => {
     await session?.close().catch(() => {});
   }
 });
+
+// Last, since both wait for the browser: until a form has its handler, submitting it does nothing and says nothing
+// (#183).
+if ((await db.all('heads')).length > 0) {
+  $('signin').hidden = true;
+  $('already').hidden = false;
+}
+// A name the user recognizes in the device list ("Chrome on Windows"), where the browser tells it.
+const label = await browserLabel();
+const labelField = $('signin').elements.label;
+if (label && labelField.value === labelField.defaultValue) labelField.value = label;
