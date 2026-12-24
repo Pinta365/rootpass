@@ -155,7 +155,17 @@ private fun SetupScreen(activity: MainActivity, done: () -> Unit) {
     var wantSync by remember { mutableStateOf(false) }
     var finished by remember { mutableStateOf<String?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) file = activity.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        if (uri != null) scope.launch {
+            // Off the main thread and with the export file's limit ([LIM-1]): the file is whatever the user picked.
+            try {
+                file = withContext(Dispatchers.IO) {
+                    activity.contentResolver.openInputStream(uri)?.use { readCapped(it, Vault.IMPORT_MAX_BYTES) }
+                }
+            } catch (e: Exception) {
+                file = null
+                error = if (e.code() == "too_large") "That file is too large to be a Rootpass export file." else "Could not read the file."
+            }
+        }
     }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp)) {
@@ -429,8 +439,9 @@ private fun KitConfirm(
         }
         if (k.check) {
             Text("Check what you wrote:", fontWeight = FontWeight.Medium)
-            Field("Group ${k.first}", a, { a = it; error = "" })
-            Field("Group ${k.second}", b, { b = it; error = "" }, last = true)
+            // Parts of the kit code: a password keyboard, so that the keyboard does not learn or suggest them.
+            Field("Group ${k.first}", a, { a = it; error = "" }, keyboard = KeyboardType.Password)
+            Field("Group ${k.second}", b, { b = it; error = "" }, keyboard = KeyboardType.Password, last = true)
         } else {
             // THREAT_MODEL AR-P1: the kit and the master password are the two halves; they must not be kept together.
             Banner(S1.KIT_NOTE, Tone.WARNING)
@@ -1362,17 +1373,8 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
         scope.launch {
             try {
                 val bytes = withContext(Dispatchers.IO) {
-                    activity.contentResolver.openInputStream(uri)?.use { input ->
-                        val out = java.io.ByteArrayOutputStream()
-                        val buf = ByteArray(64 * 1024)
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            out.write(buf, 0, n)
-                            if (out.size() > Vault.IMPORT_MAX_BYTES) throw IllegalStateException("too_large")
-                        }
-                        out.toByteArray()
-                    } ?: throw IllegalStateException("bad_import")
+                    activity.contentResolver.openInputStream(uri)?.use { readCapped(it, Vault.IMPORT_MAX_BYTES) }
+                        ?: throw IllegalStateException("bad_import")
                 }
                 if (Vault.isOwnExport(bytes)) {
                     exportPlan = try {

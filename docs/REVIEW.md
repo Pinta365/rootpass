@@ -125,4 +125,5 @@ Claude Fable 5.2:
   threat model are listed in [THREAT_MODEL.md](THREAT_MODEL.md) section 9 until they are fixed
 - [2026-12-24: security review of the whole repository at `f054793`](reviews/2026-12-24-security-review.md) (version
   0.7.0, with the Firefox extension): nothing urgent; 7 findings, 2 of them low and the rest informational, as #172 to
-  #175
+  #175; the import parsers and the Android screens, read afterwards, gave 3 small ones more, fixed with
+  the reading
