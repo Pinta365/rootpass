@@ -138,6 +138,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   }
   // Autofill questions, from the popup only (not from a tab), and only while unlocked ([CLI-5]).
   if (!device || sender.tab) return false;
+  if (msg.kind === 'open') {
+    reply(true); // unlocked; asking so does not count as use
+    return false;
+  }
   withItems((items) => answer({ core, items, msg }))
     .then((res) => {
       if (res !== undefined) touch();

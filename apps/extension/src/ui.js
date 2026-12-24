@@ -4,24 +4,39 @@ import { isPrivate } from './platform.js';
 /** A status message that reports a failure; the pages show it as an error banner instead of a note. */
 export const ERROR = /could not|failed|stopped|do not match|was removed from|^no (code|password field|matching)|did not load|refused|wrong|invalid|unsupported/i;
 
+const VAULT = { width: 1180, height: 820 };
+const FILL = { width: 460, height: 560 };
+
+/** Where a window of that size sits in the middle of the screen. */
+function centred({ width, height }) {
+  const w = Math.min(width, screen.availWidth - 40);
+  const h = Math.min(height, screen.availHeight - 40);
+  return { width: w, height: h, left: Math.max(0, Math.round((screen.availWidth - w) / 2)), top: Math.max(0, Math.round((screen.availHeight - h) / 2)) };
+}
+
+/** Give the window of this page the size of the whole vault, after it was opened small to unlock for a page. */
+export const growToVault = () => chrome.windows.getCurrent().then((w) => chrome.windows.update(w.id, centred(VAULT))).catch(() => {});
+
 /**
  * The vault in a window of its own, as an app, rather than a tab among the user's pages. An open vault is brought to
- * the front instead of opening a second one.
+ * the front instead of opening a second one. `unlock` has the page start its unlock at once, so that the click that
+ * opened it is the only one; `fill` is the id of a tab, and has the page unlock in a small window and then show what
+ * fits that tab instead of the whole vault (vault.js). The page takes both from its address's fragment.
  */
-export async function openVault() {
+export async function openVault({ unlock = false, fill } = {}) {
   const url = chrome.runtime.getURL('src/vault.html');
+  const ask = fill !== undefined ? `#fill=${fill}` : unlock ? '#unlock' : '';
   const [open] = await chrome.runtime.getContexts({ contextTypes: ['TAB'] })
     .then((c) => c.filter((x) => x.documentUrl?.startsWith(url)));
   if (open) {
+    // A change of the fragment alone does not load the page again: it hears of it and keeps what it holds.
+    if (ask) await chrome.tabs.update(open.tabId, { url: url + ask });
     // The window last: focusing it closes the popup, and in Firefox this script with it.
     await chrome.tabs.update(open.tabId, { active: true });
     await chrome.windows.update(open.windowId, { focused: true });
     return;
   }
-  const width = Math.min(1180, screen.availWidth - 40);
-  const height = Math.min(820, screen.availHeight - 40);
   await chrome.windows.create({
-    url, type: 'popup', width, height, ...(isPrivate() ? { incognito: false } : {}),
-    left: Math.max(0, Math.round((screen.availWidth - width) / 2)), top: Math.max(0, Math.round((screen.availHeight - height) / 2)),
+    url: url + ask, type: 'popup', ...(isPrivate() ? { incognito: false } : {}), ...centred(fill !== undefined ? FILL : VAULT),
   });
 }

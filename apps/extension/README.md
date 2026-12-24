@@ -46,7 +46,13 @@ It is gone when Firefox closes. Firefox for Android is not supported: the Androi
 
 ## The vault window
 
-*Open rootpass* in the toolbar popup opens the vault in a window of its own, or brings an open one to the front. The
+*Open Rootpass* in the toolbar popup opens the vault in a window of its own, or brings an open one to the front, and
+the page starts its unlock at once (`#unlock` in its address, used once). While Rootpass is locked the popup shows
+*Unlock* instead: on a page that can be filled, the vault page opens small (`#fill=<tab id>`), unlocks, and lists what
+fits that tab (`src/fill.js`, the same list as the popup's); a pick fills the tab and closes the window. The passkey is
+never asked for in the popup itself: Firefox closes a popup when the passkey dialog opens (bug 2026687).
+
+The
 list is on the left: a tile per item, the title over the username or host, and buttons to copy the username,
 password or code on hover. A click shows the item on the right, read-only; *Edit* opens the editor there. Keys: `/`
 searches, `Esc` closes. In a narrow window the item replaces the list until *Back*. Settings (folders, devices,

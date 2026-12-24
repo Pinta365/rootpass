@@ -2,18 +2,19 @@
 // and on demand; the keeper (keeper.js) keeps the device unlocked for the popup until its own idle time ([CLI-3]). Values are shown as text only ([ITM-5]); secrets are hidden until revealed
 // ([FLD-4]).
 import { loadCore, random } from './core.js';
-import { ERROR } from './ui.js';
+import { ERROR, growToVault } from './ui.js';
 import { b64, keysFor, readChange, same, sealCache, sealChange, unlockDevice, unb64 } from './device.js';
 import { KEEP_OLD_DAYS, equal, nextStep, storesStep } from './change.js';
 import { compareLogs, fetchLog, signIn } from './rootcard-client.js';
 import { REASONS, REENTRY_DAYS, passwordReason } from './instance.js';
 import { S1_ERRORS, isPassword, kitSheet, secretName, typedR } from './s1.js';
 import { HOST_HELP } from './prf.js';
-import { FIREFOX, NO_CONSENT, askFirefox, checkConsent } from './platform.js';
+import { FIREFOX, NO_CONSENT, askFirefox, checkConsent, checkPasskeyHost } from './platform.js';
 import { generatePassword } from './generator.js';
 import { ASKS, IDLE_MS, answer, ownPage } from './answer.js';
 import { CLIPBOARD_MS } from './clipboard.js';
-import { SAVE_WAIT_MS, savePlan } from './autofill.js';
+import { SAVE_WAIT_MS, originOf, savePlan } from './autofill.js';
+import { showFills } from './fill.js';
 import {
   TYPES, buildItem, inFilter, compare, datesText, customFields, urlLines, urlLine, isConflict, matches, moveTo, noteIsSecret,
   subtitle, avatarFor, linkFor,
@@ -128,6 +129,7 @@ function lock(why) {
   $('editor').reset();
   $('editor').hidden = true;
   $('open').hidden = true;
+  $('fill').hidden = true; // asked for again once unlocked
   clearImport();
   $('locked').hidden = false;
   clearTimeout(idle);
@@ -1152,7 +1154,16 @@ function render() {
   if (shown.length === 0) {
     const li = document.createElement('li');
     li.className = 'sub';
-    li.textContent = items.size === 0 ? 'No items yet.' : 'Nothing matches.';
+    li.textContent = items.size === 0 ? 'No items yet. Choose New to add your first login.' : 'Nothing matches.';
+    // A new user's passwords are somewhere else: the way in is one click away, not three levels down in Settings.
+    if (items.size === 0) {
+      li.classList.add('first-run');
+      li.append(button('Import from another password manager', () => {
+        $('import').open = true;
+        showSettings(true);
+        $('import').scrollIntoView();
+      }));
+    }
     list.append(li);
   }
   if (!$('codes').hidden) renderCodes();
@@ -1825,7 +1836,7 @@ async function confirmDevice(reason) {
 
 $('unlock').addEventListener('submit', async (ev) => {
   ev.preventDefault();
-  if (unlocking) return;
+  if (unlocking || store) return; // one unlock at a time, and none over an open vault
   unlocking = true;
   const gen = locks;
   const allowed = askFirefox({ passkey: true });
@@ -1964,6 +1975,7 @@ $('unlock').addEventListener('submit', async (ev) => {
     render();
     renderDevices();
     touch();
+    showFill().catch(() => {}); // what the popup asked to unlock for, without waiting for the sync
     await showSync();
     await showBackup();
     await refreshMode();
@@ -3418,12 +3430,81 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   }
   if (!store || msg?.to || !ASKS.includes(msg?.kind)) return false;
   answer({ core, items: allItems(), msg }).then((res) => {
-    if (res !== undefined && msg.kind !== 'matches' && msg.kind !== 'others') touch();
+    if (res !== undefined && !['open', 'matches', 'others'].includes(msg.kind)) touch();
     reply(res);
   }, () => reply(undefined));
   return true;
 });
 for (const e of ['click', 'keydown']) document.addEventListener(e, () => store && touch());
+
+// What the toolbar popup opened this page for, in the address's fragment (ui.js): `#unlock` starts the unlock at
+// once, and `#fill=<tab id>` also shows, once unlocked, only what fits that tab ([CLI-5]): the user came to fill a
+// page, not to see the vault. The fragment is taken once, so that a reload or a restored window asks for nothing.
+let fillTab; // the tab to fill, while the page shows only that
+let fillOwn = false; // whether this window was opened for it, and so closes after it
+
+/** Back to the whole vault; a window that was opened small for one tab gets the vault's size, unless it `closes`. */
+function leaveFill({ closes = false } = {}) {
+  const small = fillOwn && fillTab !== undefined;
+  fillTab = undefined;
+  fillOwn = false;
+  $('fill').hidden = true;
+  document.body.classList.remove('fill');
+  if (small && !closes) growToVault();
+}
+
+async function showFill() {
+  if (fillTab === undefined || !store) return;
+  const tab = await chrome.tabs.get(fillTab).catch(() => undefined);
+  const origin = originOf(tab?.url ?? '');
+  if (!origin) {
+    // The tab is gone, or shows a page that is not this extension's to read any more: the vault instead.
+    leaveFill();
+    return;
+  }
+  $('fill').hidden = false;
+  await showFills({
+    tab, origin,
+    ask: async (msg) => (store ? answer({ core, items: allItems(), msg }) : undefined),
+    say: (text) => { $('fill-status').textContent = text; },
+    logins: $('fill-logins'), others: $('fill-others'), othersTitle: $('fill-others-title'),
+    filled: () => {
+      const own = fillOwn;
+      leaveFill({ closes: own });
+      // Back to the page that was filled. The keeper keeps this device unlocked for the popup ([CLI-3]).
+      if (own) window.close();
+      else chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+    },
+  });
+}
+$('fill-open').addEventListener('click', () => leaveFill());
+
+/** Whether this page has the focus, which a passkey request needs; a new window gets it a moment after it opens. */
+const focused = (ms = 3000) => new Promise((resolve) => {
+  if (document.hasFocus()) return resolve(true);
+  const timer = setTimeout(() => resolve(document.hasFocus()), ms);
+  window.addEventListener('focus', () => { clearTimeout(timer); resolve(true); }, { once: true });
+});
+
+async function takeAsk(first) {
+  const m = /^#(?:unlock|fill=(\d+))$/.exec(location.hash);
+  if (!m) return;
+  history.replaceState(null, '', location.pathname);
+  if (m[1] !== undefined) {
+    fillTab = Number(m[1]);
+    fillOwn = first;
+    document.body.classList.add('fill');
+  } else {
+    leaveFill();
+  }
+  if (store) return showFill();
+  // Start the unlock as the Unlock button does. Not where it could only fail: without a device, without the focus, or
+  // in Firefox without the passkey's host permission, which can be asked for only in a click ([DEV-7]).
+  if (unlocking || !(await db.get('meta', 'device'))) return;
+  if (!(await focused()) || await checkPasskeyHost().then(() => false, () => true)) return;
+  if (!unlocking && !store) $('unlock').requestSubmit();
+}
+window.addEventListener('hashchange', () => takeAsk(false).catch(() => {}));
 
 const meta = await db.get('meta', 'device');
 if (!meta) status('Not set up yet.');
@@ -3435,3 +3516,4 @@ if (meta) {
   applySource(meta.account);
 }
 showLastLock(await db.get('meta', 'lastLock'));
+await takeAsk(true).catch(() => {});

@@ -278,25 +278,22 @@ private fun SetupScreen(activity: MainActivity, done: () -> Unit) {
                     }
                 }
                 if (mode == SetupMode.NEW) {
-                    SectionCard("Where should your passwords be kept?") {
-                        for ((on, title, sub) in listOf(
-                            Triple(false, "Only on this phone", "You can turn on sync later, under Settings."),
-                            Triple(true, "Sync with a server", "To use them on several devices. The server gets an encrypted copy it cannot open."),
-                        )) {
-                            Row(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).selectable(wantSync == on) { wantSync = on; error = "" }
-                                    .padding(vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                RadioButton(wantSync == on, { wantSync = on; error = "" })
-                                Column {
-                                    Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-                                    Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
+                    // [CLI-13]: one switch, off: the server's field and what a sync server is show only with it on.
+                    SectionCard("") {
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).toggleable(wantSync) { wantSync = it; error = "" },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Sync with a server", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                                Text("For several devices. You can also turn it on later.", style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
+                            Switch(wantSync, null)
                         }
                         if (wantSync) {
-                            Field("Sync server", server, { server = it; error = "" }, keyboard = KeyboardType.Uri, placeholder = "https://", last = true)
+                            Field("Sync server", server, { server = it; error = "" }, keyboard = KeyboardType.Uri, placeholder = "https://", last = true,
+                                hint = "Your own server, or one you choose. It only gets an encrypted copy.")
                         }
                     }
                 }

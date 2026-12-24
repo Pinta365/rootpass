@@ -1,22 +1,25 @@
 // The toolbar popup. It holds no store: the unlocked vault page, or the keeper after it closes, answers which logins
 // match the current tab, and a fill runs only when the user picks one here ([CLI-5], [CLI-10], [TOT-2]), through activeTab in the tab's top frame or a frame of its origin.
+// While Rootpass is locked the popup offers one thing: Unlock. A passkey cannot be asked for here, since Firefox closes
+// a popup when the passkey dialog opens (bug 2026687), so the vault page unlocks, in a small window that then shows the
+// same list for this tab (fill.js).
 import { loadCore } from './core.js';
 import { isSetUp } from './db.js';
 import { isPrivate } from './platform.js';
 import { ERROR, openVault } from './ui.js';
-import { capturePage, fillCode, fillFields, fillPage, originOf } from './autofill.js';
+import { capturePage, originOf } from './autofill.js';
+import { runInTab, showFills } from './fill.js';
 
 const status = document.getElementById('status');
 // Messages that report a failure show as an error banner.
 new MutationObserver(() => status.classList.toggle('error', ERROR.test(status.textContent))).observe(status, { childList: true });
-const list = document.getElementById('matches');
-const others = document.getElementById('others');
 const openPage = (page) => {
   const url = chrome.runtime.getURL(`src/${page}`);
   return isPrivate() ? chrome.windows.create({ url, incognito: false }) : chrome.tabs.create({ url });
 };
 
 const ask = (msg) => chrome.runtime.sendMessage(msg).catch(() => undefined);
+const say = (text) => { status.textContent = text; };
 
 function addButton(text, onClick, cls) {
   const b = document.createElement('button');
@@ -29,30 +32,25 @@ function addButton(text, onClick, cls) {
 try {
   await loadCore();
   if (!(isPrivate() ? await ask({ to: 'background', kind: 'is-set-up' }) : await isSetUp())) {
-    status.textContent = 'Not set up yet.';
+    say('Not set up yet.');
     addButton('Set up', () => openPage('setup.html'), 'primary');
   } else {
-    addButton('Open Rootpass', () => openVault().then(() => window.close()), 'primary');
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     const origin = originOf(tab?.url ?? '');
-    const found = origin ? await ask({ kind: 'matches', url: tab.url }) : undefined;
-    // [CLI-5]: the top frame first; if it has no field, the frames of the same origin (the functions refuse others,
-    // and activeTab reaches only the tab's own origin). The first frame that filled wins. Saving a login and filling
-    // cards and identities stay in the top frame ([CLI-10], [CLI-11]).
-    const done = (r) => r === 'ok' || (typeof r === 'object' && r !== null) || (typeof r === 'number' && r > 0);
-    const run = async (func, args, { topOnly = false } = {}) => {
-      const [top] = await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [0] }, func, args });
-      if (topOnly || done(top?.result) || top?.result === 'origin') return top?.result;
-      const all = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func, args })
-        .catch(() => []);
-      return all.find((f) => f.frameId !== 0 && done(f.result))?.result ?? top?.result;
-    };
+    const unlocked = await ask({ kind: 'open' }) === true;
+    if (unlocked) {
+      addButton('Open Rootpass', () => openVault({ unlock: true }).then(() => window.close()), 'primary');
+    } else {
+      // The vault page unlocks at once and, where this tab can be filled, shows what fits it.
+      say(origin ? 'Rootpass is locked. Unlock it to fill this page.' : 'Rootpass is locked.');
+      addButton('Unlock', () => openVault({ unlock: true, fill: origin ? tab.id : undefined }).then(() => window.close()), 'primary');
+    }
     if (origin) {
       // [CLI-11]: read the login typed on this page once, and confirm it in the vault's editor.
       addButton('Save login from this page', async () => {
-        const got = await run(capturePage, [origin], { topOnly: true }).catch(() => 'origin');
+        const got = await runInTab(tab, capturePage, [origin], { topOnly: true }).catch(() => 'origin');
         if (typeof got !== 'object') {
-          status.textContent = got === 'no_field' ? 'Type the password on the page first, then save.' : 'The page changed. Try again.';
+          say(got === 'no_field' ? 'Type the password on the page first, then save.' : 'The page changed. Try again.');
           return;
         }
         const at = Date.now();
@@ -61,67 +59,20 @@ try {
         await chrome.runtime.sendMessage({ to: 'background', kind: 'keeper' }).catch(() => {});
         await chrome.runtime.sendMessage({ to: 'keeper', kind: 'save-deadline', at }).catch(() => {});
         // An open vault page takes it at once; otherwise a new one does after unlock.
-        await openVault();
+        await openVault({ unlock: true });
         window.close();
       });
     }
-    const entry = (target, label, sub, onClick) => {
-      const li = document.createElement('li');
-      const b = document.createElement('button');
-      const s = document.createElement('span');
-      s.className = 'sub';
-      s.textContent = sub ? ` ${sub}` : '';
-      b.append(label, s);
-      b.addEventListener('click', onClick);
-      li.append(b);
-      target.append(li);
-      return li;
-    };
-    if (found === undefined) {
-      status.textContent = origin ? 'Locked. Open Rootpass and unlock it to fill this page.' : 'Locked.';
-    } else {
-      status.textContent = found.length === 0 ? `No login for ${origin}.` : `Fill on ${origin}:`;
-      for (const m of found) {
-        const li = entry(list, m.title, m.username, async () => {
-          const secret = await ask({ kind: 'secret', id: m.id, url: tab.url });
-          if (!secret) { status.textContent = 'Rootpass is locked, or the page changed.'; return; }
-          const r = await run(fillPage, [origin, secret.username, secret.password]);
-          if (r === 'ok') window.close();
-          else status.textContent = r === 'no_field' ? 'No password field on this page.' : 'The page changed. Try again.';
-        });
-        if (m.totp) {
-          const c = document.createElement('button');
-          c.className = 'code';
-          c.textContent = 'Fill code';
-          c.title = 'Fill the one-time code (TOTP)';
-          c.addEventListener('click', async () => {
-            const got = await ask({ kind: 'code', id: m.id, url: tab.url });
-            if (!got) { status.textContent = 'Rootpass is locked, or the page changed.'; return; }
-            const r = await run(fillCode, [origin, got.code]);
-            if (r === 'ok') window.close();
-            // No field found: show the code to type, nothing is copied.
-            else status.textContent = r === 'no_field' ? `No code field found. The code is ${got.code}.` : 'The page changed. Try again.';
-          });
-          li.append(c);
-        }
-      }
-      // Cards and identities ([CLI-10]): https pages only, after the user picks one.
-      const rest = origin?.startsWith('https:') ? await ask({ kind: 'others', url: tab.url }) : undefined;
-      if (rest?.length) {
-        document.getElementById('others-title').hidden = false;
-        for (const o of rest) {
-          entry(others, o.title, o.type === 'card' ? 'card' : 'identity', async () => {
-            const values = await ask({ kind: 'fields', id: o.id, url: tab.url });
-            if (!values) { status.textContent = 'Rootpass is locked.'; return; }
-            const r = await run(fillFields, [origin, values], { topOnly: true });
-            if (typeof r === 'number' && r > 0) window.close();
-            else status.textContent = r === 'origin' ? 'The page changed. Try again.' : 'No matching fields on this page. Payment forms in a frame of another site cannot be filled.';
-          });
-        }
-      }
+    if (unlocked && origin) {
+      await showFills({
+        tab, origin, ask, say, filled: () => window.close(),
+        logins: document.getElementById('matches'), others: document.getElementById('others'), othersTitle: document.getElementById('others-title'),
+      });
+    } else if (unlocked) {
+      say('Nothing to fill on this page.');
     }
   }
 } catch (e) {
-  status.textContent = `The core did not load (${e.message}).`;
+  say(`The core did not load (${e.message}).`);
   status.className = 'error';
 }

@@ -29,11 +29,11 @@ class SetupScreenTest {
         rule.onNodeWithText("rootcard").performScrollTo().performClick()
         rule.onNodeWithText("rootcard host").assertExists()
         rule.onNodeWithText("Master password again").assertDoesNotExist()
-        // [CLI-13]: only on this phone unless the user chooses a server, whose address is not filled in.
+        // [CLI-13]: only on this phone unless the user turns sync on; the server's field shows only then, not filled in.
         rule.onNodeWithText("Sync server").assertDoesNotExist()
         rule.onNodeWithText("Sync with a server").performScrollTo().performClick()
         rule.onNodeWithText("Sync server").assertExists()
-        rule.onNodeWithText("Only on this phone").performScrollTo().performClick()
+        rule.onNodeWithText("Sync with a server").performScrollTo().performClick()
         rule.onNodeWithText("Sync server").assertDoesNotExist()
         rule.onNodeWithText("Recover with the emergency kit").performScrollTo().performClick()
         rule.onNodeWithText("Kit code").assertExists()

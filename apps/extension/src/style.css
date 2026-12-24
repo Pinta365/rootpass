@@ -138,13 +138,28 @@ body.popup h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.5p
 body.popup #status { margin: 8px 0; padding: 8px 12px; }
 body.popup #actions { display: flex; gap: 8px; flex-wrap: wrap; }
 body.popup #actions button { flex: 1; margin: 0; white-space: nowrap; }
-body.popup ul { margin: 6px 0; display: flex; flex-direction: column; gap: 4px; }
-body.popup li { display: flex; gap: 6px; }
-body.popup li button { margin: 0; border-radius: 8px; padding: 8px 10px; text-align: left; background: var(--card); color: var(--text); border: 1px solid var(--line-soft); font-weight: 600; }
-body.popup li button:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-body.popup li button .sub { font-weight: 400; }
-body.popup li button.code { background: var(--tonal); color: var(--on-tonal); border-color: transparent; }
-body.popup footer { margin-top: 12px; font-size: 12px; }
+ul.fills { margin: 6px 0; display: flex; flex-direction: column; gap: 4px; }
+ul.fills li { display: flex; gap: 6px; }
+ul.fills li button { margin: 0; border-radius: 8px; padding: 8px 10px; text-align: left; background: var(--card); color: var(--text); border: 1px solid var(--line-soft); font-weight: 600; }
+ul.fills li button:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+ul.fills li button .sub { font-weight: 400; }
+ul.fills li button.code { background: var(--tonal); color: var(--on-tonal); border-color: transparent; }
+
+/* The vault page, opened by the popup to unlock for one tab: only what fits that tab, in a small window. */
+body.fill main, body.fill main:has(> #open:not([hidden])) { max-width: 472px; display: block; padding-top: 24px; }
+body.fill main:has(> #open:not([hidden])) > .brand { margin-bottom: 16px; }
+body.fill main:has(> #open:not([hidden])) > .brand h1 { display: block; }
+body.fill #open { display: none !important; }
+#fill-status { margin: 8px 0; font-weight: 600; }
+#fill h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--sub); margin: 12px 0 4px; }
+#fill-open { margin-top: 12px; }
+
+/* Setup: what few change waits behind one quiet button on a line of its own. */
+#more-toggle { display: block; margin: 12px 0 4px; }
+#more { border-left: 2px solid var(--line-soft); padding-left: 12px; }
+#signin > button:not([type=button]) { margin-top: 12px; }
+#items li.first-run { flex-direction: column; align-items: flex-start; gap: 4px; }
+#items li.first-run button { margin: 4px 0 0; }
 
 /* The vault: a list of items on the left and the open item on the right, as in Proton Pass. */
 .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

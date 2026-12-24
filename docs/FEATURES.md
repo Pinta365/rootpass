@@ -20,7 +20,7 @@ Legend: ✓ done · `#n` missing, tracked in that issue · n/a not relevant, wit
 
 | Feature | Rules | Extension | Android |
 |---|---|---|---|
-| Setup starts with a master password and only on this device; the rootcard fields show only with rootcard, the sync server only where it is needed (sync chosen, adding a device, recovery without an export file) | [S1-1], [CLI-13] | ✓ | ✓ |
+| Setup starts with a master password and only on this device; the rootcard fields show only with rootcard. Sync is one control that is off, *Sync with a server*: the server's address and what a sync server is show only with it on, or where a server is needed (adding a device, recovery without an export file). The device's name and strict mode are under *More options* | [S1-1], [CLI-13] | ✓ | ✓ |
 | Sign in with the rootcard identity and create the first store with an emergency kit, kit shown once and two groups retyped | [KIT-2], §3 | ✓ | ✓ |
 | A master password instead of a rootcard identity: chosen when the first store is created, typed twice as the first step (no kit groups retyped), kit states the account id | [S1-1], [PW-1]–[PW-6], [KIT-2] | ✓ | ✓ |
 | Join, recover, unlock, strict mode and re-entry in a password identity; the app names the right secret for the identity's kind and shows the account id for a new device | [S1-2], [PW-4], [PW-5], [SRV-21], [SRV-22] | ✓ | ✓ |
@@ -29,6 +29,7 @@ Legend: ✓ done · `#n` missing, tracked in that issue · n/a not relevant, wit
 | Join as a further device: code and QR code shown, approved on another device | [ENR-1]–[ENR-3] | ✓ | ✓ |
 | Recover with the kit, from the server or from an export file | [UNL-4], [EXP-1] | ✓ | ✓ |
 | Everyday unlock with the device's own authenticator | [UNL-1], [DEV-4] | ✓ passkey (WebAuthn PRF); in Firefox on Linux a security key only | ✓ biometrics or screen lock (Keystore) |
+| Opening the client asks for the device's authenticator at once, without a further tap on Unlock | [UNL-1] | ✓ when the popup or setup opened the vault | ✓ |
 | Strict mode: rootcard password at every unlock | [UNL-2] | ✓ | ✓ |
 | rootcard password asked again when due (30 days, or a new rootcard instance) | [UNL-3], [RC-6] | ✓ | ✓ |
 | Write the rootpass key back to a new rootcard instance, after a warning | [RC-3], [RC-5] | ✓ | ✓ |
@@ -95,6 +96,7 @@ Legend: ✓ done · `#n` missing, tracked in that issue · n/a not relevant, wit
 | Feature | Rules | Extension | Android |
 |---|---|---|---|
 | Fill logins after a user action, only on a matching origin | [CLI-5], [ITM-4] | ✓ popup and keyboard shortcut | ✓ Autofill Service ([CLI-9]) |
+| Fill while locked: unlock, then pick the login, without starting over | [CLI-5], [CLI-9] | ✓ *Unlock* in the popup opens a small window that unlocks and lists what fits the tab | ✓ the autofill prompt unlocks and fills |
 | Fill one-time codes into a code field | [TOT-2] | ✓ | ✓ (or to the clipboard when the screen has no code field) |
 | Fill cards and identities into marked fields | [CLI-10], [CLI-9] | ✓ | ✓ (in an app only from rootpass's own picker, which names the app) |
 | Fill logins in other apps, verified by Digital Asset Links | [CLI-9] | n/a (a browser has no other apps) | ✓ |

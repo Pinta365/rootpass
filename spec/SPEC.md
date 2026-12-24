@@ -998,6 +998,10 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   is visible when it and every ancestor are rendered (not `display: none`, `visibility: hidden` or `opacity: 0`), it
   is at least 4 by 4 CSS pixels, its centre lies in the viewport (after scrolling it into view) and the field or its
   label is the topmost element there.
+  In the extension the user picks the entry in the toolbar popup. While rootpass is locked the popup offers only
+  *Unlock*: the vault page then unlocks in a window of its own, because a browser may close a popup when the passkey
+  dialog opens, and shows the same entries for the tab the popup was opened on, and for no other tab. Unlocking fills
+  nothing by itself.
 - **[CLI-6]** The extension requests the fewest permissions that autofill needs and declares a strict content security
   policy without remote code. It has no host permissions, except in Firefox the one of [DEV-7], where no site is.
 - **[CLI-7]** Every comparison of secrets is constant-time (rootcard [IMP-4]). Nothing that failed verification is used,
@@ -1096,8 +1100,9 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   on. A device that holds the kit `auth` key ([KIT-5]) sets it again after a server refused its sign-in, because
   that server may have forgotten the identity.
 
-  **At setup:** the setup of an identity's first device asks the same choice, with *Only on this device* chosen until
-  the user picks Sync; the client asks for an address only then. With Sync, the device registers before the kit is shown
+  **At setup:** the setup of an identity's first device offers the choice as one control, *Sync with a server*, which
+  is off until the user turns it on: off is *Only on this device*. The client asks for an address, and says what a sync
+  server is, only once it is on. With Sync, the device registers before the kit is shown
   ([KIT-2]), with the rootcard session or the new password identity's own key, so that a refusal ends the setup while
   nothing exists; the store is uploaded at the first sync. Where the server already holds a store of the identity, or in
   `direct` mode another device, the client removes its registration ([SRV-23]), creates nothing and tells the user to

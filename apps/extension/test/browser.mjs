@@ -38,7 +38,7 @@ try {
   // The core loads asynchronously; a slow runner still shows "Loading…" right after the page opens.
   const status = (await waitFor(popup, "(t => !t.startsWith('Loading') && t)(document.getElementById('status').textContent)", 15000))
     || await evaluate(popup, "document.getElementById('status').textContent");
-  check('popup loads the core', status.startsWith('Not set up') || status === 'Locked.', status);
+  check('popup loads the core', status.startsWith('Not set up') || status === 'Rootpass is locked.', status);
 
   const prf = await page(`${base}/src/prf-check.html`);
   await authenticator(prf);
@@ -212,7 +212,7 @@ try {
 
     // [CLI-16]: nothing leaves without the consent, and the real prompt, answered with Allow, gives it.
     const choose = (where) => set(vault, `document.getElementById('status').textContent = ''; const f = document.getElementById('signin');
-      f.querySelector('input[value=${where}]').click(); f.master.value = f.confirm.value = 'correct horse battery staple'; f.server.value = 'http://127.0.0.1:9';`);
+      f.where.checked = ${where === 'sync'}; f.where.dispatchEvent(new Event('change')); f.master.value = f.confirm.value = 'correct horse battery staple'; f.server.value = 'http://127.0.0.1:9';`);
     const answer = (button, url = '') => a.inBrowser(`const w = [...Services.wm.getEnumerator('navigator:browser')].find((x) => x.gBrowser.currentURI.spec.includes(${JSON.stringify(url)}));
       for (let i = 0; i < 100; i++) {
       const n = w.document.getElementById('addon-webext-permissions-notification');
@@ -271,19 +271,43 @@ try {
     const inner = await a.evaluate(framed, "[...frames[0].document.querySelectorAll('input')].map((i) => i.value).join(' ')");
     check('the popup fills a frame of the same origin', inner === 'astra s3cret', inner);
 
-    // [CLI-11]: Save login from the popup opens the vault in a window of its own, locked here, and waits there.
+    // Locked, the popup offers Unlock: the vault page opens in a small window, unlocks at once and shows what fits the
+    // tab the popup was opened on; picking the login fills that tab and closes the window ([CLI-5]). Firefox cannot
+    // ask for a passkey in the popup itself (bug 2026687).
+    const windows = () => a.inBrowser("return [...Services.wm.getEnumerator('navigator:browser')].map((w) => [w.gBrowser.currentURI.spec, w.document.documentElement.hasAttribute('privatebrowsingmode')].join(' '));");
+    await a.front(page1);
+    await a.evaluate(page1, "u.value = p.value = ''; 0");
+    await a.evaluate(await a.openPopup(), "chrome.runtime.sendMessage({ to: 'keeper', kind: 'lock' }).then(() => 0, () => 0)");
+    const lockedPopup = await a.openPopup();
+    const lockedText = await status(lockedPopup);
+    await a.evaluate(lockedPopup, "[...document.querySelectorAll('#actions button')].find((b) => b.textContent === 'Unlock').click()");
+    let small;
+    for (let i = 0; i < 40 && !(small = await a.find('/src/vault.html')); i++) await sleep(250);
+    const offered = await a.waitFor(small, "!document.getElementById('fill').hidden && document.getElementById('open').hidden !== undefined && document.querySelector('#fill-logins button')?.textContent", 20000);
+    const hidden = await a.evaluate(small, "document.body.classList.contains('fill') && getComputedStyle(document.getElementById('open')).display === 'none'");
+    if (offered) await a.evaluate(small, "document.querySelector('#fill-logins button').click()");
+    await sleep(1500);
+    const viaUnlock = await a.evaluate(page1, "u.value + ' ' + p.value");
+    const after = await windows();
+    check('Unlock in the locked popup unlocks in a small window, which fills the page and closes', /^Rootpass is locked/.test(lockedText ?? '') && /^Site/.test(offered ?? '') && hidden === true
+      && viaUnlock === 'astra s3cret' && after.length === 1, `${lockedText} / ${offered} / ${hidden} / ${viaUnlock} / ${after.join(', ')}`);
+    const stillOpen = await status(await a.openPopup());
+    check('after that the popup fills without another unlock', /^Fill on /.test(stillOpen ?? ''), String(stillOpen));
+    await a.closePopup();
+
+    // [CLI-11]: Save login from the popup opens the vault in a window of its own, which unlocks and takes the login.
     await a.front(page1);
     await a.evaluate(page1, "p.value = 'n3w-pass'; 0");
     await a.evaluate(await a.openPopup(), "[...document.querySelectorAll('#actions button')].find((b) => /^Save login/.test(b.textContent)).click()");
     await sleep(2000);
-    const windows = () => a.inBrowser("return [...Services.wm.getEnumerator('navigator:browser')].map((w) => [w.gBrowser.currentURI.spec, w.document.documentElement.hasAttribute('privatebrowsingmode')].join(' '));");
     const opened = await windows();
     check('Save login in the popup opens the vault window', opened.length === 2 && opened.some((w) => w.includes('/src/vault.html')), opened.join(', '));
 
     // [CLI-16]: the vault's own window, which has no toolbar, shows the consent prompt too.
     const vaultWindow = await a.find('/src/vault.html');
-    await a.evaluate(vaultWindow, "document.getElementById('unlock').requestSubmit()");
-    await a.waitFor(vaultWindow, "!document.getElementById('open').hidden && 'open'");
+    const unlockedItself = await a.waitFor(vaultWindow, "!document.getElementById('open').hidden && 'open'");
+    check('the vault that Save login opened unlocks at once and shows the whole vault', unlockedItself === 'open'
+      && await a.evaluate(vaultWindow, "!document.body.classList.contains('fill')"), String(unlockedItself));
     await a.evaluate(vaultWindow, "document.getElementById('breach-bar').hidden = false; document.getElementById('breach-bar').scrollIntoView()");
     await a.click(vaultWindow, '#breach-check');
     const inVault = await answer('secondary', '/src/vault.html');
@@ -297,7 +321,7 @@ try {
     await a.front(page1);
     const p = await a.openPopup();
     const left = await a.evaluate(p, "chrome.storage.session.get('save').then((x) => !!x.save)");
-    check('the keeper locks and drops a captured login when the computer is not used', /^Locked/.test(await status(p)) && left === false, `${await status(p)} ${left}`);
+    check('the keeper locks and drops a captured login when the computer is not used', /^Rootpass is locked/.test(await status(p)) && left === false, `${await status(p)} ${left}`);
     await a.closePopup();
 
     // A private window, once the user allows the extension there: its pages have no storage of their own.
@@ -309,10 +333,10 @@ try {
     await a.inBrowser(`const w = win.OpenBrowserWindow({ private: true }); await new Promise((r) => w.addEventListener('load', r, { once: true }));
       await new Promise((r) => w.setTimeout(r, 2000));`);
     const inPrivate = await status(await a.openPopup());
-    await a.evaluate('popup', "[...document.querySelectorAll('#actions button')].find((b) => b.textContent === 'Open Rootpass').click()");
+    await a.evaluate('popup', "[...document.querySelectorAll('#actions button')].find((b) => b.textContent === 'Unlock').click()");
     await sleep(2000);
     const normal = await windows();
-    check('the popup works in a private window and opens the vault in a normal one', /^Locked/.test(inPrivate ?? '') && normal.some((w) => /vault\.html false$/.test(w)),
+    check('the popup works in a private window and opens the vault in a normal one', /^Rootpass is locked/.test(inPrivate ?? '') && normal.some((w) => /vault\.html false$/.test(w)),
       `${inPrivate} ${normal.join(', ')}`);
     site.close();
   }
@@ -332,7 +356,8 @@ try {
     const shownFor = await a.evaluate(tabA, `(() => { const f = document.getElementById('signin');
       const see = () => ['s1-password', 's1-rootcard', 'server-row'].filter((x) => !document.getElementById(x).hidden).join('+');
       const out = [see()];
-      for (const v of ['rootcard', 'sync', 'password', 'local', 'join', 'new']) { f.querySelector('input[value=' + v + ']').click(); out.push(see()); }
+      // Sync is one checkbox ([CLI-13]): ticked, then cleared.
+      for (const v of ['rootcard', 'sync', 'password', 'sync', 'join', 'new']) { f.querySelector('input[value=' + v + ']').click(); out.push(see()); }
       return out.join(' '); })()`);
     check('setup starts with a master password and shows a server only where it is needed', shownFor
       === 's1-password s1-rootcard s1-rootcard+server-row s1-password+server-row s1-password s1-password+server-row s1-password', shownFor);
@@ -359,18 +384,26 @@ try {
     // [PW-4]: nothing on the device tests a guess of the password without the passkey.
     const meta = await a.evaluate(tabA, "import('./db.js').then((d) => d.get('meta', 'device'))");
     check('a password identity stores no pin of R', meta && !('pin' in meta) && meta.account === account, JSON.stringify(Object.keys(meta ?? {})));
-    check('setup ends with a button that opens the vault', await a.evaluate(tabA, "!document.getElementById('done').hidden && !document.getElementById('open').hidden"), '');
+    // The button has a box of its own: with the id of the vault's `open` section it once took that section's `display: contents` and showed as white text on white.
+    check('setup ends with a button that opens the vault', await a.evaluate(tabA, "!document.getElementById('done').hidden && document.getElementById('open-vault').getBoundingClientRect().width > 40"), '');
     // A browser that holds a store is never set up again from the setup page.
     await a.navigate(tabA, `${baseA}/src/setup.html`);
     await sleep(1000);
     const setUpAgain = await a.evaluate(tabA, "!document.getElementById('already').hidden && document.getElementById('signin').hidden");
     check('the setup page refuses a browser that is set up', setUpAgain === true, String(setUpAgain));
 
-    await a.navigate(tabA, `${baseA}/src/vault.html`);
-    await sleep(1500);
-    await a.evaluate(tabA, "document.getElementById('unlock').requestSubmit()");
+    // Opened from setup or by the popup's Unlock, the vault page starts the unlock itself: the passkey is all the user
+    // is asked for. The fragment that says so is used once, so a reloaded or restored window asks for nothing.
+    await a.navigate(tabA, `${baseA}/src/vault.html#unlock`);
+    await a.front(tabA);
     const open = await a.waitFor(tabA, "!document.getElementById('open').hidden && document.getElementById('store-name').textContent");
-    check('a password identity unlocks with the passkey', open === 'Personal', open || await text(a, tabA));
+    check('a password identity unlocks with the passkey, without a click when the popup or setup opened the vault', open === 'Personal', open || await text(a, tabA));
+    const asked = await a.evaluate(tabA, 'location.hash');
+    check('the request to unlock at once is used once', asked === '', String(asked));
+    // Asked to unlock for a tab that is gone, the page shows the vault.
+    await a.evaluate(tabA, "document.getElementById('lock').click(); location.hash = '#fill=999999'; 0");
+    const whole = await a.waitFor(tabA, "!document.getElementById('open').hidden && document.getElementById('fill').hidden && !document.body.classList.contains('fill') && 'vault'", 15000);
+    check('asked to fill a tab that is gone, the vault page shows the vault', whole === 'vault', String(whole));
     const named = await a.evaluate(tabA, "[...document.querySelectorAll('.secret-name')].every((e) => e.textContent === 'master password')");
     check('the vault asks for the master password, not a rootcard password', named === true, String(named));
     await a.evaluate(tabA, `(() => { document.getElementById('new').click(); const f = document.getElementById('editor');
@@ -489,10 +522,10 @@ try {
         const tabN = await n.page(`${baseN}/src/setup.html`);
         await n.authenticator(tabN);
         const startWith = (url) => n.evaluate(tabN, `(() => { const f = document.getElementById('signin');
-          f.querySelector('input[value=password]').click(); f.querySelector('input[value=sync]').click();
+          f.querySelector('input[value=password]').click(); f.where.checked = true; f.where.dispatchEvent(new Event('change'));
           f.master.value = ${JSON.stringify(master)}; f.confirm.value = ${JSON.stringify(master)};
           f.server.value = ${JSON.stringify(url)}; f.requestSubmit(); })()`);
-        const local = await n.evaluate(tabN, "document.getElementById('signin').where.value === 'local' && document.getElementById('server-row').hidden && document.getElementById('signin').server.value === ''");
+        const local = await n.evaluate(tabN, "!document.getElementById('signin').where.checked && document.getElementById('server-row').hidden && document.getElementById('server-note').hidden && document.getElementById('signin').server.value === ''");
         check('a new rootpass stays on the device unless a server is chosen', local === true, String(local));
         await startWith('http://127.0.0.1:9');
         const lost = await n.waitFor(tabN, "/^Setup failed/.test(document.getElementById('status').textContent) && document.getElementById('kit').hidden && 'y'", 60000);

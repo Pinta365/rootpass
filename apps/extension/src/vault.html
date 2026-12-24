@@ -20,6 +20,14 @@
       <button type="button" id="seed-skip">Not now</button>
     </div>
   </section>
+  <!-- What fits one tab, when the toolbar popup opened this page to unlock for it (fill.js). -->
+  <section id="fill" hidden>
+    <p id="fill-status" role="status"></p>
+    <ul id="fill-logins" class="fills"></ul>
+    <h2 id="fill-others-title" hidden>Cards and identities</h2>
+    <ul id="fill-others" class="fills"></ul>
+    <button type="button" id="fill-open" class="quiet">Open Rootpass</button>
+  </section>
   <section id="open" hidden>
     <div class="top">
       <!-- [CLI-15] 2: the store shown; the selector appears once there is more than one. -->
@@ -231,15 +239,17 @@
           setting up yourself right now. <button type="button" id="enroll-approve">Approve</button></p>
       </form>
     </details>
-    <details id="advanced">
-      <summary>Advanced settings</summary>
-      <h3>Import from another password manager</h3>
+    <details id="import">
+      <summary>Import</summary>
       <p class="sub">Bitwarden (JSON or CSV), Proton Pass (data.json or CSV), KeePassXC or KeePass (CSV), Chrome, Edge or
         Firefox (CSV). Use an unencrypted export; KeePass .kdbx files cannot be read, export CSV instead. Imported items
         are added as new items. A Rootpass export file updates this device if it is newer, or brings back items deleted
         since it was made.</p>
       <label>Export file <input id="import-file" type="file" accept=".json,.csv,application/json,text/csv"></label>
       <p id="import-ask" hidden><span id="import-summary"></span> <button type="button" id="import-go">Add them</button></p>
+    </details>
+    <details id="advanced">
+      <summary>Advanced settings</summary>
       <h3>Unencrypted export</h3>
       <p class="sub">To move to another password manager. The file holds every password in the clear: anyone who gets it
         can read them. Import it right away and then delete it.</p>

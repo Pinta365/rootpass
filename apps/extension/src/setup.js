@@ -20,18 +20,20 @@ const status = (t) => {
 };
 const now = () => Math.floor(Date.now() / 1000);
 
-// The form follows the two choices: what to do, and where the first half comes from ([S1-1]).
+// The form follows the choices: what to do, where the first half comes from ([S1-1]) and whether to sync ([CLI-13]).
+// It shows only what the chosen way needs; the device's name and strict mode wait under More options.
 function arrange() {
   const el = $('signin').elements;
   const mode = el.mode.value;
   const password = el.s1.value === 'password';
   // [CLI-13]: a new rootpass stays on this device unless the user chooses a server.
-  const sync = mode === 'new' && el.where.value === 'sync';
+  const sync = mode === 'new' && el.where.checked;
   $('where').hidden = mode !== 'new';
   // Joining goes through the server; recovery through it or an export file, which takes its place once chosen.
   const file = mode === 'recover' && el.file.files.length > 0;
   $('server-row').hidden = (mode === 'new' && !sync) || file;
   $('server-hint').hidden = sync;
+  $('server-note').hidden = !sync;
   el.server.required = sync || mode === 'join' || (mode === 'recover' && !file);
   $('kit-row').hidden = mode !== 'recover';
   $('file-row').hidden = mode !== 'recover';
@@ -42,16 +44,28 @@ function arrange() {
   el.master.required = password;
   // [PW-3]: a new master password is typed twice; an existing identity's is checked by what it opens.
   $('confirm-row').hidden = mode !== 'new';
+  $('master-hint').hidden = mode !== 'new';
+  $('master-warn').hidden = mode !== 'new';
   el.confirm.required = password && mode === 'new';
   $('account-row').hidden = mode === 'new';
   el.account.required = password && mode !== 'new';
   $('strict-name').textContent = password ? 'master password' : 'rootcard password';
   $('s1-legend').textContent = mode === 'new' ? 'What opens it, together with this browser?' : 'What opens that Rootpass?';
   $('s1-fixed').hidden = mode !== 'new';
+  $('go').textContent = { new: 'Create Rootpass', join: 'Continue', recover: 'Recover' }[mode];
 }
 for (const r of document.querySelectorAll('input[name=mode], input[name=s1], input[name=where]')) r.addEventListener('change', arrange);
 $('signin').elements.file.addEventListener('change', arrange); // a chosen export file replaces the server
 arrange();
+
+function showMore(on) {
+  $('more').hidden = !on;
+  $('more-toggle').textContent = on ? 'Fewer options' : 'More options';
+  $('more-toggle').setAttribute('aria-expanded', String(on));
+}
+$('more-toggle').addEventListener('click', () => showMore($('more').hidden));
+// A device name that was emptied cannot be reported while its field is hidden.
+$('signin').elements.label.addEventListener('invalid', () => showMore(true));
 
 // A name the user recognizes in the device list ("Chrome on Windows"), where the browser tells it.
 $('signin').label.value = await browserLabel() ?? $('signin').label.value;
@@ -75,7 +89,8 @@ function finished(message, { local = false, sync = false } = {}) {
   $('done').hidden = false;
   status(message);
 }
-$('open').addEventListener('click', () => openVault().then(() => window.close()));
+// The click opens the vault and starts its unlock, so that the user is asked for the passkey and nothing else.
+$('open-vault').addEventListener('click', () => openVault({ unlock: true }).then(() => window.close()));
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -367,6 +382,7 @@ async function setUpWithPassword(core, form, f) {
     });
   } catch (e) {
     const code = e.code ?? e.message;
+    $('prf-link').hidden = code !== 'prf_unsupported';
     status(code === 'prf_unsupported' ? PRF_HELP : code === 'passkey_host' ? HOST_HELP : `Setup failed: ${S1_ERRORS[code] ?? (code === 'not_found' ? 'The server does not know that account id.' : code)}`);
   } finally {
     r?.fill(0);
@@ -468,6 +484,7 @@ $('signin').addEventListener('submit', async (ev) => {
     const kit = core.kitGenerate(random);
     showKit(core, { account: session.account, kit, kitBox: core.kitBox(kit, r, session.account), device, label: meta.label, check: true, sync });
   } catch (e) {
+    $('prf-link').hidden = e.message !== 'prf_unsupported';
     status(e.message === 'prf_unsupported' ? PRF_HELP : e.message === 'passkey_host' ? HOST_HELP : `Setup failed: ${S1_ERRORS[e.code] ?? (e.message || e.code)}`);
   } finally {
     r?.fill(0);
