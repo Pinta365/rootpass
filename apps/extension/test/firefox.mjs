@@ -228,8 +228,14 @@ export async function launch(binary = process.argv[3] ?? 'firefox') {
     return POPUP;
   };
   const popupOpen = () => inBrowser("return [...extension.views].some((v) => v.viewType === 'popup');");
-  const closePopup = () => inBrowser(`for (const p of win.document.querySelectorAll('panel')) if (p.state === 'open') p.hidePopup();
-    for (let i = 0; i < 100 && [...extension.views].some((v) => v.viewType === 'popup'); i++) await new Promise((r) => win.setTimeout(r, 50));`);
+  // Until every panel is closed, not only hidden from: Firefox refuses to open the popup while one is still opening or
+  // closing ("Tried to open panel whilst a panel was already open"), which a popup that closed itself a moment ago is.
+  const closePopup = () => inBrowser(`const panels = () => [...win.document.querySelectorAll('panel')];
+    for (let i = 0; i < 100; i++) {
+      for (const p of panels()) if (p.state === 'open') p.hidePopup();
+      if (panels().every((p) => p.state === 'closed') && ![...extension.views].some((v) => v.viewType === 'popup')) break;
+      await new Promise((r) => win.setTimeout(r, 50));
+    }`);
   /** The computer was not used for the time the extension asks for, which locks as the screen lock does in Chrome. */
   const lockScreen = () => inBrowser(`const own = [...first.rootpassIdle].filter((w) => w.s === 120);
     if (own.length !== 1) throw new Error('idle watchers: ' + own.length);

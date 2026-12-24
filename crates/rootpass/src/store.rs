@@ -635,14 +635,17 @@ impl OpenStore {
             body_ct: Vec::new(),
             sig: [0; 64],
         };
-        if let Some((vk, _)) = self.next_epoch.take() {
-            self.vk = vk;
-        }
-        head.seal_body(&self.vk, &self.body, rng)?;
-        head.sign(&self.vk);
+        // Nothing of the open store changes before the new head is built and verified: a commit that fails leaves the
+        // pending key pending, so the next one still writes the rotation.
+        let vk = self.next_epoch.as_ref().map_or(&self.vk, |(vk, _)| vk);
+        head.seal_body(vk, &self.body, rng)?;
+        head.sign(vk);
         // Our own output must satisfy what every verifier checks.
         let reparsed = Head::parse(&head.to_bytes())?;
         reparsed.verify(&self.head.account, &self.head.store, Some(&self.head), &[])?;
+        if let Some((vk, _)) = self.next_epoch.take() {
+            self.vk = vk;
+        }
         self.head = head;
         self.dirty = false;
         Ok(Some(&self.head))
@@ -665,4 +668,73 @@ pub fn verify_delete(head: &Head, sig: &[u8; 64]) -> Result<()> {
         &crate::server::delete_input(&head.account, &head.store, head.rev),
         sig,
     )?)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::device::DeviceKeys;
+    use crate::head::check_successor;
+    use rootcard::json::Map;
+    use rootcard::testing::TestRandom;
+
+    /// A commit that fails after a rotation changes nothing: the store reads and commits as before, and the next
+    /// commit writes the rotation (#173).
+    #[test]
+    fn a_failed_commit_after_a_rotation_leaves_the_store_as_it_was() {
+        let mut rng = TestRandom::new(b"commit-atomic");
+        let account = rootcard::encoding::base32_encode(&rng.bytes::<32>());
+        let (r, d): ([u8; 32], [u8; 32]) = (rng.bytes(), rng.bytes());
+        let keys = DeviceKeys::new_device(&r, &d, &account, &mut rng).unwrap();
+        let mut store = OpenStore::create(&account, "S", &keys, "A", false, None, 1_800_000_000, &mut rng).unwrap();
+        let item: Value = Map::new()
+            .with("v", 1i64)
+            .with("type", "login")
+            .with("created", 1i64)
+            .with("modified", 1i64)
+            .with("fields", Map::new().with("title", "t").with("password", "pw"))
+            .into();
+        let old = store.put_item(None, &item, &mut rng).unwrap();
+        let before = store.commit(&mut rng).unwrap().unwrap().clone();
+        let rotated = store.rotate(&[], std::slice::from_ref(&old), &mut rng).unwrap();
+        // A body past its limit, which no call makes, stands in for whatever stops a commit.
+        let name = "x".repeat(64);
+        for i in 0..20_000u32 {
+            store.body.folders.insert(format!("bloat{i}"), name.clone());
+        }
+        assert_eq!(store.commit(&mut rng).err(), Some(Error::TOO_LARGE));
+        // The rotation is still pending and the head is the old one.
+        assert_eq!(store.head(), &before);
+        assert_eq!(store.read(&rotated[0]).unwrap(), item);
+        store.body.folders.clear();
+        let after = store.commit(&mut rng).unwrap().unwrap().clone();
+        assert_eq!(after.epoch, before.epoch + 1);
+        assert!(check_successor(&before, &after, &[]).unwrap());
+        assert_eq!(store.read(&rotated[0]).unwrap(), item);
+        let again = OpenStore::open(Head::parse(&after.to_bytes()).unwrap(), &keys).unwrap();
+        assert_eq!(again.read(&rotated[0]).unwrap(), item);
+    }
+
+    /// A commit without a rotation that fails leaves the changes pending too.
+    #[test]
+    fn a_failed_commit_keeps_the_changes_pending() {
+        let mut rng = TestRandom::new(b"commit-pending");
+        let account = rootcard::encoding::base32_encode(&rng.bytes::<32>());
+        let (r, d): ([u8; 32], [u8; 32]) = (rng.bytes(), rng.bytes());
+        let keys = DeviceKeys::new_device(&r, &d, &account, &mut rng).unwrap();
+        let mut store = OpenStore::create(&account, "S", &keys, "A", false, None, 1_800_000_000, &mut rng).unwrap();
+        let before = store.head().clone();
+        store.rename("T").unwrap();
+        let name = "x".repeat(64);
+        for i in 0..20_000u32 {
+            store.body.folders.insert(format!("bloat{i}"), name.clone());
+        }
+        assert_eq!(store.commit(&mut rng).err(), Some(Error::TOO_LARGE));
+        assert_eq!(store.head(), &before);
+        store.body.folders.clear();
+        let after = store.commit(&mut rng).unwrap().unwrap().clone();
+        assert_eq!((after.rev, after.epoch), (before.rev + 1, before.epoch));
+        assert_eq!(OpenStore::open(after, &keys).unwrap().body().name, "T");
+    }
 }

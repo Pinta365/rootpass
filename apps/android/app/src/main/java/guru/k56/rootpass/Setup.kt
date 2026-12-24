@@ -343,7 +343,7 @@ class Setup(private val db: Kv) {
         } catch (_: Exception) {
             // The registration of a key that no longer exists opens nothing.
         }
-        throw IllegalStateException("This server already has a Rootpass for this identity. Choose Add this phone, or Only on this phone.")
+        throw IllegalStateException("This server already has a Rootpass for this identity. Choose Add this phone, or set up without sync.")
     }
 
     /** Create the first store once the kit is confirmed ([HED-2]). */

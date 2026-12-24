@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fieldValues, itemMatches, originOf, savePlan } from '../src/autofill.js';
+import { pageName } from '../src/fill.js';
 
 const login = (url, match = 'origin') => ({ type: 'login', fields: { title: 't', urls: [{ url, match }] } });
 
@@ -76,4 +77,12 @@ test('[CLI-11] a captured login updates the login for its origin and username, o
   assert.deepEqual(savePlan(items, { origin: 'https://www.example.com', username: 'me' }), { update: 'b' });
   assert.deepEqual(savePlan(items, { origin: 'https://example.com', username: 'other' }), { create: true });
   assert.deepEqual(savePlan(items, { origin: 'https://evil.example', username: 'me' }), { create: true });
+});
+
+test('the fill lists name an https page by its host, and mark a page that is not encrypted', () => {
+  assert.equal(pageName('https://mail.example.com'), 'mail.example.com');
+  assert.equal(pageName('https://example.com:8443'), 'example.com:8443');
+  assert.equal(pageName('http://router.example'), 'http://router.example (not encrypted)');
+  assert.equal(pageName('http://127.0.0.1:8080'), 'http://127.0.0.1:8080 (not encrypted)');
+  assert.equal(pageName('not an origin'), 'not an origin');
 });

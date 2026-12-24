@@ -38,7 +38,7 @@ jobs:
           if [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             files="$(git diff --name-only "$BASE" HEAD)"
             printf '%s\n' "$files"
-            if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qvE '^(apps/extension/|docs/|packages/|fuzz/|LICENSE|[^/]+\.md$)'; then
+            if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qvE '^(apps/extension/|deploy/|docs/|packages/|fuzz/|LICENSE|[^/]+\.md$)'; then
               android=false
             fi
           fi
@@ -75,6 +75,30 @@ jobs:
         run: |
           cargo fmt --check
           cargo clippy --all-targets -- -D warnings
+
+  server:
+    name: Server (static binaries, image and compose file)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch
+        with:
+          toolchain: stable
+          targets: x86_64-unknown-linux-musl,aarch64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build for x86_64 and aarch64
+        run: sh scripts/package-server.sh
+      - name: Install with the compose file, as in docs/DEPLOYING.md
+        run: sh deploy/test.sh
+      # github-release.yml makes the files of the release and the published image from this.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rootpassd
+          path: target/server
+          include-hidden-files: true
+          retention-days: 30
 
   extension:
     name: Extension (WASM core, Node and headless Chrome)

@@ -1,0 +1,58 @@
+# rootpassd with a TLS proxy (Caddy, which gets the certificate). See docs/DEPLOYING.md. Needs Docker Compose 2.24 or
+# later, a domain name that points here, ports 80 and 443, and a file .env next to this one with
+#   ROOTPASS_DOMAIN=pass.example.org
+# Any setting of rootpassd (ROOTPASSD_…) can go into the same file.
+name: rootpass
+
+services:
+  rootpassd:
+    image: ghcr.io/rootcard/rootpassd:${ROOTPASSD_VERSION:-latest}
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      ROOTPASSD_URL: https://${ROOTPASS_DOMAIN:?set it in .env, such as ROOTPASS_DOMAIN=pass.example.org}
+      # Safe because no port is published here: only the proxy reaches rootpassd.
+      ROOTPASSD_TRUST_PROXY: "1"
+      # Anybody who finds the server can make an identity, so the whole server has limits. Raise them in .env.
+      ROOTPASSD_MAX_IDENTITIES: ${ROOTPASSD_MAX_IDENTITIES:-100}
+      ROOTPASSD_MAX_TOTAL_MIB: ${ROOTPASSD_MAX_TOTAL_MIB:-256}
+    volumes:
+      - data:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [rootpassd]
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    configs:
+      - source: caddyfile
+        target: /etc/caddy/Caddyfile
+    volumes:
+      - caddy:/data
+
+configs:
+  caddyfile:
+    content: |
+      ${ROOTPASS_DOMAIN} {
+        reverse_proxy rootpassd:8788 {
+          header_up X-Forwarded-For {remote_host}
+        }
+        request_body {
+          max_size 64MiB
+        }
+        log {
+          output discard
+        }
+      }
+
+volumes:
+  data:
+  caddy:

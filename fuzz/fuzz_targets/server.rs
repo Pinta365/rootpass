@@ -27,6 +27,7 @@ fuzz_target!(|data: &[u8]| {
             path: path.into(),
             bearer: Some("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into()),
             client: "fuzz".into(),
+            origin: None,
             body: data.to_vec(),
             announced: None,
         };

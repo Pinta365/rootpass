@@ -75,6 +75,52 @@ fn get(addr: &str) -> String {
     out
 }
 
+/// One request with these extra header lines; returns the whole answer.
+fn challenge_with(addr: &str, headers: &str) -> String {
+    let body = "{\"account\":\"x\"}";
+    let mut s = TcpStream::connect(addr).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let len = body.len();
+    s.write_all(
+        format!("POST /v0/challenge HTTP/1.1\r\nHost: x\r\n{headers}Content-Length: {len}\r\n\r\n{body}").as_bytes(),
+    )
+    .unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).unwrap();
+    out
+}
+
+/// [SRV-27]: rootpassd reads the `Origin` header: a web page is refused without CORS headers, an extension is served.
+#[test]
+fn a_web_page_is_refused_over_tcp() {
+    let (_daemon, addr) = start();
+    for origin in [
+        "Origin: https://evil.example\r\n",
+        "origin: null\r\n",
+        "ORIGIN:http://localhost:3000\r\n",
+    ] {
+        let out = challenge_with(&addr, origin);
+        assert!(
+            out.starts_with("HTTP/1.1 403 ") && out.contains("web_origin"),
+            "{origin}: {out}"
+        );
+        assert!(!out.contains("Access-Control-Allow-Origin"), "{out}");
+    }
+    for origin in [
+        "",
+        "Origin: chrome-extension://acopaaadbgidpgfkfaneiiplmgnmlbnb\r\n",
+        "Origin: moz-extension://0d2c1ad5\r\n",
+    ] {
+        let out = challenge_with(&addr, origin);
+        // The account is not one: the request was handled, not refused for where it came from.
+        assert!(
+            out.starts_with("HTTP/1.1 400 ") && !out.contains("web_origin"),
+            "{origin}: {out}"
+        );
+        assert!(out.contains("Access-Control-Allow-Origin: *"), "{out}");
+    }
+}
+
 #[test]
 fn idle_connections_do_not_hold_up_requests() {
     let (_daemon, addr) = start();
@@ -179,6 +225,11 @@ fn bad_switches_stop_the_start() {
 
 /// Make a password identity with one device ([SRV-21]). Returns its account id and the answer.
 fn register(addr: &str, rng: &mut rootcard::testing::TestRandom) -> (String, String) {
+    register_at(addr, &format!("http://{addr}"), rng)
+}
+
+/// [`register`] at a server whose origin is not its address.
+fn register_at(addr: &str, origin: &str, rng: &mut rootcard::testing::TestRandom) -> (String, String) {
     let post = |path: &str, body: &str| {
         let mut s = TcpStream::connect(addr).unwrap();
         s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
@@ -192,8 +243,7 @@ fn register(addr: &str, rng: &mut rootcard::testing::TestRandom) -> (String, Str
     let nonce = member(&challenge, "challenge");
     let n = rootcard::encoding::base64url_decode_fixed::<32>(nonce).unwrap();
     let by = rootpass::server::Registrar::Device;
-    let input =
-        rootpass::server::register_input(by, &account, &dev.id, &dev.auth_public, &n, &format!("http://{addr}"));
+    let input = rootpass::server::register_input(by, &account, &dev.id, &dev.auth_public, &n, origin);
     let id = rootcard::encoding::base64url_encode(&dev.id);
     let auth = rootcard::keys::format_key(rootcard::keys::KeyType::Ed25519, &dev.auth_public);
     let sig = rootcard::encoding::base64url_encode(&dev.sign(&input));
@@ -201,6 +251,19 @@ fn register(addr: &str, rng: &mut rootcard::testing::TestRandom) -> (String, Str
         "{{\"account\":\"{account}\",\"auth\":\"{auth}\",\"by\":\"device\",\"device\":\"{id}\",\"nonce\":\"{nonce}\",\"sig\":\"{sig}\"}}"
     );
     (account, post("/v0/register", &body))
+}
+
+/// For deploy/test.sh: make an identity at the server it installed.
+#[test]
+#[ignore = "needs an installed server"]
+fn an_installed_server_takes_an_identity() {
+    let (addr, origin) = (
+        std::env::var("TEST_ADDR").unwrap(),
+        std::env::var("TEST_ORIGIN").unwrap(),
+    );
+    let mut rng = rootcard::testing::TestRandom::new(b"rootpassd-installed");
+    let (_, answer) = register_at(&addr, &origin, &mut rng);
+    assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
 }
 
 /// The string member `name` of the JSON in an answer.

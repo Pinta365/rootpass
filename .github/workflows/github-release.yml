@@ -28,6 +28,10 @@ jobs:
     permissions:
       contents: write
       actions: read
+    outputs:
+      run: ${{ steps.ci.outputs.run }}
+      server: ${{ steps.files.outputs.server }}
+      latest: ${{ steps.publish.outputs.latest }}
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
       GH_TOKEN: ${{ github.token }}
@@ -43,12 +47,15 @@ jobs:
         run: |
           case "$TAG" in v[0-9]*.[0-9]*.[0-9]*) ;; *) echo "not a version tag: $TAG" >&2; exit 1 ;; esac
           sha="$(git rev-parse HEAD)"
+          # Only the run of the push to main counts: it alone builds the commit itself and signs the Android build. A run
+          # for a pull request with the same head commit builds that commit merged into another branch.
           for i in $(seq 1 120); do
-            run="$(gh run list --workflow ci.yml --commit "$sha" --limit 1 --json databaseId,status,conclusion \
+            run="$(gh run list --workflow ci.yml --commit "$sha" --event push --branch main --limit 1 \
+              --json databaseId,status,conclusion \
               --jq '.[0] | "\(.databaseId) \(.status) \(.conclusion)"')"
             set -- $run
             if [ -z "${1:-}" ] || [ "$1" = null ]; then
-              echo "no CI run for $sha yet"
+              echo "no CI run of a push to main for $sha yet"
             elif [ "$2" = completed ]; then
               [ "$3" = success ] || { echo "CI run $1 ended with $3" >&2; exit 1; }
               echo "run=$1" >> "$GITHUB_OUTPUT"
@@ -59,6 +66,7 @@ jobs:
           echo "CI did not finish in time" >&2
           exit 1
       - name: Files
+        id: files
         run: |
           v="${TAG#v}"
           mkdir -p out dl
@@ -73,11 +81,16 @@ jobs:
             (cd dl/firefox && zip -qr "../../out/rootpass-firefox-$v.zip" .)
             git archive --format=zip --prefix="rootpass-$v/" -o "out/rootpass-source-$v.zip" HEAD
           fi
-          if gh run download "${{ steps.ci.outputs.run }}" -n rootpass-android-release -D dl/android; then
-            cp "$(find dl/android -name app-release.apk)" "out/rootpass-$v.apk"
-            cp "$(find dl/android -name app-release.aab)" "out/rootpass-$v.aab"
-          else
-            echo "::warning::no signed Android build in CI run ${{ steps.ci.outputs.run }} (signing secrets missing)"
+          # The run on main always holds the signed build: a release without it would be missing the app.
+          gh run download "${{ steps.ci.outputs.run }}" -n rootpass-android-release -D dl/android \
+            || { echo "::error::no signed Android build in CI run ${{ steps.ci.outputs.run }}"; exit 1; }
+          cp "$(find dl/android -name app-release.apk)" "out/rootpass-$v.apk"
+          cp "$(find dl/android -name app-release.aab)" "out/rootpass-$v.aab"
+          # A tag from before the packaged server has none.
+          if [ -f deploy/Dockerfile ]; then
+            gh run download "${{ steps.ci.outputs.run }}" -n rootpassd -D dl/server
+            cp dl/server/rootpassd-linux-*.tar.gz deploy/compose.yaml out/
+            echo "server=true" >> "$GITHUB_OUTPUT"
           fi
           (cd out && sha256sum * > SHA256SUMS)
           ls -l out
@@ -97,11 +110,13 @@ jobs:
             printf '\n**Full Changelog**: https://github.com/%s/compare/%s...%s\n' "$GH_REPO" "$prev" "$TAG" >> notes.md
           fi
       - name: Create or update the release
+        id: publish
         run: |
           # "Latest" only for the highest version without a suffix, so that a run for an older tag does not take it.
           newest="$(git tag --list 'v[0-9]*' --sort=-v:refname | grep -v '[-]' | head -n 1 || true)"
           case "$TAG" in *-*) pre=true ;; *) pre=false ;; esac
           if [ "$TAG" = "$newest" ]; then latest=true; else latest=false; fi
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
           flags="--prerelease=$pre --latest=$latest"
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh release edit "$TAG" --title "$(cat title.txt)" --notes-file notes.md $flags
@@ -109,3 +124,41 @@ jobs:
           else
             gh release create "$TAG" out/* --verify-tag --title "$(cat title.txt)" --notes-file notes.md $flags
           fi
+
+  image:
+    name: Image of the sync server
+    needs: release
+    if: needs.release.outputs.server == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      LATEST: ${{ needs.release.outputs.latest }}
+      IMAGE: ghcr.io/rootcard/rootpassd
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+          persist-credentials: false
+      - name: The binaries that CI built and tested
+        run: gh run download "${{ needs.release.outputs.run }}" -n rootpassd -D target/server
+      - name: Build for amd64 and arm64, and push
+        run: |
+          v="${TAG#v}"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx create --use
+          set -- -t "$IMAGE:$v"
+          if [ "$LATEST" = true ]; then set -- "$@" -t "$IMAGE:latest"; fi
+          docker buildx build --platform linux/amd64,linux/arm64 -f deploy/Dockerfile \
+            --label "org.opencontainers.image.version=$v" --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
+            "$@" --push target/server
+      - name: Anyone can pull it
+        run: |
+          docker logout ghcr.io
+          docker buildx imagetools inspect "$IMAGE:${TAG#v}" \
+            || { echo "::error::the package is private: the owner makes it public once (docs/RELEASING.md, Setup)"; exit 1; }

@@ -83,10 +83,14 @@ button.danger, form button.danger:not([type=button]) { background: transparent; 
 #unlock button { width: 100%; }
 
 /* Messages. */
+/* The secret's name where it starts a label: "Master password", not "master password". */
+.secret-name.first { display: inline-block; }
+.secret-name.first::first-letter { text-transform: uppercase; }
 #status { margin: 12px 0; padding: 10px 14px; border-radius: 8px; background: var(--primary-container); color: var(--on-primary-container); }
 #status:empty { display: none; }
 main > #status { position: sticky; bottom: 12px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.18); z-index: 1; }
 #status.error { background: var(--error-container); color: var(--on-error-container); }
+main > #status { cursor: pointer; }
 .warn { background: var(--warn-container); color: var(--on-warn-container); border-radius: var(--radius); padding: 12px 16px; margin: 12px 0; }
 .danger { color: var(--error); }
 .health { color: var(--sub); font-size: 13px; } p.health:empty { display: none; }
@@ -121,6 +125,8 @@ button.code { font-family: ui-monospace, "Cascadia Mono", monospace; letter-spac
 
 /* The editor. */
 .tools button { margin: 6px 6px 0 0; padding: 4px 12px; font-size: 13px; }
+/* Nothing to copy from an empty field: the editor gives every field a placeholder for this. */
+:is(input, textarea):placeholder-shown ~ .tools .copy-value, .custom .c-value:placeholder-shown ~ .copy-value { display: none; }
 .extra { margin: 6px 0; } .extra code { word-break: break-all; } .extra button { margin: 0 6px 0 0; padding: 4px 12px; font-size: 13px; }
 .custom { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
 .custom input:not([type=checkbox]) { display: inline-block; width: auto; flex: 1; margin: 0; }
@@ -138,13 +144,28 @@ body.popup h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.5p
 body.popup #status { margin: 8px 0; padding: 8px 12px; }
 body.popup #actions { display: flex; gap: 8px; flex-wrap: wrap; }
 body.popup #actions button { flex: 1; margin: 0; white-space: nowrap; }
-body.popup ul { margin: 6px 0; display: flex; flex-direction: column; gap: 4px; }
-body.popup li { display: flex; gap: 6px; }
-body.popup li button { margin: 0; border-radius: 8px; padding: 8px 10px; text-align: left; background: var(--card); color: var(--text); border: 1px solid var(--line-soft); font-weight: 600; }
-body.popup li button:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-body.popup li button .sub { font-weight: 400; }
-body.popup li button.code { background: var(--tonal); color: var(--on-tonal); border-color: transparent; }
-body.popup footer { margin-top: 12px; font-size: 12px; }
+ul.fills { margin: 6px 0; display: flex; flex-direction: column; gap: 4px; }
+ul.fills li { display: flex; gap: 6px; }
+ul.fills li button { margin: 0; border-radius: 8px; padding: 8px 10px; text-align: left; background: var(--card); color: var(--text); border: 1px solid var(--line-soft); font-weight: 600; }
+ul.fills li button:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+ul.fills li button .sub { font-weight: 400; }
+ul.fills li button.code { background: var(--tonal); color: var(--on-tonal); border-color: transparent; }
+
+/* The vault page, opened by the popup to unlock for one tab: only what fits that tab, in a small window. */
+body.fill main, body.fill main:has(> #open:not([hidden])) { max-width: 472px; display: block; padding-top: 24px; }
+body.fill main:has(> #open:not([hidden])) > .brand { margin-bottom: 16px; }
+body.fill main:has(> #open:not([hidden])) > .brand h1 { display: block; }
+body.fill #open { display: none !important; }
+#fill-status { margin: 8px 0; font-weight: 600; }
+#fill h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--sub); margin: 12px 0 4px; }
+#fill-open { margin-top: 12px; }
+
+/* Setup: what few change waits behind one quiet button on a line of its own. */
+#more-toggle { display: block; margin: 12px 0 4px; }
+#more { border-left: 2px solid var(--line-soft); padding-left: 12px; }
+#signin > button:not([type=button]) { margin-top: 12px; }
+#items li.first-run { flex-direction: column; align-items: flex-start; gap: 4px; }
+#items li.first-run button { margin: 4px 0 0; }
 
 /* The vault: a list of items on the left and the open item on the right, as in Proton Pass. */
 .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -282,3 +303,13 @@ button.back { display: none; }
 #code-list .text > :first-child { font-weight: 600; }
 #code-list .text .sub { font-size: 12.5px; }
 #code-list .left { font-size: 12px; }
+
+/* A printed kit ([KIT-2]): the sheet alone, black on white. On the screen it does not show. */
+#kit-sheet { display: none; }
+.print-note { font-size: 13px; }
+@media print {
+  body.print-kit { background: #fff; color: #000; }
+  body.print-kit > :not(#kit-sheet) { display: none !important; }
+  body.print-kit > #kit-sheet { display: block; padding: 24px; font-size: 14px; }
+  body.print-kit > #kit-sheet pre { background: #fff; color: #000; border: 1px solid #000; font-size: 18px; }
+}

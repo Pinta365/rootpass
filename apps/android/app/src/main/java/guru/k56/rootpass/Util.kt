@@ -21,6 +21,22 @@ fun now(): Long = System.currentTimeMillis() / 1000
 /** Erase a secret byte array. */
 fun ByteArray.wipe() = fill(0)
 
+/**
+ * The bytes of a file the user picked, read piece by piece and refused past `max` (`too_large`), so that no file,
+ * whatever its size, is held in memory whole.
+ */
+fun readCapped(input: java.io.InputStream, max: Int): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buf = ByteArray(64 * 1024)
+    while (true) {
+        val n = input.read(buf)
+        if (n < 0) break
+        out.write(buf, 0, n)
+        if (out.size() > max) throw IllegalStateException("too_large")
+    }
+    return out.toByteArray()
+}
+
 fun JSONObject.keyList(): List<String> = keys().asSequence().toList()
 
 /** A user-facing message for a failure: the stable code, or the exception's message. */

@@ -39,7 +39,7 @@ unnoticed. The goals, attackers and accepted risks are in [THREAT_MODEL.md](THRE
 | Items, padding | `crates/rootpass/src/item.rs`, `pad.rs` | ITM-1…ITM-5, PAD-1 | AES-256-GCM with aad over the record |
 | Enrollment | `crates/rootpass/src/enroll.rs`, `store.rs` | ENR-1…ENR-4, SRV-8 | 128-bit code, sealed request through a mailbox |
 | Export and import | `crates/rootpass/src/export.rs`, `import.rs`, `plain.rs`, `plain_export.rs` | EXP-1…EXP-7, LIM-1 | Import parses other managers' plaintext exports and is fuzzed; plaintext export needs the rootcard or master password first |
-| Server | `crates/rootpass-server/` (`lib.rs`, `http.rs`, `bin/rootpassd.rs`) | SRV-1…SRV-26 | Untrusted by design; check that the clients do not need to trust it. `rootpassd` reads each connection on its own thread and handles requests one at a time (AR-P11) |
+| Server | `crates/rootpass-server/` (`lib.rs`, `http.rs`, `bin/rootpassd.rs`) | SRV-1…SRV-27 | Untrusted by design; check that the clients do not need to trust it. `rootpassd` reads each connection on its own thread and handles requests one at a time (AR-P11) |
 | Direct sync | `crates/rootpass/src/peer.rs`, `apps/extension/src/peer.js`, `sync.js` (`acceptPut`); Android `peer/` (`Rtc.kt` with `assets/rtc.html`, `Link.kt`, `Peers.kt`), `Sync.kt` (`acceptPut`) | PER-1…PER-4, SRV-16…SRV-18 | Signed WebRTC descriptions through the server, a data channel between unlocked devices; each side checks heads as from a server |
 | TOTP | `crates/rootpass/src/totp.rs`, `apps/extension/src/totp.js` | TOT-1…TOT-3 | URI parsing and truncation in the core; HMAC from the platform, the one primitive outside rootcard CRY-1 |
 | WASM binding | `crates/rootpass-wasm/src/lib.rs` | CLI-1 | Randomness from WebCrypto through a callback, checked non-zero |
@@ -123,3 +123,7 @@ Claude Fable 5.2:
 - [2026-12-20: security review of the whole repository at `1fe640b`](reviews/2026-12-20-security-review.md), a code and
   design review: 39 findings, 3 of them high, two of which were fixed with it. The open ones that contradict the
   threat model are listed in [THREAT_MODEL.md](THREAT_MODEL.md) section 9 until they are fixed
+- [2026-12-24: security review of the whole repository at `f054793`](reviews/2026-12-24-security-review.md) (version
+  0.7.0, with the Firefox extension): nothing urgent; 7 findings, 2 of them low and the rest informational, as #172 to
+  #175; the import parsers and the Android screens, read afterwards, gave 3 small ones more, fixed with
+  the reading

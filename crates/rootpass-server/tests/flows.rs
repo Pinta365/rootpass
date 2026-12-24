@@ -109,6 +109,8 @@ struct T {
     rng: TestRandom,
     now: i64,
     client: String,
+    /// The `Origin` header of the requests, if any ([SRV-27]).
+    origin: Option<String>,
 }
 
 impl T {
@@ -118,6 +120,7 @@ impl T {
             rng: TestRandom::new(seed),
             now: T0,
             client: "198.51.100.7".into(),
+            origin: None,
         }
     }
 
@@ -127,6 +130,7 @@ impl T {
             path: path.into(),
             bearer: token.map(str::to_string),
             client: self.client.clone(),
+            origin: self.origin.clone(),
             body: body.map(|b| canonical(&b)).unwrap_or_default(),
             announced: None,
         };
@@ -600,6 +604,106 @@ fn rate_limits() {
     t.client = "203.0.113.66".into();
     t.now += rootpass_server::RATE_WINDOW;
     assert_eq!(t.call("POST", "/v0/challenge", None, Some(body)).0, 200);
+}
+
+/// [SRV-10]: only the method an endpoint handles is counted, so what a browser loads as an image or follows as a link
+/// (a `GET`) takes nothing from the address's sign-ins (review of 2026-12-24, S1).
+#[test]
+fn a_get_is_not_counted_against_the_sign_in_limit() {
+    let mut t = T::new(b"server-rate-get");
+    let who = identity(&mut t.rng);
+    let body: Value = Map::new().with("account", who.account.as_str()).into();
+    let open = format!("/v0/accounts/{}/mailbox/{}", who.account, base64url_encode(&[7u8; 32]));
+    for _ in 0..rootpass_server::RATE_LIMIT + 5 {
+        for path in [
+            "/v0/challenge",
+            "/v0/login",
+            "/v0/register",
+            "/v0/forget",
+            open.as_str(),
+        ] {
+            let (s, v) = t.call("GET", path, None, None);
+            assert!(s == 404 || s == 401, "{path}: {s} {v:?}");
+        }
+    }
+    assert_eq!(t.call("POST", "/v0/challenge", None, Some(body.clone())).0, 200);
+    // The methods that are handled still count, each of them.
+    for _ in 1..rootpass_server::RATE_LIMIT {
+        assert_eq!(t.call("POST", "/v0/challenge", None, Some(body.clone())).0, 200);
+    }
+    assert_eq!(t.call("POST", "/v0/challenge", None, Some(body.clone())).0, 429);
+    assert_eq!(t.call("PUT", &open, None, Some(Map::new().into())).0, 429);
+    assert_eq!(t.call("POST", "/v0/forget", None, Some(Map::new().into())).0, 429);
+}
+
+/// [SRV-27]: a request from a web page is refused before it is counted or handled, and the answer carries no CORS
+/// header; an extension's origin and a request without `Origin` are served as before (review of 2026-12-24, S1).
+#[test]
+fn requests_from_web_pages_are_refused() {
+    let mut t = T::new(b"server-web-origin");
+    let who = identity(&mut t.rng);
+    let (dev, _) = device(&mut t.rng, &who.account);
+    let body: Value = Map::new().with("account", who.account.as_str()).into();
+    let ask = |t: &mut T, method: &str, origin: Option<&str>| {
+        let req = Request {
+            method: method.into(),
+            path: "/v0/challenge".into(),
+            bearer: None,
+            client: t.client.clone(),
+            origin: origin.map(str::to_string),
+            body: canonical(&body),
+            announced: None,
+        };
+        let rng = &mut t.rng;
+        route(&mut t.server, &req, t.now, &mut |x| rng.fill(x))
+    };
+    let cors = |r: &rootpass_server::http::Response| r.headers.iter().any(|(k, _)| k.starts_with("Access-Control-"));
+    // Reject: a site, a site over http, a page without an origin of its own, in any case, and the preflight too.
+    for origin in [
+        "https://evil.example",
+        "http://127.0.0.1:8080",
+        "null",
+        "HTTPS://EVIL.EXAMPLE",
+        " https://evil.example",
+    ] {
+        for method in ["POST", "GET", "OPTIONS"] {
+            let r = ask(&mut t, method, Some(origin));
+            assert_eq!(r.status, 403, "{method} from {origin}");
+            assert_eq!(code(&parse_json(&r.body.clone().unwrap()).unwrap()), "web_origin");
+            assert!(!cors(&r), "{method} from {origin} is answered without CORS headers");
+            assert!(!r.changed);
+        }
+    }
+    // More of them than the limit of the address: none was counted.
+    for _ in 0..rootpass_server::RATE_LIMIT * 2 {
+        assert_eq!(ask(&mut t, "POST", Some("https://evil.example")).status, 403);
+    }
+    // Accept: the extension in Chrome and Edge, in Firefox, and a client that sends no Origin (the Android app).
+    for origin in [
+        Some("chrome-extension://acopaaadbgidpgfkfaneiiplmgnmlbnb"),
+        Some("moz-extension://0d2c1ad5-4d8a-4e31-9a6b-0b7f6a3c1e55"),
+        None,
+    ] {
+        let r = ask(&mut t, "POST", origin);
+        assert_eq!(r.status, 200, "{origin:?}");
+        assert!(cors(&r));
+        assert_eq!(ask(&mut t, "OPTIONS", origin).status, 204);
+    }
+    // With a session too: a page that got hold of a token is still refused.
+    let (s, v) = t.register(&who, &dev);
+    assert_eq!(s, 200, "{v:?}");
+    let token = v
+        .as_object()
+        .unwrap()
+        .get("token")
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(t.call("GET", "/v0/stores", Some(&token), None).0, 200);
+    t.origin = Some("https://evil.example".into());
+    let (s, v) = t.call("GET", "/v0/stores", Some(&token), None);
+    assert_eq!((s, code(&v)), (403, "web_origin"));
 }
 
 /// [SRV-10]: the operator may set another per-address limit.
@@ -1456,6 +1560,7 @@ fn last_seen() {
             path: "/v0/login".into(),
             bearer: None,
             client: t.client.clone(),
+            origin: None,
             body: canonical(&body),
             announced: None,
         };

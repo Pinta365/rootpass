@@ -354,13 +354,15 @@ enrolled.
   of `SHA-256(frame("rootpass/kit/check/v1", K))`; these 56 characters in 14 groups of four separated by `-`, prefixed
   `RP1-`. A client accepts it
   case-insensitively with the substitutions of rootcard §3.2 and rejects a bad checksum → `bad_kit`.
-- **[KIT-2]** The kit is created at setup, shown once as printable text and a file, and confirmed by retyping two groups
-  chosen at random, numbered as the kit is written (`RP1` is group 1 and never asked). In a password identity the kit also states the account id ([PW-1]), and the user confirms that
+- **[KIT-2]** The kit is created at setup, shown once as text that the user writes down or prints, and confirmed by
+  retyping two groups chosen at random, numbered as the kit is written (`RP1` is group 1 and never asked). In a password identity the kit also states the account id ([PW-1]), and the user confirms that
   it is saved instead of retyping groups, since the master password was confirmed at the start ([PW-3]). There the
   kit and the master password are everything ([KIT-3]): the client says so at setup and on the kit itself, and tells
   the user to keep the kit apart from anything that holds the password and never to write the password on it. It is the
-  only way back when every device is lost (§8.3). The kit SHOULD be stored apart from the
-  rootcard recovery card, since the kit alone opens nothing but together with a rootcard password it opens everything
+  only way back when every device is lost (§8.3). A client that can print offers to print the kit as a sheet of its
+  own, with the same advice on it, and tells the user not to save it as a file. No client writes the kit to a file: a
+  file is copied by backups and sync tools and can sit beside what holds the password. The kit SHOULD be stored apart
+  from the rootcard recovery card, since the kit alone opens nothing but together with a rootcard password it opens everything
   ([KIT-3]).
 
 ### 5.2 Kit key
@@ -765,7 +767,9 @@ THREAT_MODEL.md AR-P2.
   replaying it needs a session of the identity at a server that holds that very head; it is kept as it is (review S8).
 - **[SRV-10]** The server rate limits the sign-in endpoints (challenges, registrations, sign-ins, the mailbox without a
   session, forgetting) per client address, counting the addresses of an IPv6 /64 as one, and more strictly new password
-  identities ([SRV-21]) per client address (by default 10 an hour). It charges no identity for a request that proves
+  identities ([SRV-21]) per client address (by default 10 an hour). It counts a request only when its method is the
+  one the endpoint handles, so that what a browser loads as an image or follows as a link costs the address nothing,
+  and never a request it refuses by [SRV-27]. It charges no identity for a request that proves
   nothing, such as a challenge, a failed sign-in or a mailbox without a session, so that whoever knows an account id
   cannot stop that identity's sign-ins. Behind the operator's own proxy the client address is the last element of
   `X-Forwarded-For`, the one that proxy added. The server enforces quotas per identity on stores and on bytes of heads
@@ -814,7 +818,17 @@ THREAT_MODEL.md AR-P2.
   8 MiB, and for a head write ([SRV-6]) 64 MiB, checked before parsing → `too_large`. *Rationale:* a first upload, an
   import and a rotation ([ROT-1]) carry every record, and a store of 10 000 small items ([LIM-1]) takes 9 to 16 MiB; one
   request keeps the write atomic, and 64 MiB is what a client reads of a store at most. Binary values are
-  base64url. Responses carry `Cache-Control: no-store` and allow any origin (no cookies: a session is a bearer token).
+  base64url. Responses carry `Cache-Control: no-store` and CORS headers that allow any origin (no cookies: a session
+  is a bearer token), since an extension reads the server from its own origin; a web page is refused first ([SRV-27]).
+- **[SRV-27]** **No requests from web pages.** The server refuses every request whose `Origin` header names a web
+  page: an origin that starts with `http://` or `https://`, compared without case, or `null`, which a browser sends for
+  a page without an origin of its own. It refuses before it counts ([SRV-10]), reads the body into memory ([SRV-26])
+  or handles the request, also a preflight (`OPTIONS`) and a request with a valid session → 403 `web_origin`, without
+  CORS headers, so the page cannot read the answer. A request without `Origin` (an app) or with another kind of origin
+  (`chrome-extension://…`, `moz-extension://…`) is served. *Rationale:* no client is a web page, but a browser sends
+  what any page asks it to, from the address of whoever has the page open: without this rule a page could use up its
+  visitors' sign-in requests and get around the limits per address ([SRV-10], [SRV-21]). A browser always names the
+  page's origin on a request that can change something, and a page cannot set or remove the header.
 - **[SRV-12]** **Sessions.** A session token is 32 random bytes, sent as `Authorization: Bearer <base64url>`. The server
   keeps only its SHA-256, binds it to the identity, the device and the rootcard instance, and ends it after 12 hours,
   when the device is removed, or at a newer instance ([SRV-4]) → `unauthorized`.
@@ -850,7 +864,7 @@ THREAT_MODEL.md AR-P2.
   since its last upload. A head write that loses to a newer stored head is answered with status 409, `code: "stale"`,
   and the stored `head` and `epochs`, so the device can adopt and retry ([HED-3]).
 - **[SRV-15]** Errors are `{code}` with a status: 400 for a malformed request and rootcard or rootpass verification codes,
-  401 `unauthorized`, 403 `not_allowed` ([SRV-20], [SRV-22]), 404 `not_found`, 409 `stale` and `fork`, 409 `direct` (a head write in direct mode), 409 `taken` (a mailbox already holds another message, [SRV-8]) and
+  401 `unauthorized`, 403 `not_allowed` ([SRV-20], [SRV-22]) and `web_origin` ([SRV-27]), 404 `not_found`, 409 `stale` and `fork`, 409 `direct` (a head write in direct mode), 409 `taken` (a mailbox already holds another message, [SRV-8]) and
   `not_empty` ([SRV-16]), 413 `too_large`, 429 `rate_limited`, 503 `busy` ([SRV-26]), 507 `quota` (more than a limit of the
   identity, [SRV-10], or of the server, [SRV-25]).
 - **[SRV-19]** **Durable state.** The server keeps each identity's log, devices (with their last sign-in, [SRV-24]), kit `auth` key, mode, stores, epochs and records durably
@@ -945,7 +959,7 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
 - **[EXP-4]** **Import** reads the unencrypted export of another password manager and creates new items: Bitwarden
   (JSON and CSV), Proton Pass (the JSON `data.json` of its export, and CSV), KeePassXC and KeePass 2 (CSV), Chrome and
   Edge (CSV) and Firefox (CSV). The format is recognised from the file: JSON by its top-level members (`vaults` for
-  Proton Pass, `items` for Bitwarden), CSV by the names in its header row. A file over [LIM-1]'s import limit, or that
+  Proton Pass, `items` for Bitwarden), CSV by the names in its header row. A file over [LIM-1]'s import limits, or that
   would give more items than a store holds, → `too_large`; an encrypted or password-protected export, another format or
   a malformed file → `bad_import`. The parser is pure, in the core, and fuzzed. KeePass's own KDBX files are not read:
   opening them needs AES-KDF or Argon2 and ChaCha20 or AES-CBC, which are not rootcard primitives (rootcard [CRY-1]); the
@@ -998,6 +1012,10 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   is visible when it and every ancestor are rendered (not `display: none`, `visibility: hidden` or `opacity: 0`), it
   is at least 4 by 4 CSS pixels, its centre lies in the viewport (after scrolling it into view) and the field or its
   label is the topmost element there.
+  In the extension the user picks the entry in the toolbar popup. While rootpass is locked the popup offers only
+  *Unlock*: the vault page then unlocks in a window of its own, because a browser may close a popup when the passkey
+  dialog opens, and shows the same entries for the tab the popup was opened on, and for no other tab. Unlocking fills
+  nothing by itself.
 - **[CLI-6]** The extension requests the fewest permissions that autofill needs and declares a strict content security
   policy without remote code. It has no host permissions, except in Firefox the one of [DEV-7], where no site is.
 - **[CLI-7]** Every comparison of secrets is constant-time (rootcard [IMP-4]). Nothing that failed verification is used,
@@ -1011,7 +1029,8 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   the other. An edit made while a sync runs waits for it, or the sync for the edit, so neither replaces the other's
   result. Store-level changes made since the agreed head are re-applied the same way: a device approved on this
   device is carried over with its keys, label, approver and time; a folder added, renamed or removed here takes
-  effect where the server's side left that folder as it was (the server's version wins when both changed it); a
+  effect where the server's side left that folder as it was (the server's version wins when both changed it), and so
+  does a new name of the store ([CLI-15]); a
   revocation or a new kit made here is made again on top, and so is a new store key ([ROT-3]) unless the server's side
   rotated since the agreed head. A master password change or a rekey made here follows [PW-13]: it is made again on
   top unless the server's side changed the password otherwise. The result is a new head that extends the server's. A head that verifies as newer
@@ -1096,8 +1115,9 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   on. A device that holds the kit `auth` key ([KIT-5]) sets it again after a server refused its sign-in, because
   that server may have forgotten the identity.
 
-  **At setup:** the setup of an identity's first device asks the same choice, with *Only on this device* chosen until
-  the user picks Sync; the client asks for an address only then. With Sync, the device registers before the kit is shown
+  **At setup:** the setup of an identity's first device offers the choice as one control, *Sync with a server*, which
+  is off until the user turns it on: off is *Only on this device*. The client asks for an address, and says what a sync
+  server is, only once it is on. With Sync, the device registers before the kit is shown
   ([KIT-2]), with the rootcard session or the new password identity's own key, so that a refusal ends the setup while
   nothing exists; the store is uploaded at the first sync. Where the server already holds a store of the identity, or in
   `direct` mode another device, the client removes its registration ([SRV-23]), creates nothing and tells the user to
@@ -1252,7 +1272,7 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   | Stores per identity | 64 |
   | Enrollment code lifetime | 10 min |
   | Server challenge lifetime | 60 s |
-  | Import file | 64 MiB |
+  | Import file | 64 MiB, and 256 fields in one row of a CSV file → `too_large` |
   | A request to the server ([SRV-11]) | 8 MiB, a head write 64 MiB → `too_large` |
   | A response a client reads from the server or the home | 64 MiB → `too_large` |
   | A server or home that sends nothing | 30 s, then the call fails |
@@ -1356,6 +1376,10 @@ the file alone. A second implementation passes both files.
    The misled device writes under the false key only until it meets the real head: it then sees `fork` ([HED-2]) and the
    owner moves the items from a trusted device, as for AR-P2. A device that is lost or stolen is revoked from another
    device at once ([ROT-1], [SRV-23]), and the device list shows when each device last signed in ([SRV-24]).
+11. **Web pages as clients of the server.** *Decided (2026-12-24, #172, review S1):* no. The server refuses requests
+   that a browser sends for a web page ([SRV-27]). Every client is an extension or an app, and allowing any origin let
+   a page spend its visitors' sign-in requests. If a web client is ever wanted, the operator would name the origins
+   that may use the server; nothing is reserved for that now.
 
 ---
 

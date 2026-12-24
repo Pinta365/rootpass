@@ -644,8 +644,8 @@ class Sync(private val db: Kv) {
                 }
             }
             // Store-level changes made here since the agreed head are made again on top ([CLI-8]): a device approved
-            // here, and a folder added, renamed or removed here where the server's side left it as it was (the
-            // server's wins when both changed it, as on a tie).
+            // here, and a folder added, renamed or removed here, or a new name of the store, where the server's side
+            // left it as it was (the server's wins when both changed it, as on a tie).
             val pendingRevoke = pendingRevocations(storeId)
             val localBody = JSONObject(store.body())
             val freshBody = JSONObject(fresh.body())
@@ -665,6 +665,9 @@ class Sync(private val db: Kv) {
                 if (mine == folder(baseBody, id) || folder(freshBody, id) != folder(baseBody, id)) continue
                 if (mine == null) fresh.removeFolder(unb64(id)) else fresh.setFolder(unb64(id), mine)
             }
+            val nameHere = localBody.optString("name")
+            val nameAgreed = baseBody.optString("name")
+            if (nameHere != nameAgreed && freshBody.optString("name") == nameAgreed) fresh.rename(nameHere)
             var head = fresh.commit() ?: remoteHead
             val listedNow = listed(fresh)
             recs.keys.retainAll { listedNow.has(it) }

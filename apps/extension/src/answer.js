@@ -12,7 +12,7 @@ export const ownPage = (sender) => sender.id === chrome.runtime.id
   && (sender.origin ?? new URL(sender.url ?? 'about:blank').origin) === location.origin;
 
 /** The kinds of question the popup asks. */
-export const ASKS = ['matches', 'secret', 'code', 'others', 'fields'];
+export const ASKS = ['open', 'matches', 'secret', 'code', 'others', 'fields'];
 
 /** Autolock after this long without use ([CLI-3]). */
 export const IDLE_MS = 5 * 60 * 1000;
@@ -23,6 +23,8 @@ const now = () => Math.floor(Date.now() / 1000);
 export async function answer({ core, items, msg }) {
   // [ITM-4]: whole-site addresses match by the core's Public Suffix List.
   const siteOf = core?.siteOf ? (o) => core.siteOf(o) : undefined;
+  // Whether anything is unlocked: an answer at all says so, and a locked Rootpass gives none.
+  if (msg?.kind === 'open') return true;
   if (msg?.kind === 'matches' && originOf(msg.url)) {
     return [...items].filter(([, it]) => itemMatches(it, msg.url, siteOf)).sort(([, a], [, b]) => compare(a, b))
       .map(([id, it]) => ({ id, title: it.fields.title, username: it.fields.username ?? '', totp: !!it.fields.totp }));

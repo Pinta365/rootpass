@@ -14,6 +14,8 @@ pub struct Request {
     pub bearer: Option<String>,
     /// The client's address, for rate limits ([SRV-10]).
     pub client: String,
+    /// The `Origin` header, if the request has one ([SRV-27]).
+    pub origin: Option<String>,
     /// The body.
     pub body: Vec<u8>,
     /// Set to ask, before a large body is read, whether one of this many bytes would be: only the session and the length
@@ -82,6 +84,25 @@ pub fn refusal(status: u16, code: &'static str) -> Response {
     answer(Err(ApiError::new(status, code)), false)
 }
 
+/// Whether an `Origin` header names a web page ([SRV-27]): an `http` or `https` origin, or `null`, which a browser sends
+/// for a page without an origin of its own (a sandboxed frame, a file, a `data:` URL). The clients are not web pages:
+/// an extension sends its own origin (`chrome-extension://…`, `moz-extension://…`) and an app sends none.
+fn web_origin(origin: &str) -> bool {
+    let o = origin.trim().to_ascii_lowercase();
+    o == "null" || o.starts_with("http://") || o.starts_with("https://")
+}
+
+/// The answer to a request from a web page ([SRV-27]): refused before it is counted, read or handled, and without the
+/// CORS headers, so the page cannot read even the refusal. `None` for every other request.
+pub fn origin_refusal(req: &Request) -> Option<Response> {
+    req.origin.as_deref().filter(|o| web_origin(o)).map(|_| Response {
+        status: 403,
+        body: Some(canonical(&ApiError::new(403, "web_origin").to_value())),
+        headers: vec![("Cache-Control".into(), "no-store".into())],
+        changed: false,
+    })
+}
+
 /// Whom a request counts against ([SRV-10]): the IPv4 address, or the /64 network of an IPv6 address, since one
 /// connection commonly has a whole /64 to choose addresses from. Anything else (from a proxy header) is cut to 64
 /// characters rather than kept whole as a key.
@@ -99,6 +120,9 @@ fn rate_client(client: &str) -> String {
 
 /// Route a request. `now` is the time in seconds; `random` fills buffers from a secure generator.
 pub fn route(server: &mut Server, req: &Request, now: i64, random: Random) -> Response {
+    if let Some(refused) = origin_refusal(req) {
+        return refused;
+    }
     if req.method == "OPTIONS" {
         return Response {
             status: 204,
@@ -124,10 +148,11 @@ pub fn route(server: &mut Server, req: &Request, now: i64, random: Random) -> Re
         Ok(parse_limited(&req.body, limit)?)
     };
     let method = req.method.as_str();
-    // Sign-in endpoints are rate limited per address ([SRV-10]).
+    // Sign-in endpoints are rate limited per address ([SRV-10]). Only the method an endpoint handles is counted: what a
+    // browser sends for an image or a link (`GET`) costs the address nothing.
     if matches!(
-        parts.as_slice(),
-        ["challenge"] | ["register"] | ["login"] | ["forget"] | ["accounts", ..]
+        (method, parts.as_slice()),
+        ("POST", ["challenge" | "register" | "login" | "forget"]) | ("PUT", ["accounts", _, "mailbox", _])
     ) && let Err(e) = server.rate(&format!("client:{}", rate_client(&req.client)), now)
     {
         return answer(Err(e), false);
