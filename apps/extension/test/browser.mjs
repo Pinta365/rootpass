@@ -1168,6 +1168,10 @@ try {
         check('deleting everything on the server needs the rootcard password', /Could not turn sync off: wrong rootcard password/.test(noProof ?? ''), noProof);
         const forgot = await offWith(password);
         check('the server deletes everything with a rootcard proof', /deleted everything/.test(forgot ?? ''), forgot);
+        // [CLI-13], #177: the other browser, in direct sync, says so and stops; it does not go on signing in every two
+        // seconds, which would use up the sign-in limit of everyone at its address ([SRV-10]).
+        const told = await c.waitFor(tabC, "/no longer knows this browser/.test(document.getElementById('status').textContent) && document.getElementById('sync-state').textContent", 10000);
+        check('the other browser in direct sync turns sync off when the server refuses it', told === '(off)', told || await c.evaluate(tabC, "document.getElementById('sync-state').textContent"));
         await evaluate(tab, "(() => { document.getElementById('status').textContent = ''; document.querySelector('#sync-choice input[value=sync]').click(); })()");
         await evaluate(tab, "document.getElementById('connect').requestSubmit()");
         const asks = await waitFor(tab, "!document.getElementById('connect-password').hidden && document.getElementById('status').textContent", 30000);

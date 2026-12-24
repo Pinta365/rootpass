@@ -936,7 +936,9 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
 - **[PER-4]** **Client.** In direct mode a client syncs only while it is unlocked: it collects its signals every few
   seconds, offers a connection to the other devices of its stores after a change and when the user asks, and answers
   offers. When two devices offer to each other at once, the offer of the device with the lower id (by bytes) is kept
-  and the other device drops its own. Recovery with the kit ([UNL-4]) then needs a store from another device or an
+  and the other device drops its own. While collecting fails it asks less and less often, down to about twice a
+  minute, so that it does not use up the sign-in limit of its address ([SRV-10]); a refused sign-in ends it and is
+  handled as at any sync ([CLI-13]). Recovery with the kit ([UNL-4]) then needs a store from another device or an
   export file, so the client reminds the user to export ([EXP-2]).
 
 ---
