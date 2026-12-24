@@ -5,7 +5,7 @@
 // node test/browser.mjs --firefox [path to firefox]. Needs scripts/build-wasm.sh first.
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -530,7 +530,9 @@ try {
     check('a wrong master password is refused', /not the master password/.test(refused ?? '') && readdirSync(plainDir).length === 0, String(refused));
     const exported = await exportWith(master);
     check('the master password allows the unencrypted export', /^Downloaded 1 items unencrypted/.test(exported ?? ''), String(exported));
-    rmSync(plainDir, { recursive: true, force: true });
+    // Chrome may still be writing the file when the page says so: removed under it, the folder would not be empty.
+    for (let i = 0; i < 40 && !readdirSync(plainDir).some((n) => n.endsWith('.json') && statSync(join(plainDir, n)).size > 0); i++) await sleep(250);
+    rmSync(plainDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 
     // [UNL-3], [PW-4], [PW-6]: when the master password is due, it is compared with the cached R behind the passkey.
     await a.evaluate(tabA, "document.getElementById('lock').click()");
