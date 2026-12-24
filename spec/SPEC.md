@@ -765,7 +765,9 @@ THREAT_MODEL.md AR-P2.
   replaying it needs a session of the identity at a server that holds that very head; it is kept as it is (review S8).
 - **[SRV-10]** The server rate limits the sign-in endpoints (challenges, registrations, sign-ins, the mailbox without a
   session, forgetting) per client address, counting the addresses of an IPv6 /64 as one, and more strictly new password
-  identities ([SRV-21]) per client address (by default 10 an hour). It charges no identity for a request that proves
+  identities ([SRV-21]) per client address (by default 10 an hour). It counts a request only when its method is the
+  one the endpoint handles, so that what a browser loads as an image or follows as a link costs the address nothing,
+  and never a request it refuses by [SRV-27]. It charges no identity for a request that proves
   nothing, such as a challenge, a failed sign-in or a mailbox without a session, so that whoever knows an account id
   cannot stop that identity's sign-ins. Behind the operator's own proxy the client address is the last element of
   `X-Forwarded-For`, the one that proxy added. The server enforces quotas per identity on stores and on bytes of heads
@@ -814,7 +816,17 @@ THREAT_MODEL.md AR-P2.
   8 MiB, and for a head write ([SRV-6]) 64 MiB, checked before parsing → `too_large`. *Rationale:* a first upload, an
   import and a rotation ([ROT-1]) carry every record, and a store of 10 000 small items ([LIM-1]) takes 9 to 16 MiB; one
   request keeps the write atomic, and 64 MiB is what a client reads of a store at most. Binary values are
-  base64url. Responses carry `Cache-Control: no-store` and allow any origin (no cookies: a session is a bearer token).
+  base64url. Responses carry `Cache-Control: no-store` and CORS headers that allow any origin (no cookies: a session
+  is a bearer token), since an extension reads the server from its own origin; a web page is refused first ([SRV-27]).
+- **[SRV-27]** **No requests from web pages.** The server refuses every request whose `Origin` header names a web
+  page: an origin that starts with `http://` or `https://`, compared without case, or `null`, which a browser sends for
+  a page without an origin of its own. It refuses before it counts ([SRV-10]), reads the body into memory ([SRV-26])
+  or handles the request, also a preflight (`OPTIONS`) and a request with a valid session → 403 `web_origin`, without
+  CORS headers, so the page cannot read the answer. A request without `Origin` (an app) or with another kind of origin
+  (`chrome-extension://…`, `moz-extension://…`) is served. *Rationale:* no client is a web page, but a browser sends
+  what any page asks it to, from the address of whoever has the page open: without this rule a page could use up its
+  visitors' sign-in requests and get around the limits per address ([SRV-10], [SRV-21]). A browser always names the
+  page's origin on a request that can change something, and a page cannot set or remove the header.
 - **[SRV-12]** **Sessions.** A session token is 32 random bytes, sent as `Authorization: Bearer <base64url>`. The server
   keeps only its SHA-256, binds it to the identity, the device and the rootcard instance, and ends it after 12 hours,
   when the device is removed, or at a newer instance ([SRV-4]) → `unauthorized`.
@@ -850,7 +862,7 @@ THREAT_MODEL.md AR-P2.
   since its last upload. A head write that loses to a newer stored head is answered with status 409, `code: "stale"`,
   and the stored `head` and `epochs`, so the device can adopt and retry ([HED-3]).
 - **[SRV-15]** Errors are `{code}` with a status: 400 for a malformed request and rootcard or rootpass verification codes,
-  401 `unauthorized`, 403 `not_allowed` ([SRV-20], [SRV-22]), 404 `not_found`, 409 `stale` and `fork`, 409 `direct` (a head write in direct mode), 409 `taken` (a mailbox already holds another message, [SRV-8]) and
+  401 `unauthorized`, 403 `not_allowed` ([SRV-20], [SRV-22]) and `web_origin` ([SRV-27]), 404 `not_found`, 409 `stale` and `fork`, 409 `direct` (a head write in direct mode), 409 `taken` (a mailbox already holds another message, [SRV-8]) and
   `not_empty` ([SRV-16]), 413 `too_large`, 429 `rate_limited`, 503 `busy` ([SRV-26]), 507 `quota` (more than a limit of the
   identity, [SRV-10], or of the server, [SRV-25]).
 - **[SRV-19]** **Durable state.** The server keeps each identity's log, devices (with their last sign-in, [SRV-24]), kit `auth` key, mode, stores, epochs and records durably
@@ -1361,6 +1373,10 @@ the file alone. A second implementation passes both files.
    The misled device writes under the false key only until it meets the real head: it then sees `fork` ([HED-2]) and the
    owner moves the items from a trusted device, as for AR-P2. A device that is lost or stolen is revoked from another
    device at once ([ROT-1], [SRV-23]), and the device list shows when each device last signed in ([SRV-24]).
+11. **Web pages as clients of the server.** *Decided (2026-12-24, #172, review S1):* no. The server refuses requests
+   that a browser sends for a web page ([SRV-27]). Every client is an extension or an app, and allowing any origin let
+   a page spend its visitors' sign-in requests. If a web client is ever wanted, the operator would name the origins
+   that may use the server; nothing is reserved for that now.
 
 ---
 

@@ -6,7 +6,7 @@
 | Subject | The whole repository at commit `f054793` (version 0.7.0): the core, the bindings, `rootpassd`, the extension for Chrome, Edge and Firefox, the Android app, the CI and release workflows; and the user site at `4143c7f` |
 | Read against | [SPEC.md](../../spec/SPEC.md), [THREAT_MODEL.md](../THREAT_MODEL.md) and [REVIEW.md](../REVIEW.md) at the same commit, and the [review of 2026-12-20](2026-12-20-security-review.md) |
 | Reviewer | **Claude Fable 5.2**, an AI model by Anthropic, asked by the owner. This is an AI review: every part of it (reading, tests, this text) was done by the model, and no human has checked the findings |
-| Status | Nothing urgent was found, so nothing was changed with this report. The findings are issues #172 to #175 |
+| Status | Nothing urgent was found, so nothing was changed with this report. The findings are issues #172 to #175. Fixed since: S1 ([SRV-27], #172) |
 | Kind | Internal code and design review. It does not replace the external review ([#4](https://github.com/rootcard/rootpass/issues/4)), and it is not evidence that rootpass is safe to use |
 
 ## Verdict
@@ -67,7 +67,7 @@ fills `max_identities` sooner (AR-P33).
 
 It gives no session and no data, and sessions already open keep working. Someone with many addresses can do the same
 without a page; what the page adds is that it is free and uses the victim's own address. Proposal in #172: count only
-the method an endpoint handles, and refuse requests whose `Origin` names a web page. Until then it is AR-P37.
+the method an endpoint handles, and refuse requests whose `Origin` names a web page. Fixed that way since, as [SRV-27].
 
 ### C1: a failed commit after a rotation
 

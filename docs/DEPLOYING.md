@@ -153,6 +153,9 @@ client address from the last element of `X-Forwarded-For`, the one the proxy add
 (nginx's `$proxy_add_x_forwarded_for`) works as well as one that replaces the header, as Caddy does above. It must be
 exactly one proxy: behind two, the last element is the first proxy's address and every client shares one rate limit.
 
+rootpassd refuses requests that a browser sends for a web page ([SRV-27]): it reads the `Origin` header, so the proxy
+must pass that header on unchanged, as proxies do unless told otherwise. The clients are not affected.
+
 **Direct sync** ([SRV-16]–[SRV-18]): an identity that chooses `direct` keeps no store here; the server only queues
 signals in memory for 60 s. Without `ROOTPASSD_ICE`, two devices connect only when they reach each other directly (the
 same network). For devices on different networks, run a STUN/TURN server such as coturn and list it in

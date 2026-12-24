@@ -29,7 +29,7 @@
 //!
 //! Request bodies are never logged ([SRV-10]).
 
-use rootpass_server::http::{Request, Response, body_limit, refusal, route};
+use rootpass_server::http::{Request, Response, body_limit, origin_refusal, refusal, route};
 use rootpass_server::{Config, Limit, MAX_BODY, Server, State};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -325,6 +325,7 @@ fn read_request(
         match k.as_str() {
             "content-length" => length = v.parse().ok()?,
             "authorization" => req.bearer = v.strip_prefix("Bearer ").map(str::to_string),
+            "origin" => req.origin = Some(v.to_string()),
             "x-forwarded-for" if trust_proxy => req.client = forwarded_client(v).to_string(),
             _ => {}
         }
@@ -332,8 +333,9 @@ fn read_request(
     if length > body_limit(&req.method, &req.path) {
         return Some(Err(refusal(413, "too_large")));
     }
-    let mut refused = None;
-    if length > SMALL {
+    // A web page's request is refused whatever it is ([SRV-27]): its body is read and dropped, never held.
+    let mut refused = origin_refusal(&req);
+    if refused.is_none() && length > SMALL {
         match large(&req.method, &req.path) {
             None => refused = Some(refusal(413, "too_large")),
             Some(false) => {}
@@ -346,6 +348,7 @@ fn read_request(
                     path: if store { req.path.clone() } else { "/v0/ice".into() },
                     bearer: req.bearer.clone(),
                     client: req.client.clone(),
+                    origin: None, // checked above
                     body: Vec::new(),
                     announced: Some(length),
                 })?;
