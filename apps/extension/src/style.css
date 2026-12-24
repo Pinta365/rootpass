@@ -83,10 +83,14 @@ button.danger, form button.danger:not([type=button]) { background: transparent; 
 #unlock button { width: 100%; }
 
 /* Messages. */
+/* The secret's name where it starts a label: "Master password", not "master password". */
+.secret-name.first { display: inline-block; }
+.secret-name.first::first-letter { text-transform: uppercase; }
 #status { margin: 12px 0; padding: 10px 14px; border-radius: 8px; background: var(--primary-container); color: var(--on-primary-container); }
 #status:empty { display: none; }
 main > #status { position: sticky; bottom: 12px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.18); z-index: 1; }
 #status.error { background: var(--error-container); color: var(--on-error-container); }
+main > #status { cursor: pointer; }
 .warn { background: var(--warn-container); color: var(--on-warn-container); border-radius: var(--radius); padding: 12px 16px; margin: 12px 0; }
 .danger { color: var(--error); }
 .health { color: var(--sub); font-size: 13px; } p.health:empty { display: none; }
@@ -121,6 +125,8 @@ button.code { font-family: ui-monospace, "Cascadia Mono", monospace; letter-spac
 
 /* The editor. */
 .tools button { margin: 6px 6px 0 0; padding: 4px 12px; font-size: 13px; }
+/* Nothing to copy from an empty field: the editor gives every field a placeholder for this. */
+:is(input, textarea):placeholder-shown ~ .tools .copy-value, .custom .c-value:placeholder-shown ~ .copy-value { display: none; }
 .extra { margin: 6px 0; } .extra code { word-break: break-all; } .extra button { margin: 0 6px 0 0; padding: 4px 12px; font-size: 13px; }
 .custom { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
 .custom input:not([type=checkbox]) { display: inline-block; width: auto; flex: 1; margin: 0; }

@@ -19,6 +19,16 @@ export async function runInTab(tab, func, args, { topOnly = false } = {}) {
   return all.find((f) => f.frameId !== 0 && DONE(f.result))?.result ?? top?.result;
 }
 
+/**
+ * What the lists call the page: its host (with a port that is not the usual one) where it is https, and the whole
+ * origin with a mark where it is not, since a login filled there travels unencrypted.
+ */
+export function pageName(origin) {
+  let url;
+  try { url = new URL(origin); } catch { return origin; }
+  return url.protocol === 'https:' ? url.host : `${url.origin} (not encrypted)`;
+}
+
 function entry(target, label, sub, onClick) {
   const li = document.createElement('li');
   const b = document.createElement('button');
@@ -45,7 +55,7 @@ export async function showFills({ tab, origin, ask, say, logins, others, othersT
   others.replaceChildren();
   othersTitle.hidden = true;
   const failed = (text) => { say(text); };
-  say(found.length === 0 ? `No login for ${origin}.` : `Fill on ${origin}:`);
+  say(found.length === 0 ? `No login for ${pageName(origin)}.` : `Fill on ${pageName(origin)}:`);
   for (const m of found) {
     const li = entry(logins, m.title, m.username, async () => {
       const secret = await ask({ kind: 'secret', id: m.id, url: tab.url });

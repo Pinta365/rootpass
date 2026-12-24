@@ -6,8 +6,8 @@
   <header class="brand"><img src="../icons/icon-48.png" alt=""><h1>Rootpass</h1></header>
   <section id="locked">
     <form id="unlock">
-      <p class="sub">Your stores are locked. Unlock with the passkey of this browser.</p>
-      <label id="strict-pw" hidden><span class="secret-name">rootcard password</span> <input name="password" type="password" autocomplete="current-password"></label>
+      <p class="sub">Rootpass is locked. Unlock with the passkey you made for it in this browser: Windows Hello, Touch ID or your security key.</p>
+      <label id="strict-pw" hidden><span class="secret-name first">rootcard password</span> <input name="password" type="password" autocomplete="current-password"></label>
       <button>Unlock</button>
       <p id="last-lock" class="sub" hidden></p>
     </form>
@@ -258,7 +258,7 @@
           <option value="bitwarden-json">Bitwarden JSON (every item type)</option>
           <option value="bitwarden-csv">Bitwarden CSV (logins and notes only)</option>
         </select></label>
-        <label><span class="secret-name">rootcard password</span> <input name="password" type="password" autocomplete="current-password" required></label>
+        <label><span class="secret-name first">rootcard password</span> <input name="password" type="password" autocomplete="current-password" required></label>
         <label><input name="understood" type="checkbox" required> I understand that this file is not protected</label>
         <button class="danger">Download unencrypted file</button>
       </form>
@@ -289,7 +289,7 @@
       <p class="sub">Make a new kit if yours is lost or someone may have seen it. The store gets a new key and the old kit
         stops working for everything from now on. You need your <span class="secret-name">rootcard password</span>.</p>
       <form id="kit-new">
-        <label><span class="secret-name">rootcard password</span> <input name="password" type="password" autocomplete="current-password" required></label>
+        <label><span class="secret-name first">rootcard password</span> <input name="password" type="password" autocomplete="current-password" required></label>
         <button>Make a new kit</button>
       </form>
       <div id="kit-show" hidden>

@@ -32,10 +32,27 @@ import * as db from './db.js';
 import { canonicalString } from './vendor/rootcard/src/index.js';
 
 const $ = (id) => document.getElementById(id);
+let statusAt = 0;
 const status = (t) => {
   $('status').textContent = t;
   $('status').classList.toggle('error', ERROR.test(t));
+  statusAt = Date.now();
 };
+// A note that something was done goes away at the next click or tap, or with Escape. What is still going on (it ends
+// with …) and what went wrong stay until something replaces them, and so does a note while the user fills in a field,
+// since it may say what to type there. A click on the note itself always takes it away.
+const NOTE_STAYS = 1500; // ms: the click that caused a note, or a second one right after, does not clear it
+function clearNote(ev) {
+  const el = $('status');
+  if (!el.textContent) return;
+  if (!el.contains(ev.target)) {
+    if (el.classList.contains('error') || el.textContent.endsWith('…') || Date.now() - statusAt < NOTE_STAYS) return;
+    if (ev.type === 'pointerdown' && ev.target.closest?.('input, textarea, select, label')) return;
+  }
+  status('');
+}
+document.addEventListener('pointerdown', clearNote);
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') clearNote(ev); });
 const now = () => Math.floor(Date.now() / 1000);
 
 let core;
@@ -1435,7 +1452,9 @@ function fieldRow(f, value) {
     tools.append(' ', shown);
     input.addEventListener('input', () => showCode(input.value));
   }
-  tools.append(button('Copy', () => copy(input.value)));
+  // Copy shows only where there is something to copy (style.css, by :placeholder-shown).
+  if (!input.placeholder) input.placeholder = ' ';
+  tools.append(button('Copy', () => copy(input.value), 'copy-value'));
   label.append(tools);
   if (f.kind === 'url') {
     const hint = Object.assign(document.createElement('small'), { className: 'hint' });
@@ -1474,7 +1493,7 @@ function customRow({ name = '', value = '', secret = false } = {}) {
       v.type = v.type === 'password' ? 'text' : 'password';
       e.target.textContent = v.type === 'password' ? 'Show' : 'Hide';
     }),
-    button('Copy', () => copy(v.value)),
+    button('Copy', () => copy(v.value), 'copy-value'),
     button('Remove', () => row.remove()));
   return row;
 }

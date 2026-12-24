@@ -414,9 +414,23 @@ try {
     check('asked to fill a tab that is gone, the vault page shows the vault', whole === 'vault', String(whole));
     const named = await a.evaluate(tabA, "[...document.querySelectorAll('.secret-name')].every((e) => e.textContent === 'master password')");
     check('the vault asks for the master password, not a rootcard password', named === true, String(named));
-    await a.evaluate(tabA, `(() => { document.getElementById('new').click(); const f = document.getElementById('editor');
-      f.elements.title.value = 'Example'; f.elements.password.value = 'clipboard secret 1'; f.requestSubmit(); })()`);
+    const capital = await a.evaluate(tabA, "[...document.querySelectorAll('label > .secret-name')].map((e) => getComputedStyle(e, '::first-letter').textTransform + (e === e.parentElement.firstChild)).join()");
+    check('a label that starts with the name of the secret starts with a capital', /^(uppercasetrue,?)+$/.test(capital ?? ''), String(capital));
+    // A new item's editor offers Copy only under a field that holds something, however the value got there.
+    const copies = await a.evaluate(tabA, `(() => { document.getElementById('new').click(); const f = document.getElementById('editor');
+      const shown = (name) => getComputedStyle(f.elements[name].parentElement.querySelector('.copy-value')).display !== 'none';
+      f.elements.title.value = 'Example'; f.elements.password.value = 'clipboard secret 1';
+      return [shown('username'), shown('password'), shown('url')].join(); })()`);
+    check('the editor offers Copy only under a field that holds something', copies === 'false,true,false', String(copies));
+    await a.evaluate(tabA, "document.getElementById('editor').requestSubmit()");
     await a.waitFor(tabA, "document.querySelectorAll('#items li button.link').length");
+    // A note that something was done goes at the next click anywhere, though not at one right after it; an error stays.
+    const note = await a.waitFor(tabA, "document.getElementById('status').textContent === 'Saved.' && 'Saved.'", 10000);
+    const tap = "document.getElementById('items').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); document.getElementById('status').textContent";
+    const atOnce = await a.evaluate(tabA, tap);
+    await new Promise((r) => setTimeout(r, 1700));
+    const later = await a.evaluate(tabA, tap);
+    check('a note stays through the click that made it and goes at the next one', note === 'Saved.' && atOnce === 'Saved.' && later === '', `${note}/${atOnce}/${later}`);
 
     // [EXP-3], [PW-4]: the typed master password is checked against the open store.
     const plainDir = mkdtempSync(join(tmpdir(), 'rootpass-pw-plain-'));
