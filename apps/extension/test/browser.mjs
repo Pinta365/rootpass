@@ -172,6 +172,33 @@ try {
     other.close();
   }
 
+  if (part('pages')) {
+    // [PER-2]: a message larger than a browser lets wait on a channel goes over a real one, both ways (#158).
+    const largest = await evaluate(popup, `(async () => {
+      const { link } = await import(${JSON.stringify(`${base}/src/peer.js`)});
+      const [x, y] = [new RTCPeerConnection(), new RTCPeerConnection()];
+      x.onicecandidate = (e) => e.candidate && y.addIceCandidate(e.candidate);
+      y.onicecandidate = (e) => e.candidate && x.addIceCandidate(e.candidate);
+      const ch = x.createDataChannel('rootpass/1', { ordered: true });
+      const other = new Promise((resolve) => { y.ondatachannel = (e) => resolve(e.channel); });
+      await x.setLocalDescription(await x.createOffer());
+      await y.setRemoteDescription(x.localDescription);
+      await y.setLocalDescription(await y.createAnswer());
+      await x.setRemoteDescription(y.localDescription);
+      link(await other, async (req) => ({ s: req.s }));
+      if (ch.readyState !== 'open') await new Promise((resolve) => { ch.onopen = resolve; });
+      try {
+        return (await link(ch, async () => ({})).ask({ s: 'x'.repeat(24 * 1024 * 1024) })).s.length;
+      } catch (e) {
+        return e.code ?? String(e);
+      } finally {
+        x.close();
+        y.close();
+      }
+    })()`);
+    check('a store of 24 MiB goes over a data channel', largest === 24 * 1024 * 1024, String(largest));
+  }
+
   // [CLI-11], review E6: a captured login waits at most five minutes even when no vault page is unlocked to take it.
   // The keeper's timer counts from the capture time, so a capture dated almost five minutes ago is dropped within
   // seconds; a newer one stays.

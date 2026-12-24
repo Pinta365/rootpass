@@ -16,7 +16,8 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Direct sync's transport on the device (SPEC §11.5): two hidden WebViews running the app's rtc.html connect over
- * loopback with a data channel `rootpass/1`, and a link ([PER-2]) carries a request and a reply of several frames.
+ * loopback with a data channel `rootpass/1`, and a link ([PER-2]) carries requests of several frames, one larger than
+ * a channel buffers, and their replies.
  */
 @RunWith(AndroidJUnit4::class)
 class RtcTest {
@@ -59,6 +60,9 @@ class RtcTest {
             served.get(20, TimeUnit.SECONDS)
             val reply = link.ask(JSONObject().put("t", "get").put("data", "y".repeat(50_000)))
             assertEquals(50_000, reply.getInt("size"))
+            // More than Chromium lets wait on a channel (16 MiB): the frames go out as it drains (#158).
+            val large = 17 * 1024 * 1024
+            assertEquals(large, link.ask(JSONObject().put("t", "put").put("data", "y".repeat(large))).getInt("size"))
             link.close()
         } finally {
             a.destroy()

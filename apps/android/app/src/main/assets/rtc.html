@@ -8,7 +8,11 @@
 // port the app hands it.
 'use strict';
 const GATHER_MS = 4000;
-const conns = new Map(); // cid → { pc, ch }
+// Chromium closes a channel with more than 16 MiB waiting to be sent, so frames go out as the channel drains. The app
+// hands over a few at a time and more for each `sent`.
+const BUFFERED_MAX = 1024 * 1024;
+const BUFFERED_LOW = 256 * 1024;
+const conns = new Map(); // cid → { pc, ch, out }
 let port;
 
 const send = (m) => port.postMessage(JSON.stringify(m));
@@ -27,13 +31,32 @@ function wire(cid, ch) {
   const c = conns.get(cid);
   if (!c) { ch.close(); return; }
   c.ch = ch;
+  c.out = [];
   ch.binaryType = 'arraybuffer';
+  ch.bufferedAmountLowThreshold = BUFFERED_LOW;
+  ch.addEventListener('bufferedamountlow', () => {
+    try { drain(cid); } catch (e) { failed(cid, 'send', e); }
+  });
   ch.addEventListener('open', () => send({ ev: 'open', cid, label: ch.label }));
   ch.addEventListener('message', (e) => {
     if (e.data instanceof ArrayBuffer) send({ ev: 'data', cid, data: b64(new Uint8Array(e.data)) });
   });
   ch.addEventListener('close', () => close(cid));
   if (ch.readyState === 'open') send({ ev: 'open', cid, label: ch.label });
+}
+
+/** Hand the channel the waiting frames it has room for. */
+function drain(cid) {
+  const c = conns.get(cid);
+  while (c && c.out.length > 0 && c.ch.bufferedAmount <= BUFFERED_MAX) {
+    c.ch.send(c.out.shift());
+    send({ ev: 'sent', cid });
+  }
+}
+
+function failed(cid, op, e) {
+  send({ ev: 'error', cid, op, msg: String(e && e.name || e) });
+  close(cid);
 }
 
 function close(cid) {
@@ -68,13 +91,13 @@ async function handle(m) {
     } else if (op === 'send') {
       // Now and then (about 1 in 500 connections) Chromium leaves the answering side's open channel `connecting` for
       // good: it receives, but `send` throws (#160). The catch below closes it, and the next sync connects again.
-      conns.get(cid).ch.send(unb64(m.data));
+      conns.get(cid).out.push(unb64(m.data));
+      drain(cid);
     } else if (op === 'close') {
       close(cid);
     }
   } catch (e) {
-    send({ ev: 'error', cid, op, msg: String(e && e.name || e) });
-    close(cid);
+    failed(cid, op, e);
   }
 }
 

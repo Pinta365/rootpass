@@ -41,6 +41,23 @@ impl StoredStore {
         let rest = self.head.to_bytes().len().saturating_sub(body.div_ceil(3) * 4) + epochs;
         body + rest.next_multiple_of(STEP) + self.records.values().map(|r| r.ct.len() + 128).sum::<usize>()
     }
+
+    /// The bytes of a head write that carries the whole store ([SRV-28]), which is a little more than the answer to a
+    /// read. The records' are computed, not encoded: a store can be tens of MiB.
+    pub fn json_len(&self) -> usize {
+        let base64 = |n: usize| (n * 4).div_ceil(3);
+        let digits = |n: u64| n.checked_ilog10().unwrap_or(0) as usize + 1;
+        // `{"ct":"","epoch":,"id":"","nonce":"","rev":,"store":"","v":1}` and a comma; the id again in `present`.
+        let fixed = 61 + 1 + 2 * base64(16) + base64(12) + base64(16) + 3;
+        let records: usize = self
+            .records
+            .values()
+            .map(|r| fixed + base64(r.ct.len()) + digits(r.epoch) + digits(r.rev))
+            .sum();
+        let epochs: usize = self.epochs.iter().map(|e| canonical(&e.to_value()).len() + 1).sum();
+        // `{"epochs":[],"head":,"present":[],"records":[]}`
+        47 + self.head.to_bytes().len() + epochs + records
+    }
 }
 
 /// An identity at the server.

@@ -677,14 +677,15 @@ test('[CLI-15] [HED-12] a new kit that ended half-way is carried from the first 
   assert.equal(await db.get('meta', `kitfrom:${ctx.storeId}`), 'elsewhere');
 });
 
-test('[CLI-15] a store the server refuses over its quota does not stop the others; another error does', async () => {
+test('[CLI-15] a store the server refuses over its quota or as too large does not stop the others; another error does', async () => {
   const synced = [];
   const refused = await eachStore(['a', 'b', 'c'], async (sid) => {
     if (sid === 'a') throw new SyncError('quota', 507);
+    if (sid === 'b') throw new SyncError('too_large', 413);
     synced.push(sid);
   });
-  assert.deepEqual(refused, ['a']);
-  assert.deepEqual(synced, ['b', 'c']);
+  assert.deepEqual([...refused], [['a', 'quota'], ['b', 'too_large']]);
+  assert.deepEqual(synced, ['c']);
   const after = [];
   await assert.rejects(eachStore(['a', 'b'], async (sid) => {
     if (sid === 'a') throw new SyncError('busy', 503);

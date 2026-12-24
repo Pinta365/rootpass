@@ -355,11 +355,17 @@ class MultiStoreTest {
     }
 
     @Test
-    fun aStoreRefusedOverTheQuotaDoesNotStopTheOthersAnotherErrorDoes() {
+    fun aStoreRefusedOverTheQuotaOrAsTooLargeDoesNotStopTheOthersAnotherErrorDoes() {
         val synced = mutableListOf<String>()
-        val refused = eachStore(listOf("a", "b", "c")) { if (it == "a") throw HttpError("quota", 507) else synced += it }
-        assertEquals(listOf("a"), refused)
-        assertEquals(listOf("b", "c"), synced)
+        val refused = eachStore(listOf("a", "b", "c")) {
+            when (it) {
+                "a" -> throw HttpError("quota", 507)
+                "b" -> throw HttpError("too_large", 413)
+                else -> synced += it
+            }
+        }
+        assertEquals(mapOf("a" to "quota", "b" to "too_large"), refused)
+        assertEquals(listOf("c"), synced)
         val after = mutableListOf<String>()
         val e = runCatching { eachStore(listOf("a", "b")) { if (it == "a") throw HttpError("busy", 503) else after += it } }
         assertEquals("busy", (e.exceptionOrNull() as HttpError).code)

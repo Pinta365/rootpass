@@ -80,7 +80,7 @@ Legend: ✓ done · `#n` missing, tracked in that issue · n/a not relevant, wit
 | Autofill and Save login use every open store; a new login goes to the selected store | [CLI-15], [CLI-11] | ✓ | ✓ |
 | Unencrypted export and the export file cover every store | [CLI-15], [EXP-1], [EXP-3] | ✓ | ✓ |
 | A store made on another device is offered with its name and creator, and kept only when the user adds it; it is then given a new key and brought in line with the other stores (devices, kit, master password) | [CLI-15], [HED-12] | ✓ | ✓ |
-| Every store synced; a store the server refuses over its quota does not stop the others, and the sync state says how many were not synced | [CLI-15], [SRV-10], [SRV-25] | ✓ | ✓ |
+| Every store synced; a store the server refuses over its quota, or that is too large to sync, does not stop the others, and the sync state says how many were not synced and why | [CLI-15], [SRV-10], [SRV-25], [SRV-28] | ✓ | ✓ |
 | Device approval, removal and a new kit reach every store; one that ends half-way is finished at the next unlock or sync, an approval only from the store it was made in | [CLI-15] | ✓ | ✓ |
 | The device list shows every device of the identity, from every store | [CLI-15] | ✓ | ✓ |
 
