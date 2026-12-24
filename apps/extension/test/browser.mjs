@@ -22,7 +22,7 @@ const {
   evaluate, page, waitFor, loadExtension, navigate, authenticator, setFile, downloadTo, background, frames: framesOf, runIn,
 } = browsers[0];
 
-// The parts do not depend on each other: ROOTPASS_TEST_PART=pages, popup (Firefox), password or rootcard runs one, so
+// The parts do not depend on each other: ROOTPASS_TEST_PART=pages, popup, password or rootcard runs one, so
 // that they can run at the same time, each with servers of its own.
 const part = (name) => (process.env.ROOTPASS_TEST_PART ?? name) === name;
 
@@ -220,7 +220,7 @@ try {
   }
 
   // The real toolbar popup in Firefox, with the permissions a click on the button gives and no others: what the parts
-  // above call directly is reached here as the user reaches it. Chrome's popup cannot be opened by a test.
+  // above call directly is reached here as the user reaches it. In Chrome a test opens the popup without them (below).
   if (firefox && part('popup')) {
     const { createServer } = await import('node:http');
     const site = createServer((req, res) => {
@@ -366,6 +366,75 @@ try {
     check('the popup works in a private window and opens the vault in a normal one', /^Rootpass is locked/.test(inPrivate ?? '') && normal.some((w) => /vault\.html false$/.test(w)),
       `${inPrivate} ${normal.join(', ')}`);
     site.close();
+  }
+
+  // [CLI-5]: unlock in Chrome's real toolbar popup. The device is set up from the popup itself, since the virtual
+  // authenticator belongs to one page.
+  if (!firefox && part('popup')) {
+    const a = await launch();
+    browsers.push(a);
+    await a.loadExtension(ext);
+    const p = await a.openPopup();
+    const { authenticatorId } = await a.authenticator(p);
+    const made = await a.evaluate(p, `(async () => {
+      const [{ loadCore, random }, { setUpDevice }, db, { buildItem }] = await Promise.all(['core', 'device', 'db', 'items'].map((m) => import('./' + m + '.js')));
+      const core = await loadCore();
+      const account = core.accountGenerate(random);
+      const at = Math.floor(Date.now() / 1000);
+      const { device } = await setUpDevice({ account, r: core.seedGenerate(random), label: 'Popup', strict: false });
+      const store = core.Store.create(account, 'Personal', device, 'Popup', false, new Uint8Array(), at, random);
+      const rec = store.putItem(new Uint8Array(), JSON.stringify(buildItem('login', { title: 'Site', username: 'astra', password: 's3cret', url: 'https://example.com' }, at)), random);
+      const head = store.commit(random);
+      const sid = JSON.parse(head).store;
+      await db.put('records', sid + '/' + JSON.parse(rec).id, rec);
+      await db.put('heads', sid, head);
+      await db.put('meta', 'identity', { account });
+      await db.put('meta', 'rootcard', { at });
+      return 'made'; })().catch((e) => 'failed: ' + e.message)`);
+    const state = (ms = 10000) => a.waitFor(p, `(() => { const t = document.getElementById('status')?.textContent ?? '';
+      return !/^(Loading|Unlocking|$)/.test(t) && document.querySelector('#actions button') && t + ' | ' + document.querySelector('#actions button').textContent; })()`, ms);
+    const reload = async () => { await a.evaluate(p, 'location.reload(); 0'); await sleep(700); return state(); };
+    const clickUnlock = () => a.evaluate(p, "[...document.querySelectorAll('#actions button')].find((b) => b.textContent === 'Unlock').click(); 0");
+    const relock = () => a.evaluate(p, "chrome.runtime.sendMessage({ to: 'keeper', kind: 'lock' }).then(() => 0, () => 0)");
+    const title = () => a.evaluate(p, "chrome.runtime.sendMessage({ kind: 'matches', url: 'https://example.com/login' }).then((m) => m?.[0]?.title ?? null, () => null)");
+    const before = await reload();
+    await clickUnlock();
+    const after = await a.waitFor(p, "[...document.querySelectorAll('#actions button')].some((b) => b.textContent === 'Open Rootpass') && document.getElementById('status').textContent", 15000);
+    check('the popup unlocks by itself, without the vault page', /^Rootpass is locked/.test(before) && !!after && await title() === 'Site' && !await a.find('/src/vault.html'), `${before} / ${after} / ${made}`);
+
+    // [CLI-3]: a screen lock while the passkey dialog is open is not lost.
+    await relock();
+    await reload();
+    await a.evaluate(p, `(() => { const get = navigator.credentials.get.bind(navigator.credentials);
+      navigator.credentials.get = async (o) => { const r = await get(o); await new Promise((f) => setTimeout(f, 2000)); return r; }; })()`);
+    await clickUnlock();
+    await sleep(1000);
+    await a.lockScreen();
+    const meanwhile = await a.waitFor(p, "/locked during/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 15000);
+    check('a screen lock during an unlock in the popup is not lost', !!meanwhile && await title() === null, String(meanwhile));
+
+    // The passkey is not confirmed: still locked, and the popup says so.
+    await reload();
+    await a.send('WebAuthn.setUserVerified', { authenticatorId, isUserVerified: false }, p);
+    await clickUnlock();
+    const refused = await a.waitFor(p, "/not confirmed/.test(document.getElementById('status').textContent) && document.getElementById('status').textContent", 15000);
+    check('a passkey that is not confirmed leaves the popup locked', !!refused && await title() === null, String(refused));
+
+    // A popup that closed while the passkey was asked for left its mark: the vault page unlocks from then on.
+    const allowed = () => a.evaluate(p, "import('./popup-unlock.js').then((m) => m.canUnlockHere())");
+    const free = await allowed();
+    await a.evaluate(p, "chrome.storage.session.set({ popupUnlock: true }).then(() => 0)");
+    const marked = await allowed();
+    await a.evaluate(p, "chrome.storage.session.remove('popupUnlock').then(() => 0)");
+    check('after a popup that closed during the passkey the vault page unlocks', free === true && marked === false, `${free} ${marked}`);
+
+    // The master password is due ([UNL-3]): the vault page asks for it.
+    await a.evaluate(p, "import('./db.js').then((db) => db.put('meta', 'rootcard', { at: 1 })).then(() => 0)");
+    await clickUnlock();
+    let vault;
+    for (let i = 0; i < 40 && !(vault = await a.find('/src/vault.html')); i++) await sleep(250);
+    const due = vault && await a.waitFor(vault, "!document.getElementById('strict-pw').hidden && document.getElementById('status').textContent", 15000);
+    check('where the password is due the popup opens the vault page', /Enter your master password/.test(due ?? ''), String(due));
   }
 
   // A password identity (SPEC §3.1), in browsers of its own: no rootcard host is needed. The sync steps need a

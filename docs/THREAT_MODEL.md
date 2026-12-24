@@ -235,10 +235,10 @@ it still lacks `D` (G-P1).
   devices' addresses, times and traffic sizes; without TURN the devices see each other's addresses. The descriptions
   are signed but not encrypted, so the server can read the candidate addresses.
 - **AR-P22: The keeper outlives the vault page.** After an unlock the extension keeps the device keys in an offscreen
-  document so the popup can fill without the vault page ([CLI-3]). `R` and `D` pass once from the vault page to it
-  through the browser's extension messaging, as strings that cannot be erased. Until it locks (idle time, Lock, screen
-  lock, browser exit), malware that can read the browser's memory reads them, as it could while the vault page is
-  open.
+  document so the popup can fill without the vault page ([CLI-3]). `R` and `D` pass once from the vault page, or in
+  Chrome and Edge from the popup that unlocked ([CLI-5]), to it through the browser's extension messaging, as strings
+  that cannot be erased. Until it locks (idle time, Lock, screen lock, browser exit), malware that can read the
+  browser's memory reads them, as it could while the vault page is open.
   In Firefox the keeper is the background page. The same limits hold, except that Firefox does not report the screen
   lock: a locked screen counts only after two minutes without input, or once the computer wakes from sleep. *Advice:*
   use Lock before leaving the computer.

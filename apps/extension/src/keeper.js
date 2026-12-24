@@ -1,5 +1,6 @@
-// The keeper: an offscreen document (in Firefox the background page, firefox.js) that keeps this device unlocked for autofill after the vault page closes ([CLI-3],
-// [CLI-5]). The vault page hands it the two halves `R` and `D` once it has unlocked; the keeper derives the device keys
+// The keeper: an offscreen document (in Firefox the background page, firefox.js) that keeps this device unlocked for
+// autofill after the vault page closes ([CLI-3], [CLI-5]). The vault page, or in Chrome and Edge the popup, hands it the
+// two halves `R` and `D` once it has unlocked; the keeper derives the device keys
 // and drops the halves. It answers the popup from the store as the vault page last saved it in IndexedDB, and locks
 // after IDLE_MS without use, when the vault page locks, and when the screen locks. It also clears the clipboard after the
 // vault page copies a secret ([CLI-4]), locked or not. The service worker holds nothing.
@@ -10,6 +11,7 @@ import { ASKS, IDLE_MS, answer, ownPage } from './answer.js';
 import { CLIPBOARD_MS, clearClipboard } from './clipboard.js';
 import { SAVE_WAIT_MS } from './autofill.js';
 import { dropSave } from './save.js';
+import { FIREFOX } from './platform.js';
 
 let core;
 let device;
@@ -73,6 +75,13 @@ async function withItems(f) {
 }
 
 const vaultPage = chrome.runtime.getURL('src/vault.html');
+const popupPage = chrome.runtime.getURL('src/popup.html');
+
+/** Who may hand over the halves: the vault page, and the toolbar popup where it unlocks by itself ([CLI-3], [CLI-5]). */
+function unlocker(sender) {
+  const page = sender.url?.split(/[?#]/)[0];
+  return page === vaultPage || (!FIREFOX && page === popupPage && !sender.tab);
+}
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (!ownPage(sender)) return false;
@@ -81,7 +90,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     return false;
   }
   if (msg?.to !== 'keeper' && !(msg?.to === undefined && ASKS.includes(msg?.kind))) return false;
-  if (msg.kind === 'keep' && sender.url?.split(/[?#]/)[0] === vaultPage) {
+  if (msg.kind === 'keep' && unlocker(sender)) {
     const gen = locks;
     (async () => {
       core ??= await loadCore();
