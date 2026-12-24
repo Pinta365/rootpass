@@ -625,8 +625,8 @@ export async function syncStore(api, ctx) {
       }
     }
     // Store-level changes made here since the agreed head are made again on top ([CLI-8]): a device approved here,
-    // and a folder added, renamed or removed here where the server's side left it as it was (the server's wins when
-    // both changed it, as on a tie).
+    // and a folder added, renamed or removed here, or a new name of the store, where the server's side left it as it
+    // was (the server's wins when both changed it, as on a tie).
     const pendingRevoke = (await db.get('meta', `revoke:${storeId}`)) ?? [];
     const localBody = JSON.parse(store.body());
     const freshBody = JSON.parse(fresh.body());
@@ -643,6 +643,7 @@ export async function syncStore(api, ctx) {
       if (mine === undefined) fresh.removeFolder(unb64(id));
       else fresh.setFolder(unb64(id), mine, random);
     }
+    if (localBody.name !== baseBody.name && freshBody.name === baseBody.name) fresh.rename(localBody.name);
     let head = fresh.commit(random) ?? remoteHead;
     for (const id of [...recs.keys()]) if (!listed(fresh)[id]) recs.delete(id);
     // A revocation, a new kit or a new store key made here is made again on top of the server's head ([ROT-1],

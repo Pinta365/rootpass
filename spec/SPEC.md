@@ -1029,7 +1029,8 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   the other. An edit made while a sync runs waits for it, or the sync for the edit, so neither replaces the other's
   result. Store-level changes made since the agreed head are re-applied the same way: a device approved on this
   device is carried over with its keys, label, approver and time; a folder added, renamed or removed here takes
-  effect where the server's side left that folder as it was (the server's version wins when both changed it); a
+  effect where the server's side left that folder as it was (the server's version wins when both changed it), and so
+  does a new name of the store ([CLI-15]); a
   revocation or a new kit made here is made again on top, and so is a new store key ([ROT-3]) unless the server's side
   rotated since the agreed head. A master password change or a rekey made here follows [PW-13]: it is made again on
   top unless the server's side changed the password otherwise. The result is a new head that extends the server's. A head that verifies as newer

@@ -439,6 +439,45 @@ class SyncHostileServerTest {
     }
 
     @Test
+    fun aStoreRenamedHereKeepsItsNewNameInAMergeAndARenameThereWins() {
+        // #175, [CLI-8]: the name is merged like a folder's name.
+        val (p, server, _) = phoneWithLocalChangeOnHonest()
+        assertEquals("pushed", p.sync(server))
+        fun name(head: String): String {
+            val s = Store.open(head, p.device)
+            return JSONObject(s.body()).getString("name").also { s.erase(); s.destroy() }
+        }
+        fun renameThere(to: String) {
+            val view = Store.open(server.head!!, p.device)
+            view.rename(to)
+            val next = view.commit()!!
+            view.erase()
+            view.destroy()
+            val present = JSONArray(server.records.keys.toList())
+            server.call("PUT", "", "{\"head\":$next,\"present\":$present,\"records\":[]}")
+        }
+        // Here: the store is renamed. There: another device adds two items and leaves the name as it was.
+        p.store.rename("Renamed here")
+        p.kv.put("heads", p.sid, p.store.commit()!!)
+        server.otherDeviceWrites(p.device, 2)
+        assertEquals("merged", p.sync(server))
+        assertEquals("Renamed here", JSONObject(p.store.body()).getString("name"))
+        assertEquals("Renamed here", name(server.head!!))
+        // Both rename it: the server's name wins, as for a folder.
+        p.store.rename("Second here")
+        p.kv.put("heads", p.sid, p.store.commit()!!)
+        renameThere("Renamed there")
+        assertEquals("merged", p.sync(server))
+        assertEquals("Renamed there", JSONObject(p.store.body()).getString("name"))
+        // A name unchanged here does not undo a rename there.
+        p.put(null, "later", "pw-later", 400)
+        renameThere("Third there")
+        assertEquals("merged", p.sync(server))
+        assertEquals("Third there", JSONObject(p.store.body()).getString("name"))
+        assertEquals("Third there", name(server.head!!))
+    }
+
+    @Test
     fun aRecordThePhoneLacksIsTakenFromTheServerWhereItMatches() {
         // SY5: unlock left out a record it could not read; the server holds the same one.
         val (p, server, _) = phoneWithLocalChangeOnHonest()

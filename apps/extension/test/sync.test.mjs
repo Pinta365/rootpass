@@ -382,6 +382,49 @@ test('[CLI-8] a folder change there wins over one here, and a folder removed her
   assert.equal(Object.keys(body.items).length, 7);
 });
 
+test('[CLI-8] a store renamed here keeps its new name in a merge, and a rename there wins (#175)', async () => {
+  const { ctx, device, honest } = await deviceWithLocalChange();
+  const first = await syncStore(honest, ctx);
+  assert.equal(first.outcome, 'pushed');
+  const agreed = JSON.parse(first.store.body()).name;
+  // Here: the store is renamed. There: another device adds two items and leaves the name as it was.
+  let store = first.store;
+  store.rename('Renamed here');
+  await db.put('heads', ctx.storeId, store.commit(random));
+  await otherDeviceWrites(honest, device, 2);
+  let res = await syncStore(honest, { ...ctx, store, records: first.records });
+  assert.equal(res.outcome, 'merged');
+  assert.equal(JSON.parse(res.store.body()).name, 'Renamed here');
+  let server = rp.Store.open(honest.state().head, device);
+  assert.equal(JSON.parse(server.body()).name, 'Renamed here');
+  server.free();
+  // Both rename it: the server's name wins, as for a folder.
+  store = res.store;
+  store.rename('Second here');
+  await db.put('heads', ctx.storeId, store.commit(random));
+  const view = rp.Store.open(honest.state().head, device);
+  view.rename('Renamed there');
+  const next = view.commit(random);
+  view.free();
+  await honest.call('PUT', `/stores/${ctx.storeId}`, { head: JSON.parse(next), present: [...honest.state().records.keys()], records: [] });
+  res = await syncStore(honest, { ...ctx, store, records: res.records });
+  assert.equal(res.outcome, 'merged');
+  assert.equal(JSON.parse(res.store.body()).name, 'Renamed there');
+  // A name unchanged here does not undo a rename there.
+  store = res.store;
+  const c3 = { ...ctx, store, records: res.records };
+  await save(c3, undefined, item('later', 'pw-later'));
+  const view2 = rp.Store.open(honest.state().head, device);
+  view2.rename('Third there');
+  const next2 = view2.commit(random);
+  view2.free();
+  await honest.call('PUT', `/stores/${ctx.storeId}`, { head: JSON.parse(next2), present: [...honest.state().records.keys()], records: [] });
+  res = await syncStore(honest, c3);
+  assert.equal(res.outcome, 'merged');
+  assert.equal(JSON.parse(res.store.body()).name, 'Third there');
+  assert.notEqual(agreed, 'Third there');
+});
+
 test('[CLI-8] a sync that ends half-way leaves a store that unlocks, before or after the merge (SY5)', async () => {
   for (let n = 1; n <= 4; n++) {
     const { ctx, device, honest } = await deviceWithLocalChange();

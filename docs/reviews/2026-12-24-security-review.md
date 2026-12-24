@@ -97,7 +97,7 @@ pull request from a fork needs approval before it runs. #174 proposes to ask for
 ### SY1: a store's name in a merge
 
 The merge of [CLI-8] re-applies changed items, approved devices, folders, a revocation, a new kit and a new store
-key, but not a new name of the store, in both clients. Not a security problem; #175.
+key, but not a new name of the store, in both clients. Not a security problem; #175. Fixed since: the merge sets the name again like a folder's name.
 
 ## Checked and found in order
 
