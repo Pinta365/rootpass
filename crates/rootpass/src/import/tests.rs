@@ -350,6 +350,26 @@ fn rejects() {
         many.push_str("a,,u,p\n");
     }
     assert_eq!(code(&many), "too_large");
+    // [LIM-1]: a row holds at most 256 fields, in the header or below it, quoted or not.
+    let head = "name,url,username,password";
+    let row = |fields: usize| format!("{head}\n{}\n", vec!["a"; fields].join(","));
+    assert_eq!(run(&row(CSV_FIELDS_MAX)).items.len(), 1);
+    assert_eq!(code(&row(CSV_FIELDS_MAX + 1)), "too_large");
+    assert_eq!(
+        code(&format!("{head}{}\na,,u,p\n", ",x".repeat(CSV_FIELDS_MAX - 3))),
+        "too_large"
+    );
+    assert_eq!(
+        run(&format!("{head}{}\na,,u,p\n", ",x".repeat(CSV_FIELDS_MAX - 4)))
+            .items
+            .len(),
+        1
+    );
+    assert_eq!(code(&format!("{head}\n{}", ",".repeat(1 << 20))), "too_large");
+    assert_eq!(
+        code(&format!("{head}\n{}", "\"\",".repeat(CSV_FIELDS_MAX))),
+        "too_large"
+    );
 }
 
 #[test]

@@ -959,7 +959,7 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
 - **[EXP-4]** **Import** reads the unencrypted export of another password manager and creates new items: Bitwarden
   (JSON and CSV), Proton Pass (the JSON `data.json` of its export, and CSV), KeePassXC and KeePass 2 (CSV), Chrome and
   Edge (CSV) and Firefox (CSV). The format is recognised from the file: JSON by its top-level members (`vaults` for
-  Proton Pass, `items` for Bitwarden), CSV by the names in its header row. A file over [LIM-1]'s import limit, or that
+  Proton Pass, `items` for Bitwarden), CSV by the names in its header row. A file over [LIM-1]'s import limits, or that
   would give more items than a store holds, → `too_large`; an encrypted or password-protected export, another format or
   a malformed file → `bad_import`. The parser is pure, in the core, and fuzzed. KeePass's own KDBX files are not read:
   opening them needs AES-KDF or Argon2 and ChaCha20 or AES-CBC, which are not rootcard primitives (rootcard [CRY-1]); the
@@ -1272,7 +1272,7 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   | Stores per identity | 64 |
   | Enrollment code lifetime | 10 min |
   | Server challenge lifetime | 60 s |
-  | Import file | 64 MiB |
+  | Import file | 64 MiB, and 256 fields in one row of a CSV file → `too_large` |
   | A request to the server ([SRV-11]) | 8 MiB, a head write 64 MiB → `too_large` |
   | A response a client reads from the server or the home | 64 MiB → `too_large` |
   | A server or home that sends nothing | 30 s, then the call fails |
