@@ -11,7 +11,7 @@ and makes them register again.
 
 ## Install with Docker
 
-The image `ghcr.io/rootcard/rootpassd` is made for x86_64 and arm64 at every release (after 0.7.0), and nothing has to
+The image `ghcr.io/rootcard/rootpassd` is made for x86_64 and arm64 at every release (since 0.8.0), and nothing has to
 be built. [deploy/compose.yaml](../deploy/compose.yaml) runs it together with Caddy, which gets the TLS certificate. It
 needs Docker Compose 2.24 or later, a domain name that points to the machine, and ports 80 and 443 free and reachable:
 
@@ -46,7 +46,7 @@ volume must belong to that user.
 
 ## Install without Docker
 
-Every release (after 0.7.0) has a static binary that runs on any Linux, for `x86_64` and `aarch64`:
+Every release (since 0.8.0) has a static binary that runs on any Linux, for `x86_64` and `aarch64`:
 
 ```bash
 name=rootpassd-linux-$(uname -m)

@@ -85,7 +85,7 @@ try {
   const sw = targetInfos.find((t) => t.type === 'service_worker' && t.url.startsWith(url('')));
   const { sessionId: bg } = await b.send('Target.attachToTarget', { targetId: sw.targetId, flatten: true });
   const site = 'https://mail.example.com/login';
-  const answers = {};
+  const answers = { open: true };
   for (const kind of ['matches', 'others']) {
     await b.evaluate(bg, `globalThis.answer = undefined; chrome.runtime.sendMessage({ kind: '${kind}', url: '${site}' })
       .then((r) => { globalThis.answer = JSON.stringify(r); }); 0`);
