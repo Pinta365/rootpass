@@ -1,7 +1,7 @@
 // [PER-2]: the request/reply link over a data channel, with chunking, errors and the size limit.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { asServer, link } from '../src/peer.js';
+import { asServer, link, peers } from '../src/peer.js';
 
 /** Two connected fake data channels. */
 function pair() {
@@ -111,4 +111,37 @@ test('a message in too many chunks is refused, so empty frames cannot grow the b
   for (let i = 0; i < 16 * 1024 + 1; i++) a.dispatchEvent(Object.assign(new Event('message'), { data: new Uint8Array([1]).buffer }));
   assert.equal(closed, true);
   await assert.rejects(waiting, (e) => e.code === 'too_large' || e.code === 'closed');
+});
+
+/** Runs `peers()` for `seconds` against a server that answers each poll with `answer(n)`; the times of the polls in s. */
+async function polls(t, seconds, answer, onRefused) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const at = [];
+  let now = 0;
+  const net = peers({
+    device: { id: new Uint8Array(16) }, account: 'a', trusted: () => ({}), serve: async () => ({}), onRefused,
+    api: { call: async () => { at.push(now); return answer(at.length); } },
+  });
+  net.start();
+  while (now < seconds) {
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    now++;
+    t.mock.timers.tick(1000);
+  }
+  net.stop();
+  return at;
+}
+const failing = (code, refused = false) => () => { throw Object.assign(new Error(code), { code, refused }); };
+
+test('[CLI-13], #177: a refused sign-in ends the collecting of signals, once', async (t) => {
+  let refused = 0;
+  const at = await polls(t, 120, failing('unauthorized', true), () => { refused++; });
+  assert.deepEqual([at.length, refused], [1, 1]);
+});
+
+test('[SRV-10], #177: failed polls get rarer, and a good one brings back the pace', async (t) => {
+  let refused = 0;
+  const at = await polls(t, 125, (n) => (n <= 6 ? failing(n % 2 ? 'rate_limited' : 'unauthorized')() : { signals: [] }), () => { refused++; });
+  assert.deepEqual(at, [0, 4, 12, 28, 58, 88, 118, 120, 122, 124]);
+  assert.equal(refused, 0);
 });

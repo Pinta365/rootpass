@@ -1663,7 +1663,9 @@ object Vault {
                     signer = k
                     break
                 } catch (e: HttpError) {
-                    if (e.code != "unauthorized" || i == all.lastIndex) throw e
+                    if (e.code == "unauthorized" && i != all.lastIndex) continue
+                    e.refused = e.code == "unauthorized"
+                    throw e
                 }
             }
             serverKey = signer
@@ -1764,7 +1766,7 @@ object Vault {
                                 once(false)
                             } catch (e: HttpError) {
                                 // The session may have ended at the server (restart, expiry): sign in again once.
-                                if (e.code != "unauthorized") throw e
+                                if (e.code != "unauthorized" || e.refused) throw e
                                 once(true)
                             }
                             o.records = res.records
@@ -1813,11 +1815,7 @@ object Vault {
                     }
                 } catch (e: HttpError) {
                     if (e.code == "unauthorized") {
-                        api = null
-                        // [CLI-13]: a refused device never registers again by itself; it says why sync is off.
-                        db.put("meta", "sync", JSONObject().put("url", cfg.getString("url")).put("registered", false).put("why", REFUSED).toString())
-                        forgetKitAuthSent()
-                        REFUSED
+                        signInRefused(cfg)
                     } else if (e.code == "direct") {
                         // [SRV-16]: another device switched the identity to direct sync; the server keeps no copy.
                         db.put("meta", "sync", cfg.put("mode", "direct").toString())
@@ -2059,12 +2057,20 @@ object Vault {
         main.post { if (epoch.get() == gen) seen = map }
     }
 
-    /** The server client that signs in again once if the session ended. */
+    /** [CLI-13]: a phone whose sign-in is refused never registers again by itself; it says why sync is off. */
+    private fun signInRefused(cfg: JSONObject): String {
+        api = null
+        db.put("meta", "sync", JSONObject().put("url", cfg.getString("url")).put("registered", false).put("why", REFUSED).toString())
+        forgetKitAuthSent()
+        return REFUSED
+    }
+
+    /** The server client that signs in again once if the session ended, not when the sign-in itself was refused. */
     private fun serverApi(cfg: JSONObject) = object : StoreApi {
         override fun call(method: String, path: String, body: String?): JSONObject = try {
             session(cfg, false).call(method, path, body)
         } catch (e: HttpError) {
-            if (e.code != "unauthorized") throw e
+            if (e.code != "unauthorized" || e.refused) throw e
             session(cfg, true).call(method, path, body)
         }
     }
@@ -2161,7 +2167,17 @@ object Vault {
         val account = account() ?: return null
         val r = rtc ?: Rtc.start(appContext).also { rtc = it }
         // [PER-1]: during a change the signals go out under the keys of both halves ([PW-13]).
-        val n = Peers(r, { listOfNotNull(device ?: d) + if (change != null) others else emptyList() }, account, serverApi(cfg), ::trusted, ::serve) { peer, l ->
+        lateinit var n: Peers
+        val onRefused: () -> Unit = {
+            scope.launch {
+                if (net !== n) return@launch
+                stopDirect()
+                val why = withContext(Dispatchers.IO) { mutex.withLock { signInRefused(cfg) } }
+                publish()
+                setSyncState(why)
+            }
+        }
+        n = Peers(r, { listOfNotNull(device ?: d) + if (change != null) others else emptyList() }, account, serverApi(cfg), ::trusted, ::serve, onRefused) { peer, l ->
             links.put(peer, l)?.close()
         }
         net = n
@@ -2257,6 +2273,7 @@ object Vault {
             }
             refreshSeen(serverApi(cfg), epoch.get())
         }
+        if (net !== n) return // the server refused this phone meanwhile: that is what the sync state says
         // [PER-4]: changes that no device took yet are offered again while unlocked.
         val dirty = sids.any { (db.get("meta", "dirty:$it")?.let(::JSONObject)?.length() ?: 0) > 0 }
         if (away.isNotEmpty() && dirty) scheduleSync(30_000)

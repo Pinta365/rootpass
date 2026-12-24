@@ -5,7 +5,11 @@ import java.net.URI
 import java.net.URL
 
 /** An HTTP failure: `code` is the server's error code (rootcard `error`, rootpassd `code`) or `fetch_failed`. */
-class HttpError(val code: String, val status: Int, val body: String? = null) : Exception(code)
+class HttpError(val code: String, val status: Int, val body: String? = null) : Exception(code) {
+    /** The server refused the sign-in itself (not a session that ended): signing in again would not help ([CLI-13]). */
+    @Volatile
+    var refused = false
+}
 
 /**
  * A minimal JSON-over-HTTPS client on the platform's `HttpURLConnection`: no cookies, no caches, request bodies in

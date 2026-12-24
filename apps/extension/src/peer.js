@@ -15,6 +15,9 @@ const ANSWER_MS = 20_000;
 const OPEN_MS = 15_000;
 const CALL_MS = 60_000;
 const POLL_MS = 2000;
+// After failed polls the wait doubles up to this, so that a client that cannot sign in stays far below the server's
+// sign-in limit, which every device behind its address shares ([SRV-10]).
+const POLL_MAX_MS = 30_000;
 
 const now = () => Math.floor(Date.now() / 1000);
 const lower = (a, b) => {
@@ -170,9 +173,13 @@ export function asServer(l) {
 /**
  * Direct connections for this device ([PER-1]–[PER-4]). `api` is a signed-in server client, `trusted()` returns the
  * peers' auth keys `{ "<device id>": "ed25519:…" }` ([PER-3]), `serve(peer, request)` answers a peer's requests and
- * `onLink(peer, link)` receives each connection this device answered.
+ * `onLink(peer, link)` receives each connection this device answered. `onRefused()` is called once, and collecting ends,
+ * when the server refuses this device's sign-in (an error with `refused`): it was removed or the identity forgotten
+ * ([CLI-13]).
  */
-export function peers({ core, device, signers = () => [device], account, api, trusted, serve, onLink = () => {} }) {
+export function peers({
+  core, device, signers = () => [device], account, api, trusted, serve, onLink = () => {}, onRefused = () => {},
+}) {
   // `signers()` is this device's current keys first; during a master password change also its keys from the other
   // half with the same id, so that a peer that has not yet seen the change verifies one of the two signals ([PW-13]).
   const own = () => signers()[0];
@@ -181,6 +188,7 @@ export function peers({ core, device, signers = () => [device], account, api, tr
   let ice;
   let timer;
   let stopped = false;
+  let wait = POLL_MS;
 
   const iceServers = async () => {
     ice ??= await api.call('GET', '/ice').then((v) => v.servers ?? []).catch(() => []);
@@ -253,17 +261,24 @@ export function peers({ core, device, signers = () => [device], account, api, tr
     if (stopped) return;
     try {
       const { signals } = await api.call('GET', '/signals');
+      wait = POLL_MS;
       for (const x of signals) await handle(x);
-    } catch {
-      // The next poll tries again.
+    } catch (e) {
+      if (stopped) return;
+      if (e.refused) {
+        onRefused();
+        return;
+      }
+      wait = Math.min(wait * 2, POLL_MAX_MS); // tried again, less often
     }
-    if (!stopped) timer = setTimeout(poll, POLL_MS);
+    if (!stopped) timer = setTimeout(poll, wait);
   };
 
   return {
     /** Collect signals until stopped ([PER-4]). */
     start() {
       stopped = false;
+      wait = POLL_MS;
       clearTimeout(timer);
       poll();
     },

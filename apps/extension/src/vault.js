@@ -2298,7 +2298,10 @@ async function session(cfg, fresh = false) {
         signer = k;
         break;
       } catch (e) {
-        if (e.code !== 'unauthorized' || k === others[others.length - 1] || others.length === 0) throw e;
+        if (e.code === 'unauthorized' && k !== [device, ...others].at(-1)) continue;
+        // The sign-in itself is refused, not a session that ended: signing in again would not help.
+        e.refused = e.code === 'unauthorized';
+        throw e;
       }
     }
     serverKey = signer;
@@ -2308,12 +2311,12 @@ async function session(cfg, fresh = false) {
   return api;
 }
 
-/** A server call that signs in again once if the session ended. */
+/** A server call that signs in again once if the session ended; an error has `refused` when the sign-in was refused. */
 async function call(cfg, ...args) {
   try {
     return await (await session(cfg)).call(...args);
   } catch (e) {
-    if (e.code !== 'unauthorized' || !api?.signedIn) throw e;
+    if (e.code !== 'unauthorized' || e.refused) throw e;
     return (await session(cfg, true)).call(...args);
   }
 }
@@ -2469,8 +2472,23 @@ function startDirect(cfg) {
     signers: () => [device, ...(change ? others : [])],
     api: { call: (...args) => call(cfg, ...args) },
     onLink: (peer, l) => links.set(peer, l),
+    onRefused: () => { if (net === mine) signInRefused(cfg).catch(() => {}); },
   });
+  const mine = net;
   net.start();
+}
+
+/** [CLI-13]: a device whose sign-in is refused never registers again by itself; it says why sync is off. */
+async function signInRefused(cfg) {
+  api = undefined;
+  stopDirect();
+  await db.put('meta', 'sync', { url: cfg.url, registered: false, why: REFUSED });
+  const ka = await db.get('meta', 'kitauth');
+  if (ka) await db.put('meta', 'kitauth', { key: ka.key }); // the server may have forgotten it too ([KIT-5])
+  await showSync();
+  await showBackup();
+  syncState('(off)');
+  status(REFUSED);
 }
 
 function stopDirect() {
@@ -2581,6 +2599,7 @@ async function directOnce(cfg) {
     dirty ||= Object.keys((await db.get('meta', `dirty:${sid}`)) ?? {}).length > 0;
   }
   await refreshSeen({ call: (...args) => call(cfg, ...args) });
+  if (!net) return; // the server refused this device meanwhile, or the vault locked: that is what the page says
   const t = new Date().toLocaleTimeString();
   if (away.length > 0 && dirty && store) {
     clearTimeout(syncTimer);
@@ -2727,7 +2746,7 @@ async function runSync() {
         res = await once(false);
       } catch (e) {
         // The session may have ended at the server (restart, expiry): sign in again once.
-        if (e.code !== 'unauthorized' || !api?.signedIn) throw e;
+        if (e.code !== 'unauthorized' || e.refused) throw e;
         res = await once(true);
       }
       s = res.s;
@@ -2764,16 +2783,7 @@ async function runSync() {
       return;
     }
     if (e.code === 'unauthorized') {
-      // [CLI-13]: a refused device never registers again by itself; it says why sync is off.
-      api = undefined;
-      stopDirect();
-      await db.put('meta', 'sync', { url: cfg.url, registered: false, why: REFUSED });
-      const ka = await db.get('meta', 'kitauth');
-      if (ka) await db.put('meta', 'kitauth', { key: ka.key }); // the server may have forgotten it too ([KIT-5])
-      await showSync();
-      await showBackup();
-      syncState('(off)');
-      status(REFUSED);
+      await signInRefused(cfg);
     } else if (e.code === 'direct') {
       // Another device switched to direct sync ([SRV-16]). A server that refuses uploads while it reports copy mode
       // is not asked again at once, which would loop.
