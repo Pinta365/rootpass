@@ -45,6 +45,9 @@ pub const MAX_BODY: usize = 8 * 1024 * 1024;
 /// Largest body of a head write ([SRV-11]): what a client reads at most of a store ([LIM-1]), since a first upload and a
 /// rotation carry every record of it.
 pub const MAX_STORE_BODY: usize = 64 * 1024 * 1024;
+/// The most a store may take as JSON to grow ([SRV-28]): what a client reads and sends at most ([LIM-1]), less room for
+/// what a rotation or an enrollment adds to a store at the limit.
+pub const MAX_STORE_JSON: usize = MAX_STORE_BODY - 1024 * 1024;
 /// Rate limit window and the requests per window per address for sign-in endpoints ([SRV-10]). An identity is never
 /// charged for a request that proves nothing, so that whoever knows an account id cannot lock it out.
 pub const RATE_WINDOW: i64 = 60;
@@ -89,6 +92,9 @@ pub struct Config {
     /// Bytes the whole server holds at most, counted as [`Identity::held`] does: a request that would take more is
     /// refused with `quota` ([SRV-25]), one that takes no more than before never is. None: no limit.
     pub max_total_bytes: Option<usize>,
+    /// The most a store may take as JSON to grow ([SRV-28]): [`MAX_STORE_JSON`]. Not an operator's setting, since it
+    /// follows from what clients read; tests lower it.
+    pub max_store_json: usize,
 }
 
 impl Config {
@@ -105,6 +111,7 @@ impl Config {
             rate_limit: RATE_LIMIT,
             max_identities: None,
             max_total_bytes: None,
+            max_store_json: MAX_STORE_JSON,
         }
     }
 }
@@ -857,6 +864,7 @@ impl Server {
             return Err(ApiError::new(409, "direct"));
         }
         let (max_stores, max_bytes) = (self.config.max_stores, self.config.max_bytes);
+        let max_store_json = self.config.max_store_json;
         let id = self.identity(auth)?;
         let held = id.stores.get(&store_id).map_or(0, StoredStore::bytes);
         let used: usize = id
@@ -951,6 +959,10 @@ impl Server {
         // [SRV-10], [SRV-25]: only what grows is refused, so that at a limit, also one lowered since, the owner can
         // still edit, delete and rotate.
         let bytes = next.bytes();
+        // [SRV-28]: whatever the quota, a store does not grow past what a client reads and can send whole.
+        if bytes > held && next.json_len() > max_store_json {
+            return Err(ApiError::new(413, "too_large"));
+        }
         if bytes > held && used + bytes > max_bytes {
             return Err(self.refuse(Limit::Bytes));
         }
