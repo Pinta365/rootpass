@@ -17,12 +17,14 @@ import org.json.JSONObject
 import java.util.Base64
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 
 /** One end of a data channel: frames out, frames in. */
 interface Pipe {
+    /** Blocks while the channel has much waiting to be sent: off the main thread. → SyncError `closed`, `timeout` */
     fun send(frame: ByteArray)
     fun close()
 
@@ -48,6 +50,9 @@ class Rtc private constructor(private val web: WebView, private val port: WebMes
     companion object {
         private const val ORIGIN = "https://rtc.rootpass.invalid"
         private const val READY_MS = 10_000L
+
+        /** Frames handed to the page that the channel has not taken yet, at most: 1 MiB. */
+        private const val WINDOW = 64
 
         /** Start the page; call off the main thread. → SyncError `unavailable` without a working WebView. */
         fun start(context: Context): Rtc {
@@ -122,6 +127,7 @@ class Rtc private constructor(private val web: WebView, private val port: WebMes
         when (m.optString("ev")) {
             "sdp" -> sdps.remove(cid)?.complete(m.getString("sdp"))
             "open" -> opened[cid]?.complete(m.optString("label"))
+            "sent" -> pipes[cid]?.taken()
             "data" -> pipes[cid]?.onFrame?.invoke(Base64.getDecoder().decode(m.getString("data")))
             "error", "closed" -> {
                 // The operation and the exception's name only: no description, address or data.
@@ -165,7 +171,9 @@ class Rtc private constructor(private val web: WebView, private val port: WebMes
         private val early = ArrayList<ByteArray>()
         private var frames: ((ByteArray) -> Unit)? = null
         private var closes: (() -> Unit)? = null
+        @Volatile
         private var ended = false
+        private val window = Semaphore(WINDOW)
 
         override var onFrame: (ByteArray) -> Unit
             get() = ::deliver
@@ -195,11 +203,18 @@ class Rtc private constructor(private val web: WebView, private val port: WebMes
                 ended = true
                 closes
             }
+            window.release(WINDOW) // whoever waits to send sees that it ended
             f?.invoke()
         }
 
-        override fun send(frame: ByteArray) =
+        /** The channel took a frame. */
+        fun taken() = window.release()
+
+        override fun send(frame: ByteArray) {
+            if (!window.tryAcquire(Link.QUIET_MS, TimeUnit.MILLISECONDS)) throw SyncError("timeout")
+            if (ended) throw SyncError("closed")
             post(JSONObject().put("op", "send").put("cid", cid).put("data", Base64.getEncoder().encodeToString(frame)))
+        }
 
         override fun close() = post(JSONObject().put("op", "close").put("cid", cid))
     }

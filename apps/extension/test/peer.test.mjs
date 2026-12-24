@@ -86,18 +86,88 @@ test('a reply on a channel that cannot send closes it, so the asker does not wai
   assert.equal(lb.closed, true);
 });
 
-test('a reply over 16 MiB comes back as too_large', async () => {
+test('a reply over 64 MiB comes back as too_large', async () => {
   const [a, b] = pair();
   const la = link(a, async () => ({}));
-  const lb = link(b, async () => ({ s: 'x'.repeat(16 * 1024 * 1024) }));
+  const lb = link(b, async () => ({ s: 'x'.repeat(64 * 1024 * 1024) }));
   await assert.rejects(la.ask({ t: 'get' }), (e) => e.code === 'too_large');
   assert.equal(lb.closed, false);
 });
 
-test('a message over 16 MiB is refused', async () => {
+test('a message over 64 MiB is refused', async () => {
   const [a] = pair();
   const la = link(a, async () => ({}));
-  assert.throws(() => la.ask({ s: 'x'.repeat(16 * 1024 * 1024) }), (e) => e.code === 'too_large');
+  assert.throws(() => la.ask({ s: 'x'.repeat(64 * 1024 * 1024) }), (e) => e.code === 'too_large');
+});
+
+/**
+ * Like `pair`, but a sent frame waits in `bufferedAmount` until the channel drains, a few frames each tick, and one that
+ * would take it over 16 MiB is refused, as in Chromium. `hold.on` stops the draining.
+ */
+function slowPair(perTick = 64) {
+  const [a, b] = pair();
+  const hold = { on: false };
+  for (const ch of [a, b]) {
+    const deliver = ch.send;
+    const queue = [];
+    ch.bufferedAmount = 0;
+    ch.most = 0;
+    ch.send = (frame) => {
+      if (ch.bufferedAmount + frame.length > 16 * 1024 * 1024) throw new DOMException('full', 'OperationError');
+      queue.push(frame);
+      ch.bufferedAmount += frame.length;
+      ch.most = Math.max(ch.most, ch.bufferedAmount);
+      if (queue.length === 1) setImmediate(drain);
+    };
+    const drain = () => {
+      if (hold.on) return;
+      const before = ch.bufferedAmount;
+      for (const frame of queue.splice(0, perTick)) {
+        ch.bufferedAmount -= frame.length;
+        deliver(frame);
+      }
+      if (before > ch.bufferedAmountLowThreshold && ch.bufferedAmount <= ch.bufferedAmountLowThreshold) {
+        ch.dispatchEvent(new Event('bufferedamountlow'));
+      }
+      if (queue.length > 0) setImmediate(drain);
+    };
+  }
+  return [a, b, hold];
+}
+
+test('a store of more than 16 MiB goes both ways while the channel drains, and small messages wait their turn (#158)', async () => {
+  const [a, b] = slowPair();
+  const la = link(a, async () => ({}));
+  link(b, async (req) => ({ s: req.s ?? 'small' }));
+  const s = 'x'.repeat(40 * 1024 * 1024);
+  const large = la.ask({ t: 'put', s });
+  const small = la.ask({ t: 'stores' });
+  assert.equal((await large).s.length, s.length);
+  assert.equal((await small).s, 'small');
+  assert.ok(a.most < 2 * 1024 * 1024 && b.most < 2 * 1024 * 1024, `${a.most} ${b.most}`);
+});
+
+test('a call lasts as long as chunks move, and ends when nothing does', async () => {
+  const [a, b, hold] = slowPair(1);
+  const la = link(a, async () => ({}), 100);
+  link(b, async (req) => ({ n: req.s.length }));
+  const drip = a.send;
+  // A chunk every 5 ms or so: the whole message takes several times the 100 ms of silence a call allows.
+  let gate = Promise.resolve();
+  a.send = (frame) => {
+    a.bufferedAmount = 2 ** 21;
+    gate = gate.then(() => new Promise((r) => setTimeout(r, 5))).then(() => {
+      a.bufferedAmount = 0;
+      drip(frame);
+      a.dispatchEvent(new Event('bufferedamountlow'));
+    });
+  };
+  const started = Date.now();
+  assert.equal((await la.ask({ s: 'x'.repeat(1024 * 1024) })).n, 1024 * 1024);
+  assert.ok(Date.now() - started > 200);
+  a.send = drip;
+  hold.on = true;
+  await assert.rejects(la.ask({ s: 'x' }), (e) => e.code === 'timeout');
 });
 
 test('a message in too many chunks is refused, so empty frames cannot grow the buffer (review E7)', async () => {

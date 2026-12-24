@@ -1731,3 +1731,81 @@ fn a_store_over_8_mib_is_uploaded_and_rotated() {
     let got = v.as_object().unwrap().get("records").unwrap().as_array().unwrap();
     assert_eq!(got.len(), records.len());
 }
+
+/// [SRV-28]: whatever the quota, a store does not grow past what a client reads and sends whole (#158). At the limit it is
+/// still edited, rotated and made smaller, in requests and answers a client can take.
+#[test]
+fn a_store_does_not_outgrow_what_a_client_reads() {
+    let mut t = T::new(b"server-store-limit");
+    // A small limit stands in for the 63 MiB, which take minutes in a debug build.
+    let most = 2 * 1024 * 1024;
+    assert_eq!(t.server.config.max_store_json, 63 * 1024 * 1024);
+    t.server.config.max_store_json = most;
+    let who = identity(&mut t.rng);
+    let (dev, _) = device(&mut t.rng, &who.account);
+    let (phone, _) = device(&mut t.rng, &who.account);
+    let (_, v) = t.register(&who, &dev);
+    let token = str_of(&v, "token").to_string();
+    let mut s = OpenStore::create(&who.account, "One", &dev, "Laptop", false, None, T0, &mut t.rng).unwrap();
+    let new = NewDevice::of(&phone, &who.account, "Phone", false).unwrap();
+    s.add_device(&new, Some(&dev.id), T0, &mut t.rng).unwrap();
+    let small = s.put_item(None, &item("Mail"), &mut t.rng).unwrap();
+    s.commit(&mut t.rng).unwrap();
+    assert_eq!(put_store(&mut t, &token, &s, std::slice::from_ref(&small)).0, 200);
+    let stored = |t: &T| t.server.state.identities[&who.account].stores[&s_id(t, &who.account)].json_len();
+    // What the server computes is what a client would send, with an empty `epochs` and a comma after the last entries.
+    let one = canonical(&put_body(&s, std::slice::from_ref(&small))).len();
+    assert_eq!(stored(&t), one + 14);
+
+    // Padded to 64 KiB, in steps that each fit in a request, until the server says stop.
+    let note = item(&"x".repeat(40_000));
+    let mut records = vec![small.clone()];
+    let refused = loop {
+        let step: Vec<ItemRecord> = (0..10).map(|_| s.put_item(None, &note, &mut t.rng).unwrap()).collect();
+        s.commit(&mut t.rng).unwrap();
+        let (status, code) = put_store(&mut t, &token, &s, &step);
+        if status != 200 {
+            assert_eq!((status, code.as_str()), (413, "too_large"));
+            break step;
+        }
+        records.extend(step);
+    };
+    assert_eq!(t.server.take_refused(), None); // no setting of the operator's
+    let kept = stored(&t);
+    assert!(kept <= most && kept > most / 2, "{kept}");
+
+    // Fewer of the refused items fit: the device's next head is taken, right below the limit.
+    let each = (kept - one) / (records.len() - 1);
+    let fits = (most - kept) / each;
+    for r in &refused[fits..] {
+        assert!(s.remove_item(&r.id));
+    }
+    s.commit(&mut t.rng).unwrap();
+    assert_eq!(put_store(&mut t, &token, &s, &refused[..fits]).0, 200);
+    records.extend_from_slice(&refused[..fits]);
+
+    // An edit of the same size, and a rotation, which sends everything in one request ([SRV-11]).
+    records[0] = s.put_item(Some(small.id), &item("Post"), &mut t.rng).unwrap();
+    s.commit(&mut t.rng).unwrap();
+    assert_eq!(put_store(&mut t, &token, &s, &records[..1]).0, 200);
+    records = s.rotate(&[phone.id], &records, &mut t.rng).unwrap();
+    s.commit(&mut t.rng).unwrap();
+    let whole = canonical(&put_body(&s, &records)).len();
+    let room = rootpass_server::MAX_STORE_BODY - rootpass_server::MAX_STORE_JSON;
+    assert!(whole > most - each && whole < most + room, "{whole}");
+    assert_eq!(put_store(&mut t, &token, &s, &records).0, 200);
+    let path = format!("/v0/stores/{}", base64url_encode(&s.head().store));
+    let (status, v) = t.call("GET", &path, Some(&token), None);
+    assert_eq!(status, 200);
+    assert!(canonical(&v).len() < most + room);
+
+    // Smaller again, and there is room.
+    assert!(s.remove_item(&records.pop().unwrap().id));
+    s.commit(&mut t.rng).unwrap();
+    assert_eq!(put_store(&mut t, &token, &s, &[]).0, 200);
+}
+
+/// The only store the server holds for `account`.
+fn s_id(t: &T, account: &str) -> [u8; 16] {
+    *t.server.state.identities[account].stores.keys().next().unwrap()
+}

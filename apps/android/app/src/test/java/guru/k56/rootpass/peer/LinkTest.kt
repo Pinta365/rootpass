@@ -10,6 +10,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /** [PER-2]: the link's framing, requests and replies, errors and limits; [PER-4]: the glare rule. */
 class LinkTest {
@@ -20,7 +21,13 @@ class LinkTest {
         override var onClose: () -> Unit = {}
         val sent = mutableListOf<ByteArray>()
 
+        /** How long a frame takes; a negative time loses it. */
+        @Volatile
+        var delayMs = 0L
+
         override fun send(frame: ByteArray) {
+            if (delayMs < 0) return
+            if (delayMs > 0) Thread.sleep(delayMs)
             sent.add(frame)
             other.onFrame(frame)
         }
@@ -33,24 +40,24 @@ class LinkTest {
 
     private val exec = Executors.newCachedThreadPool()
 
-    private fun pair(serveB: (JSONObject) -> JSONObject): Triple<Link, Link, Mem> {
+    private fun pair(quietMs: Long = Link.QUIET_MS, serveB: (JSONObject) -> JSONObject): Triple<Link, Link, Mem> {
         val a = Mem()
         val b = Mem()
         a.other = b
         b.other = a
-        val la = Link(a, exec) { throw SyncError("not_enrolled") }
-        val lb = Link(b, exec, serveB)
+        val la = Link(a, exec, quietMs) { throw SyncError("not_enrolled") }
+        val lb = Link(b, exec, quietMs, serveB)
         return Triple(la, lb, a)
     }
 
     @Test
     fun framesSplitAt16KiB() {
-        val f = Link.frames(ByteArray(40_000) { 7 })
+        val f = Link.frames(ByteArray(40_000) { 7 }).toList()
         assertEquals(3, f.size)
         assertEquals(1, f[0][0].toInt())
         assertEquals(Link.CHUNK + 1, f[0].size)
         assertEquals(0, f[2][0].toInt())
-        assertEquals(1, Link.frames(ByteArray(0)).size)
+        assertEquals(1, Link.frames(ByteArray(0)).count())
         try {
             Link.frames(ByteArray(Link.MAX_MESSAGE + 1))
             fail()
@@ -74,6 +81,50 @@ class LinkTest {
             fail()
         } catch (e: HttpError) {
             assertEquals("not_found", e.code)
+        }
+    }
+
+    /** #158: a store of more than 16 MiB, both ways; one over 64 MiB is refused, and the link goes on. */
+    @Test
+    fun aLargeStoreGoesBothWays() {
+        val size = 20 * 1024 * 1024
+        val (a, b, _) = pair { req -> if (req.has("v")) req else JSONObject().put("v", "x".repeat(Link.MAX_MESSAGE)) }
+        assertEquals(size, a.ask(JSONObject().put("v", "x".repeat(size))).getString("v").length)
+        try {
+            a.ask(JSONObject().put("t", "get"))
+            fail()
+        } catch (e: HttpError) {
+            assertEquals("too_large", e.code)
+        }
+        assertFalse(a.closed || b.closed)
+    }
+
+    /** Messages sent at the same time from several threads arrive whole. */
+    @Test
+    fun messagesAreNotMixed() {
+        val (a, _, pipe) = pair { it }
+        pipe.delayMs = 1
+        val asked = ('a'..'d').map { c ->
+            val v = c.toString().repeat(100_000)
+            v to exec.submit<String> { a.ask(JSONObject().put("v", v)).getString("v") }
+        }
+        for ((v, reply) in asked) assertEquals(v, reply.get(20, TimeUnit.SECONDS))
+    }
+
+    /** A call lasts as long as frames move, and ends when nothing does. */
+    @Test
+    fun onlySilenceEndsACall() {
+        val (a, _, pipe) = pair(300) { JSONObject().put("size", it.getString("v").length) }
+        pipe.delayMs = 20
+        val started = System.nanoTime()
+        assertEquals(800_000, a.ask(JSONObject().put("v", "x".repeat(800_000))).getInt("size"))
+        assertTrue(System.nanoTime() - started > 600_000_000)
+        pipe.delayMs = -1
+        try {
+            a.ask(JSONObject().put("v", "x"))
+            fail()
+        } catch (e: SyncError) {
+            assertEquals("timeout", e.message)
         }
     }
 
