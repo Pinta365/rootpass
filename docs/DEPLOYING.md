@@ -29,8 +29,8 @@ Then type `https://` and the domain in the client, under Sync, and do the checks
   `ROOTPASSD_MAX_IDENTITIES` and `ROOTPASSD_MAX_TOTAL_MIB` change that.
 - **Upgrade:** read the release notes, then `docker compose pull && docker compose up -d`. `ROOTPASSD_VERSION=X.Y.Z` in
   `.env` stays at one version.
-- **Backup:** `docker compose cp rootpassd:/data backup` copies the data, also while the server runs. Keep the copy on
-  another machine.
+- **Data:** it is kept in a volume and outlives restarts and upgrades. *Where Docker keeps the data* below says what
+  removes it, and how to back it up and restore it.
 - **Log:** `docker compose logs rootpassd`.
 
 With a TLS proxy of your own, run only the image, and set the proxy up as below:
@@ -41,8 +41,64 @@ docker run -d --name rootpassd --restart unless-stopped -p 127.0.0.1:8788:8788 -
 ```
 
 Keep `127.0.0.1:` in `-p`: without it, Docker opens the port to the network, past most firewalls. This way has no limits
-for the whole server until you set them. rootpassd runs as user 65532, so a folder mounted at `/data` in place of a
-volume must belong to that user.
+for the whole server until you set them. Keep `-v rootpassd:/data` too, every time you make the container again: it is
+what keeps the data (below). To upgrade, `docker pull ghcr.io/rootcard/rootpassd`, `docker rm -f rootpassd`, and run the
+same command again.
+
+### Where Docker keeps the data
+
+Everything the server has to keep is in `/data` in the container, one file per identity. Leave `ROOTPASSD_DATA` as it is
+with Docker, and mount something that lasts at `/data`:
+
+| Installed with | The data is in | Outlives | Is deleted by |
+|---|---|---|---|
+| `compose.yaml` | the volume `rootpass_data` | a restart, an upgrade, `docker compose down` | `docker compose down -v`, `docker volume rm` |
+| `docker run -v rootpassd:/data` | the volume `rootpassd` | a restart, `docker rm`, a new container with the same `-v` | `docker volume rm` |
+| `docker run` without `-v` | a volume without a name | a restart only: a new container starts **empty** | `docker rm -v`, `docker volume prune` |
+
+`docker volume prune --all` also deletes a named volume when no container uses it, such as after `docker compose down`.
+
+**A folder of your own** instead of the volume, for example on a disk that is backed up. rootpassd runs as user 65532,
+and the folder must belong to that user: otherwise the server starts, but stops with `cannot write the state: Permission
+denied` when the first identity is made. Put the mount in a file of its own, `compose.override.yaml`, which Docker Compose
+reads by itself, so that a newer `compose.yaml` does not undo it:
+
+```bash
+sudo install -d -o 65532 -g 65532 /srv/rootpassd
+cat > compose.override.yaml <<'EOF'
+services:
+  rootpassd:
+    volumes:
+      - /srv/rootpassd:/data
+EOF
+docker compose up -d
+```
+
+With `docker run`, use `-v /srv/rootpassd:/data`. The folder starts empty: to move from a volume, make a backup first and
+restore it after the change.
+
+**Check it** once a device syncs: run `docker compose up -d --force-recreate rootpassd`, then
+`docker compose logs rootpassd`. The new container's line `holds 1 of 100 identities` must count what was there before.
+
+**Back up**, also while the server runs, and keep the copy on another machine:
+
+```bash
+docker compose cp rootpassd:/data "backup-$(date +%F)"      # a name that does not exist yet
+```
+
+**Restore**, on the same machine or a new one where the server is installed with the same domain:
+
+```bash
+docker compose stop rootpassd
+docker compose cp backup-2026-12-24/. rootpassd:/data        # with the /. at the end
+docker compose start rootpassd
+docker compose logs rootpassd                                # says how many identities it holds
+```
+
+A restore puts back the files of the backup and leaves other files as they are. A device that is ahead of the backup
+uploads what the server lacks at its next sync ([CLI-8]). The devices that may sign in are again those of the backup: one
+added since is refused, and one removed since is known to the server again, though it cannot read what was written after
+its removal ([ROT-1]). With `docker run`, use the same commands with `docker` in place of `docker compose`.
 
 ## Install without Docker
 

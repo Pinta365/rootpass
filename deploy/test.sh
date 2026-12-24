@@ -45,4 +45,19 @@ expect 401 https://localhost:18443/v0/stores
 docker compose logs rootpassd | grep 'holds 1 of 100 identities'
 docker compose cp rootpassd:/data backup
 [ "$(find backup -name 'U*.json' | wc -l)" = 1 ]
+
+# As docs/DEPLOYING.md says: `down` keeps the data, `down -v` does not, and a backup brings it back.
+docker compose down
+docker compose up -d
+expect 401 https://localhost:18443/v0/stores
+docker compose logs rootpassd | grep 'holds 1 of 100 identities'
+docker compose down -v
+docker compose up -d
+expect 401 https://localhost:18443/v0/stores
+docker compose logs rootpassd | grep 'holds 0 of 100 identities'
+docker compose stop rootpassd
+docker compose cp backup/. rootpassd:/data
+docker compose start rootpassd
+expect 401 https://localhost:18443/v0/stores
+docker compose logs rootpassd | grep 'holds 1 of 100 identities'
 echo "the installation works"
