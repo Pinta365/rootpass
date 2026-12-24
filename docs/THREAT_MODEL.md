@@ -242,6 +242,11 @@ it still lacks `D` (G-P1).
   In Firefox the keeper is the background page. The same limits hold, except that Firefox does not report the screen
   lock: a locked screen counts only after two minutes without input, or once the computer wakes from sleep. *Advice:*
   use Lock before leaving the computer.
+- **AR-P37: Setup keeps the device half until the vault opens.** In the extension the setup page keeps `D` from the
+  passkey until the user opens the vault from its last step ([UNL-1]), at most the idle time without use, and passes it
+  once to the vault page through extension messaging as in AR-P22. Malware that reads the browser's memory during that
+  time gets `D`, and with the extension's storage `R` too; without this it got the device's keys and the kit code, which
+  that page holds anyway, and could wait for the first unlock. Strict mode never keeps `D`.
 - **AR-P36: In Firefox the passkey belongs to a domain name.** Firefox does not let an extension use its own origin as
   the passkey's relying party, so it is `passkey.rootpass.56k.guru` ([DEV-7]). Whoever could serve a page there (the
   owner of the domain's DNS, or a thief of it) and any other extension with access to all sites can ask for the

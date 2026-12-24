@@ -98,6 +98,11 @@ export function launch() {
     const { executionContextId } = await send('Page.createIsolatedWorld', { frameId: frame.id }, session);
     return (await send('Runtime.evaluate', { expression, contextId: executionContextId, returnByValue: true }, session)).result.value;
   };
+  /** Attach to the open page whose address contains `part`, or undefined. */
+  const find = async (part) => {
+    const t = (await send('Target.getTargets')).targetInfos.find((x) => x.type === 'page' && x.url.includes(part));
+    return t && (await send('Target.attachToTarget', { targetId: t.targetId, flatten: true })).sessionId;
+  };
   const closePage = async (s) => send('Target.closeTarget', { targetId: (await send('Target.getTargetInfo', {}, s)).targetInfo.targetId });
   const close = async () => {
     const exited = new Promise((r) => chrome.once('exit', r));
@@ -112,6 +117,6 @@ export function launch() {
   };
   return {
     send, evaluate, page, waitFor, authenticator, close, loadExtension, navigate, front, downloadTo, setFile, background, clipboard, frames,
-    runIn, closePage, lockScreen,
+    runIn, closePage, lockScreen, find,
   };
 }

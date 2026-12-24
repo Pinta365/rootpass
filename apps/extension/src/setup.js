@@ -12,6 +12,7 @@ import { S1_ERRORS, kitSheet } from './s1.js';
 import { canonicalString } from './vendor/rootcard/src/index.js';
 import { recover, recoveredText } from './recover.js';
 import { qrMatrix, qrSvg } from './qr.js';
+import { halfHolder } from './handoff.js';
 
 const $ = (id) => document.getElementById(id);
 const status = (t) => {
@@ -89,8 +90,12 @@ function finished(message, { local = false, sync = false } = {}) {
   $('done').hidden = false;
   status(message);
 }
-// The click opens the vault and starts its unlock, so that the user is asked for the passkey and nothing else.
-$('open-vault').addEventListener('click', () => openVault({ unlock: true }).then(() => window.close()));
+// The device half from this setup, for the vault that opens next ([UNL-1]): the passkey was used moments ago.
+const half = halfHolder();
+for (const e of ['click', 'input']) document.addEventListener(e, half.touch);
+const keepHalf = half.hold;
+// The click opens the vault and starts its unlock. Without a half (strict mode, a lock or a long pause) it asks for the passkey.
+$('open-vault').addEventListener('click', () => half.offer(() => openVault({ unlock: true, setup: true })).then(() => window.close()));
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -313,7 +318,7 @@ async function setUpWithPassword(core, form, f) {
     form.master.value = '';
     form.confirm.value = '';
     status('Creating this device\'s passkey…');
-    const { device, meta } = await setUpDevice({ account, r, label, strict: f.get('strict'), onConfirm: confirmPasskey });
+    const { device, meta } = await setUpDevice({ account, r, label, strict: f.get('strict'), onConfirm: confirmPasskey, keepHalf });
     await db.put('meta', 'identity', { account });
     await db.put('meta', 'rootcard', { at: now() }); // when the master password was last typed ([UNL-3])
 
@@ -385,6 +390,7 @@ async function setUpWithPassword(core, form, f) {
       text: kitSheet(kit, account), check: false, sync,
     });
   } catch (e) {
+    half.drop();
     const code = e.code ?? e.message;
     $('prf-link').hidden = code !== 'prf_unsupported';
     status(code === 'prf_unsupported' ? PRF_HELP : code === 'passkey_host' ? HOST_HELP : `Setup failed: ${S1_ERRORS[code] ?? (code === 'not_found' ? 'The server does not know that account id.' : code)}`);
@@ -427,7 +433,7 @@ $('signin').addEventListener('submit', async (ev) => {
       r = core.seedFromValue(JSON.stringify(value)); // [RC-1]
     }
     status('Creating this device\'s passkey…');
-    const { device, meta } = await setUpDevice({ account: session.account, r, label: f.get('label'), strict: f.get('strict'), onConfirm: confirmPasskey });
+    const { device, meta } = await setUpDevice({ account: session.account, r, label: f.get('label'), strict: f.get('strict'), onConfirm: confirmPasskey, keepHalf });
     await db.put('meta', 'identity', { account: session.account, handle: f.get('handle'), home: session.home });
     // [RC-6]: the rootcard log and instance this device was confirmed in, with the password just entered.
     await db.put('meta', 'rootcard', { events: session.log(), instance: session.instance(), at: now() });
@@ -488,6 +494,7 @@ $('signin').addEventListener('submit', async (ev) => {
     const kit = core.kitGenerate(random);
     showKit(core, { account: session.account, kit, kitBox: core.kitBox(kit, r, session.account), device, label: meta.label, check: true, sync });
   } catch (e) {
+    half.drop();
     $('prf-link').hidden = e.message !== 'prf_unsupported';
     status(e.message === 'prf_unsupported' ? PRF_HELP : e.message === 'passkey_host' ? HOST_HELP : `Setup failed: ${S1_ERRORS[e.code] ?? (e.message || e.code)}`);
   } finally {

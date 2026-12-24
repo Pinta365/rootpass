@@ -31,6 +31,7 @@ Legend: ✓ done · `#n` missing, tracked in that issue · n/a not relevant, wit
 | Recover with the kit, from the server or from an export file | [UNL-4], [EXP-1] | ✓ | ✓ |
 | Everyday unlock with the device's own authenticator | [UNL-1], [DEV-4] | ✓ passkey (WebAuthn PRF); in Firefox on Linux a security key only | ✓ biometrics or screen lock (Keystore) |
 | Opening the client asks for the device's authenticator at once, without a further tap on Unlock | [UNL-1] | ✓ when the popup or setup opened the vault | ✓ |
+| The first unlock after setup does not ask for the device's authenticator again (except in strict mode) | [UNL-1] | ✓ | [#187](https://github.com/rootcard/rootpass/issues/187) |
 | Strict mode: rootcard password at every unlock | [UNL-2] | ✓ | ✓ |
 | rootcard password asked again when due (30 days, or a new rootcard instance) | [UNL-3], [RC-6] | ✓ | ✓ |
 | Write the rootpass key back to a new rootcard instance, after a warning | [RC-3], [RC-5] | ✓ | ✓ |
