@@ -3,7 +3,7 @@
 The texts, answers and images for the Chrome Web Store, Firefox Add-ons and Google Play, kept here so that they say the same as
 each other and as the [privacy policy](https://rootpass.56k.guru/privacy/). The owner enters them in each store's
 console; nothing here is sent anywhere by itself. A change to what a client sends, stores or asks permission for changes
-this file in the same commit. Checked against version 0.7.0 and the stores' rules on 2026-12-23.
+this file in the same commit. Checked against version 0.8.0 on 2026-12-24, and the stores' rules on 2026-12-23.
 
 Both descriptions say that rootpass is not externally reviewed and recommend a separate backup, as the clients do
 (DECISIONS.md, [#131](https://github.com/rootcard/rootpass/issues/131)).
@@ -96,10 +96,10 @@ anything but the single purpose, and none is used to decide creditworthiness or 
 
 ```text
 No account or test login is needed.
-1. Use a browser with a passkey provider that supports PRF (Windows Hello, or a security key). The popup's link "Check passkey support (PRF)" tests this.
-2. Open Rootpass from the toolbar and choose Set up. Leave the first choices as they are: a new Rootpass, a master password, only on this device.
-3. Type any master password of at least 12 characters twice, and confirm with the passkey.
-4. Confirm that you saved the emergency kit, open the vault and unlock it with the passkey.
+1. Use a browser with a passkey provider that supports PRF (Windows Hello, or a security key). Setup says so if the passkey lacks it.
+2. Open Rootpass from the toolbar and choose Set up. Leave the first choices as they are: a new Rootpass, a master password, sync off.
+3. Type any master password of at least 12 characters twice, choose Create Rootpass and confirm with the passkey.
+4. Confirm that you saved the emergency kit and choose Open Rootpass. The vault opens.
 5. Choose New, add a login with the address of any sign-in page, and save.
 6. Open that page, open Rootpass from the toolbar and pick the login: the fields are filled.
 Sync is optional and needs a server of the user's own; it is not needed to review the extension.
@@ -157,10 +157,10 @@ HOST PERMISSION: https://passkey.rootpass.56k.guru/* is used only as the WebAuth
 
 DATA: nothing is sent until the user turns on sync to a server they choose, signs in with a rootcard identity or starts the breach check. Each asks for Firefox's data consent first. Vault data is end-to-end encrypted.
 
-TEST: no account is needed. You need an authenticator with PRF (hmac-secret), such as Windows Hello, iCloud Keychain on macOS 15 or a security key with a PIN; the popup's link "Check passkey support (PRF)" tests it. Without one, set security.webauth.webauthn_enable_softtoken to true in about:config of a test profile.
+TEST: no account is needed. You need an authenticator with PRF (hmac-secret), such as Windows Hello, iCloud Keychain on macOS 15 or a security key with a PIN; setup says so if yours lacks it. Without one, set security.webauth.webauthn_enable_softtoken to true in about:config of a test profile.
 1. Open Rootpass from the toolbar and choose Set up. Leave the first choices as they are.
-2. Type any master password of at least 12 characters twice and confirm with the passkey.
-3. Confirm that you saved the emergency kit, open the vault and unlock it.
+2. Type any master password of at least 12 characters twice, choose Create Rootpass and confirm with the passkey.
+3. Confirm that you saved the emergency kit and choose Open Rootpass. The vault opens.
 4. Choose New, add a login with the address of any sign-in page, and save.
 5. Open that page, open Rootpass from the toolbar and pick the login: the fields are filled.
 ```
@@ -239,7 +239,7 @@ identifies neither the user nor the password. Rootpass sends no list of installe
 
 ```text
 There is no account and no user name. The app is locked with a master password that you make yourself in step 2, and it stays on the phone. The phone needs a screen lock (PIN, pattern or fingerprint).
-1. Leave the first choices as they are: start a new Rootpass, master password, only on this phone.
+1. Leave the first choices as they are: start a new Rootpass, master password, sync off.
 2. Type a master password of at least 12 characters twice, for example "play review passphrase", tap Create Rootpass and confirm with the screen lock.
 3. Tap "I wrote it down" under the emergency kit, then Open Rootpass, and unlock with the screen lock.
 4. Tap New, choose Login and save one with the address of any sign-in page.
