@@ -972,17 +972,28 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   left exact, since a changed one no longer signs in. rootpass's own import ([EXP-4]) reads both back and takes that
   `'` off again.
 - **[EXP-4]** **Import** reads the unencrypted export of another password manager and creates new items: Bitwarden
-  (JSON and CSV), Proton Pass (the JSON `data.json` of its export, and CSV), KeePassXC and KeePass 2 (CSV), Chrome and
-  Edge (CSV) and Firefox (CSV). The format is recognised from the file: JSON by its top-level members (`vaults` for
-  Proton Pass, `items` for Bitwarden), CSV by the names in its header row. A file over [LIM-1]'s import limits, or that
-  would give more items than a store holds, → `too_large`; an encrypted or password-protected export, another format or
-  a malformed file → `bad_import`. The parser is pure, in the core, and fuzzed. KeePass's own KDBX files are not read:
+  (JSON and CSV), Proton Pass (the JSON `data.json` of its export, and CSV), 1Password 8 (its 1PUX export, a ZIP
+  archive whose `export.data` is read, or that file on its own, and CSV), Apple Passwords and Safari (CSV), KeePassXC
+  and KeePass 2 (CSV), Chrome and Edge (CSV) and Firefox (CSV). The format is recognised from the file: a ZIP archive
+  by its first bytes, JSON by its top-level members (`vaults` for Proton Pass, `items` for Bitwarden, `accounts` for
+  1Password), CSV by the names in its header row. Of a ZIP archive only `export.data` is read, stored or deflated; an
+  archive without it, encrypted, ZIP64, spanning disks or whose entry does not inflate to its stated size →
+  `bad_import`. A file over [LIM-1]'s import limits (an archive as a whole, and the entry it holds by its stated size),
+  or that would give more items than a store holds, → `too_large`; the client then says that `export.data` can be taken
+  out of a 1PUX archive and picked on its own. An encrypted or password-protected export, another format or a malformed
+  file → `bad_import`. The parser is pure, in the core, and fuzzed. KeePass's own KDBX files are not read:
   opening them needs AES-KDF or Argon2 and ChaCha20 or AES-CBC, which are not rootcard primitives (rootcard [CRY-1]); the
   user exports CSV from KeePass instead. There is no password-protected export format (§17 question 6); `rootpass/export/v1`
   stays reserved and unused.
 - **[EXP-5]** **Mapping.** Each entry becomes one item (docs/ITEMS.md) with the type that matches it (login, note, card,
-  identity; a Bitwarden or Proton Pass SSH key becomes `ssh_key`). The title is trimmed and cut at 256 UTF-16 code units; an empty title
-  becomes the host of the first address, or `Untitled`. Addresses that are `http` or `https` URLs without user info
+  identity; a Bitwarden, Proton Pass or 1Password SSH key becomes `ssh_key`). 1Password's categories without a type
+  of their own (bank account, passport, server, software licence, document and the like, and any it adds later) become
+  notes whose fields are all custom fields; a document's file, and any attached file, is not imported (attachments,
+  #33) and a custom field names it; of a field value of a kind the importer does not know, every text and whole number,
+  nested ones too, is kept as a secret custom field (named `<name> (<path>)` when there are several); two fields of
+  one item with the same name are named `<section>: <name>`; an archived item is kept with a custom field that says
+  so; its password history is not kept. Passkeys are not imported from any format, and the client says so. The title
+  is trimmed and cut at 256 UTF-16 code units; an empty title becomes the host of the first address, or `Untitled`. Addresses that are `http` or `https` URLs without user info
   become `urls` with `match: "origin"` (scheme and host lowercased; a bare host name such as `example.com` gets
   `https://`); any other address is kept as a custom field. A TOTP value that is an `otpauth://` URI becomes `totp`;
   any other is kept as a secret custom field. A value that does not fit its field's form ([FLD-2]: card number, expiry,

@@ -130,7 +130,7 @@ Legend: ✓ done · `#n` missing, tracked in that issue · n/a not relevant, wit
 |---|---|---|---|
 | Encrypted export file, and how long since the last backup | [EXP-1] | ✓ | ✓ |
 | Restore items from a rootpass export file | [EXP-6] | ✓ | ✓ |
-| Import from Bitwarden, Proton Pass, KeePassXC, KeePass, Chrome, Edge, Firefox | §12 | ✓ | ✓ |
+| Import from Bitwarden, Proton Pass, 1Password, Apple Passwords and Safari, KeePassXC, KeePass, Chrome, Edge, Firefox | §12 | ✓ | ✓ |
 | Unencrypted export (Bitwarden JSON or CSV), after the rootcard password and a warning | [EXP-3] | ✓ | ✓ |
 | New emergency kit (every store gets a new key) | [KIT-4], [CLI-15] | ✓ | ✓ |
 | New store key for the selected store | §10, [CLI-15] | ✓ | ✓ |

@@ -485,3 +485,397 @@ fn mutations() {
         }
     }
 }
+
+// ---- 1Password ----
+
+/// A 1PUX `export.data` written for these tests from the format's documented shape: one login with a username, a
+/// password, two addresses, a TOTP seed and a section field; a card; an identity; an SSH key; a bank account (kept as
+/// a note); a document (left out); an archived password item.
+const ONEPASSWORD: &str = r#"{"accounts":[{"attrs":{"accountName":"A","name":"A","avatar":"","email":"a@example.test",
+"uuid":"ACCOUNT","domain":"https://my.1password.com/"},"vaults":[{"attrs":{"uuid":"v1","desc":"","avatar":"",
+"name":"Personal","type":"P"},"items":[
+{"uuid":"i1","favIndex":1,"createdAt":1600000000,"updatedAt":1650000000,"state":"active","categoryUuid":"001",
+ "details":{"loginFields":[
+   {"value":"alice@example.test","id":"","name":"email","fieldType":"E","designation":"username"},
+   {"value":"hunter2","id":"","name":"password","fieldType":"P","designation":"password"},
+   {"value":"","id":"terms","name":"terms","fieldType":"C"},
+   {"value":"1234","id":"pin","name":"pin","fieldType":"P"},
+   {"value":"s3cond","id":"","name":"pw2","fieldType":"T","designation":"password"}],
+  "notesPlain":"a note",
+  "sections":[{"title":"Extra","name":"s1","fields":[
+   {"title":"one-time password","id":"TOTP_x","value":{"totp":"otpauth://totp/A?secret=JBSWY3DPEHPK3PXP"},"guarded":false,
+    "multiline":false,"dontGenerate":false,"inputTraits":{"keyboard":"default","correction":"default","capitalization":"default"}},
+   {"title":"recovery","id":"r","value":{"concealed":"r3c0v3ry"},"guarded":true},
+   {"title":"member since","id":"m","value":{"date":347198460},"guarded":false},
+   {"title":"","id":"sso","value":{"ssoLogin":{"provider":"github","item":{"itemUuid":"x","vaultUuid":"y"}}}},
+   {"title":"scan","id":"f","value":{"file":{"fileName":"scan.pdf","documentId":"d1","decryptedSize":10}}},
+   {"title":"empty date","id":"e","value":{"date":null}},
+   {"title":"pet","id":"pet","value":{"aKindNotKnownYet":"rex"}},
+   {"title":"pin code","id":"pc","value":{"pinNumber":1234}},
+   {"title":"wallet","id":"w","value":{"newKind":{"secret":"abc","label":"main","n":[7,true]}}}]}],
+  "passwordHistory":[{"value":"old","time":1640000000}]},
+ "overview":{"subtitle":"alice","title":"Example","url":"https://example.com",
+  "urls":[{"label":"website","url":"https://example.com/login"},{"label":"","url":"login.example.org"}],
+  "ps":54,"pbe":0.0,"pgrng":false,"tags":["work","mail"]}},
+{"uuid":"i2","favIndex":0,"createdAt":1600000000,"updatedAt":1600000000,"state":"active","categoryUuid":"002",
+ "details":{"sections":[{"title":"","fields":[
+   {"title":"cardholder name","id":"cardholder","value":{"string":"Alice A"}},
+   {"title":"type","id":"type","value":{"creditCardType":"visa"}},
+   {"title":"number","id":"ccnum","value":{"creditCardNumber":"4111 1111 1111 1111"}},
+   {"title":"verification number","id":"cvv","value":{"concealed":"123"}},
+   {"title":"expiry date","id":"expiry","value":{"monthYear":209912}},
+   {"title":"valid from","id":"validFrom","value":{"monthYear":202001}}]},
+  {"title":"Additional Details","fields":[{"title":"PIN","id":"pin","value":{"concealed":"9876"}}]}]},
+ "overview":{"subtitle":"4111 ****","title":"Visa"}},
+{"uuid":"i3","favIndex":0,"createdAt":1600000000,"updatedAt":1600000000,"state":"active","categoryUuid":"004",
+ "details":{"sections":[{"title":"Identification","fields":[
+   {"title":"first name","id":"firstname","value":{"string":"Alice"}},
+   {"title":"initial","id":"initial","value":{"string":"B"}},
+   {"title":"last name","id":"lastname","value":{"string":"Example"}},
+   {"title":"birth date","id":"birthdate","value":{"date":347198460}},
+   {"title":"company","id":"company","value":{"string":"Acme"}}]},
+  {"title":"Address","fields":[
+   {"title":"address","id":"address","value":{"address":{"street":"1 Main St","city":"Town","country":"se","zip":"12345","state":""}}},
+   {"title":"default phone","id":"defphone","value":{"phone":"+46 1"}},
+   {"title":"email","id":"email","value":{"email":{"email_address":"alice@example.test","provider":null}}}]}]},
+ "overview":{"title":"Me"}},
+{"uuid":"i4","favIndex":0,"createdAt":1600000000,"updatedAt":1600000000,"state":"active","categoryUuid":"114",
+ "details":{"sections":[{"title":"SSH Key Section","fields":[{"title":"private key","id":"private_key","value":{"sshKey":{
+   "privateKey":"-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n","metadata":{
+   "privateKey":"-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n","publicKey":"ssh-ed25519 AAAAC3 x",
+   "fingerprint":"SHA256:abc","keyType":"ed25519"}}},"guarded":true}]}]},
+ "overview":{"title":"Key"}},
+{"uuid":"i5","favIndex":0,"createdAt":1600000000,"updatedAt":1600000000,"state":"active","categoryUuid":"101",
+ "details":{"sections":[{"title":"","fields":[
+   {"title":"bank name","id":"bankName","value":{"string":"Bank"}},
+   {"title":"account number","id":"accountNo","value":{"string":"123"}},
+   {"title":"PIN","id":"telephonePin","value":{"concealed":"0000"}}]}]},
+ "overview":{"title":"Bank"}},
+{"uuid":"i6","favIndex":0,"createdAt":1600000000,"updatedAt":1600000000,"state":"active","categoryUuid":"006",
+ "details":{"documentAttributes":{"fileName":"a.pdf","documentId":"d","decryptedSize":3},"notesPlain":"doc note",
+  "sections":[{"title":"","fields":[{"title":"code","id":"code","value":{"concealed":"c0de"}}]}]},
+ "overview":{"title":"Doc"}},
+{"uuid":"i7","favIndex":0,"createdAt":1600000000,"updatedAt":1600000000,"state":"archived","categoryUuid":"005",
+ "details":{"password":"generated"},"overview":{"title":"Old password"}},
+{"uuid":"i8","favIndex":0,"createdAt":1600000000,"updatedAt":1600000000,"state":"active","categoryUuid":"999",
+ "details":{"sections":[{"title":"","fields":[
+   {"title":"recovery phrase","id":"seed","value":{"concealed":"abandon ability"}}]}]},
+ "overview":{"title":"Wallet"}},
+{"uuid":"i9","favIndex":0,"createdAt":1600000000,"updatedAt":1600000000,"state":"active","categoryUuid":"111",
+ "details":{"sections":[
+  {"title":"Incoming","fields":[{"title":"server","id":"in_server","value":{"string":"imap.example"}},
+   {"title":"password","id":"in_pw","value":{"concealed":"in-pw"}}]},
+  {"title":"Outgoing","fields":[{"title":"password","id":"out_pw","value":{"concealed":"out-pw"}}]}]},
+ "overview":{"title":"Mail"}}
+]}]}]}"#;
+
+fn by_title<'a>(i: &'a Imported, t: &str) -> &'a Value {
+    i.items.iter().find(|v| f(v, "title") == t).unwrap()
+}
+
+#[test]
+fn onepassword_pux_json() {
+    let i = run(ONEPASSWORD);
+    assert_eq!(i.format, Format::OnePasswordPux);
+    assert_eq!(i.items.len(), 9);
+    assert_eq!(i.skipped, 0);
+    let a = by_title(&i, "Example");
+    assert_eq!(top(a, "type"), Some(&Value::from("login")));
+    assert_eq!(f(a, "username"), "alice@example.test");
+    assert_eq!(f(a, "password"), "hunter2");
+    assert_eq!(f(a, "note"), "a note");
+    assert_eq!(f(a, "totp"), "otpauth://totp/A?secret=JBSWY3DPEHPK3PXP");
+    assert_eq!(urls(a), ["https://example.com/login", "https://login.example.org/"]);
+    assert_eq!(top(a, "created"), Some(&Value::Int(1_600_000_000)));
+    assert_eq!(top(a, "modified"), Some(&Value::Int(1_650_000_000)));
+    let c = custom(a);
+    assert!(c.contains(&("Folder".into(), "Personal".into(), false)));
+    assert!(c.contains(&("Tags".into(), "work, mail".into(), false)));
+    assert!(c.contains(&("pin".into(), "1234".into(), true)));
+    assert!(c.contains(&("recovery".into(), "r3c0v3ry".into(), true)));
+    assert!(c.contains(&("member since".into(), "1981-01-01".into(), false)));
+    assert!(!c.iter().any(|(n, _, _)| n == "terms"));
+    assert!(c.contains(&("Sign in with".into(), "github".into(), false)));
+    assert!(c.contains(&("Attachment not imported".into(), "scan.pdf".into(), false)));
+    // A second password field stays hidden, whatever its field type.
+    assert!(c.contains(&("pw2".into(), "s3cond".into(), true)));
+    // A kind of value this importer does not know is kept, as a secret.
+    assert!(c.contains(&("pet".into(), "rex".into(), true)));
+    // Numbers and nested values too, each named after its path when there are several.
+    assert!(c.contains(&("pin code".into(), "1234".into(), true)));
+    assert!(c.contains(&("wallet (newKind.secret)".into(), "abc".into(), true)));
+    assert!(c.contains(&("wallet (newKind.label)".into(), "main".into(), true)));
+    assert!(c.contains(&("wallet (newKind.n.0)".into(), "7".into(), true)));
+    assert!(!c.iter().any(|(n, _, _)| n.starts_with("wallet (newKind.n.1")));
+    assert!(!c.iter().any(|(n, _, _)| n == "empty date"));
+
+    let card = by_title(&i, "Visa");
+    assert_eq!(top(card, "type"), Some(&Value::from("card")));
+    assert_eq!(f(card, "holder"), "Alice A");
+    assert_eq!(f(card, "number"), "4111111111111111");
+    assert_eq!(f(card, "cvc"), "123");
+    assert_eq!(f(card, "expiry"), "12/99");
+    assert_eq!(f(card, "pin"), "9876");
+    let c = custom(card);
+    assert!(c.contains(&("type".into(), "visa".into(), false)));
+    assert!(c.contains(&("valid from".into(), "01/2020".into(), false)));
+
+    let me = by_title(&i, "Me");
+    assert_eq!(top(me, "type"), Some(&Value::from("identity")));
+    assert_eq!(f(me, "name"), "Alice B Example");
+    assert_eq!(f(me, "birthdate"), "1981-01-01");
+    assert_eq!(f(me, "address"), "1 Main St\n12345 Town\nse");
+    assert_eq!(f(me, "phone"), "+46 1");
+    assert_eq!(f(me, "email"), "alice@example.test");
+    assert!(custom(me).contains(&("company".into(), "Acme".into(), false)));
+
+    let key = by_title(&i, "Key");
+    assert_eq!(top(key, "type"), Some(&Value::from("ssh_key")));
+    assert!(f(key, "private_key").starts_with("-----BEGIN PRIVATE KEY-----"));
+    assert_eq!(f(key, "public_key"), "ssh-ed25519 AAAAC3 x");
+    assert_eq!(f(key, "fingerprint"), "SHA256:abc");
+
+    let bank = by_title(&i, "Bank");
+    assert_eq!(top(bank, "type"), Some(&Value::from("note")));
+    let c = custom(bank);
+    assert!(c.contains(&("bank name".into(), "Bank".into(), false)));
+    assert!(c.contains(&("PIN".into(), "0000".into(), true)));
+
+    let old = by_title(&i, "Old password");
+    assert_eq!(f(old, "password"), "generated");
+    assert!(custom(old).contains(&("1Password".into(), "Archived".into(), false)));
+
+    // A document keeps its note and fields, and names the file that was not imported.
+    let doc = by_title(&i, "Doc");
+    assert_eq!(top(doc, "type"), Some(&Value::from("note")));
+    assert_eq!(f(doc, "note"), "doc note");
+    let c = custom(doc);
+    assert!(c.contains(&("Attachment not imported".into(), "a.pdf".into(), false)));
+    assert!(c.contains(&("code".into(), "c0de".into(), true)));
+
+    // Fields of the same name in two sections are told apart by the section's title; a unique one keeps its own.
+    let c = custom(by_title(&i, "Mail"));
+    assert!(c.contains(&("server".into(), "imap.example".into(), false)));
+    assert!(c.contains(&("Incoming: password".into(), "in-pw".into(), true)));
+    assert!(c.contains(&("Outgoing: password".into(), "out-pw".into(), true)));
+
+    // A category this importer does not know is kept as a note, its secrets with it.
+    let wallet = by_title(&i, "Wallet");
+    assert_eq!(top(wallet, "type"), Some(&Value::from("note")));
+    assert!(custom(wallet).contains(&("recovery phrase".into(), "abandon ability".into(), true)));
+    for it in &i.items {
+        crate::item::check_item(it).unwrap();
+    }
+}
+
+#[test]
+fn onepassword_csv() {
+    let i = run("Title,Url,Username,Password,OTPAuth,Favorite,Archived,Tags,Notes\n\
+                 Example,https://example.com,alice,pw,otpauth://totp/x?secret=JBSWY3DPEHPK3PXP,true,false,a,n\n\
+                 Old,https://old.example,bob,pw2,,false,true,,\n\
+                 Comma,\"https://a.example/x?next=b,evil.example/y\",c,pw3,,false,false,,\n");
+    assert_eq!(i.format, Format::OnePasswordCsv);
+    assert_eq!(i.items.len(), 3);
+    let a = &i.items[0];
+    assert_eq!(f(a, "username"), "alice");
+    assert_eq!(f(a, "totp"), "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP");
+    assert_eq!(f(a, "note"), "n");
+    assert_eq!(urls(a), ["https://example.com/"]);
+    assert!(custom(&i.items[1]).contains(&("1Password".into(), "Archived".into(), false)));
+    // A comma inside the address does not make a second autofill address.
+    assert_eq!(urls(&i.items[2]), ["https://a.example/x?next=b,evil.example/y"]);
+}
+
+#[test]
+fn apple_csv() {
+    // Apple Passwords and Safari: the columns 1Password's CSV has but `Favorite` and `Archived`.
+    let i = run("Title,URL,Username,Password,Notes,OTPAuth
+                 Example,https://example.com/,alice,pw,n,otpauth://totp/x?secret=JBSWY3DPEHPK3PXP
+");
+    assert_eq!(i.format, Format::AppleCsv);
+    assert_eq!(i.format.name(), "apple-csv");
+    let a = &i.items[0];
+    assert_eq!(f(a, "username"), "alice");
+    assert_eq!(f(a, "password"), "pw");
+    assert_eq!(f(a, "note"), "n");
+    assert_eq!(f(a, "totp"), "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP");
+    assert_eq!(urls(a), ["https://example.com/"]);
+    // 1Password's CSV needs its own columns too.
+    let i = run("Title,Url,Username,Password,OTPAuth,Favorite,Archived,Tags,Notes
+A,,u,p,,false,false,,
+");
+    assert_eq!(i.format, Format::OnePasswordCsv);
+}
+
+/// A ZIP archive with the given entries, stored (`deflate` false) or deflated.
+fn zip_of(entries: &[(&str, &[u8])], deflate: bool, flags: u16) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for (name, data) in entries {
+        let body = if deflate {
+            miniz_oxide::deflate::compress_to_vec(data, 6)
+        } else {
+            data.to_vec()
+        };
+        let method: u16 = if deflate { 8 } else { 0 };
+        let local = out.len() as u32;
+        let mut h = Vec::new();
+        h.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        h.extend_from_slice(&20u16.to_le_bytes());
+        h.extend_from_slice(&flags.to_le_bytes());
+        h.extend_from_slice(&method.to_le_bytes());
+        h.extend_from_slice(&[0; 8]); // time, date, crc
+        h.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        h.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        h.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        h.extend_from_slice(&0u16.to_le_bytes());
+        h.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(&h);
+        out.extend_from_slice(&body);
+        central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        central.extend_from_slice(&[20, 0, 20, 0]);
+        central.extend_from_slice(&flags.to_le_bytes());
+        central.extend_from_slice(&method.to_le_bytes());
+        central.extend_from_slice(&[0; 8]);
+        central.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        central.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        central.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        central.extend_from_slice(&[0; 12]); // extra, comment, disk, internal and external attributes
+        central.extend_from_slice(&local.to_le_bytes());
+        central.extend_from_slice(name.as_bytes());
+    }
+    let at = out.len() as u32;
+    out.extend_from_slice(&central);
+    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+    out.extend_from_slice(&[0; 4]);
+    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(central.len() as u32).to_le_bytes());
+    out.extend_from_slice(&at.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
+}
+
+#[test]
+fn onepassword_pux_zip() {
+    let attrs: &[u8] = br#"{"version":3,"description":"1Password Unencrypted Export","createdAt":1700000000}"#;
+    for deflate in [false, true] {
+        let z = zip_of(
+            &[
+                ("export.attributes", attrs),
+                ("files/d___a.pdf", b"%PDF"),
+                ("export.data", ONEPASSWORD.as_bytes()),
+            ],
+            deflate,
+            0,
+        );
+        let i = parse(&z, NOW).unwrap();
+        assert_eq!(i.format, Format::OnePasswordPux);
+        assert_eq!(i.items.len(), 9);
+    }
+}
+
+#[test]
+fn onepassword_rejects() {
+    let code_of = |b: &[u8]| match parse(b, NOW) {
+        Ok(_) => "ok",
+        Err(e) => e.code(),
+    };
+    let data = ONEPASSWORD.as_bytes();
+    // No export.data in the archive.
+    assert_eq!(code_of(&zip_of(&[("other", data)], true, 0)), "bad_import");
+    // An encrypted entry.
+    assert_eq!(code_of(&zip_of(&[("export.data", data)], false, 1)), "bad_import");
+    // Truncated archives, and a size that does not match.
+    let z = zip_of(&[("export.data", data)], true, 0);
+    for cut in [4, 30, z.len() / 2, z.len() - 1] {
+        assert_eq!(code_of(&z[..cut]), "bad_import");
+    }
+    let mut wrong = z.clone();
+    let central = wrong.len() - 22 - 46 - "export.data".len();
+    wrong[central + 24] ^= 1;
+    assert_eq!(code_of(&wrong), "bad_import");
+    // An entry that would inflate past the import limit is too large, as the same file unpacked would be.
+    let mut big = z.clone();
+    big[central + 24..central + 28].copy_from_slice(&((IMPORT_LIMIT + 1) as u32).to_le_bytes());
+    assert_eq!(code_of(&big), "too_large");
+    // A stated size beyond what the data can inflate to (deflate, at most 1032 to 1) is refused before it is allocated.
+    let csize = u32::from_le_bytes(z[central + 20..central + 24].try_into().unwrap());
+    let mut bomb = z.clone();
+    bomb[central + 24..central + 28].copy_from_slice(&(csize * 1032 + 1).to_le_bytes());
+    assert_eq!(code_of(&bomb), "bad_import");
+    let mut stored = zip_of(&[("export.data", data)], false, 0);
+    let at = stored.len() - 22 - 46 - "export.data".len();
+    stored[at + 24..at + 28].copy_from_slice(&(data.len() as u32 + 1).to_le_bytes());
+    assert_eq!(code_of(&stored), "bad_import");
+    // Offsets and lengths near the top of the range must not overflow (usize is 32 bits in WebAssembly).
+    for (field, value) in [(42, u32::MAX - 8), (20, u32::MAX - 1), (42, u32::MAX)] {
+        let mut far = z.clone();
+        far[central + field..central + field + 4].copy_from_slice(&value.to_le_bytes());
+        assert_eq!(code_of(&far), "bad_import");
+    }
+    // ZIP64 markers.
+    let mut z64 = z.clone();
+    let n = z64.len();
+    z64[n - 6..n - 2].copy_from_slice(&[0xFF; 4]);
+    assert_eq!(code_of(&z64), "bad_import");
+    // export.data that is not 1PUX.
+    assert_eq!(
+        code_of(&zip_of(&[("export.data", br#"{"x":1}"#)], false, 0)),
+        "bad_import"
+    );
+    assert_eq!(code(r#"{"accounts":"x"}"#), "bad_import");
+    assert_eq!(code(r#"{"accounts":[1]}"#), "bad_import");
+    assert_eq!(code(r#"{"accounts":[{"vaults":[1]}]}"#), "bad_import");
+}
+
+#[test]
+fn onepassword_mutations() {
+    let z = zip_of(&[("export.data", ONEPASSWORD.as_bytes())], true, 0);
+    let mut x: u64 = 0x2545_f491_4f6c_dd1d;
+    let mut next = || {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x
+    };
+    for sample in [ONEPASSWORD.as_bytes().to_vec(), z] {
+        for cut in (0..sample.len()).step_by(7) {
+            if let Ok(i) = parse(&sample[..cut], NOW) {
+                i.items.iter().for_each(|it| crate::item::check_item(it).unwrap());
+            }
+        }
+        for _ in 0..3000 {
+            let mut m = sample.clone();
+            for _ in 0..1 + next() % 4 {
+                let at = (next() as usize) % m.len();
+                m[at] = (next() & 0xff) as u8;
+            }
+            if let Ok(i) = parse(&m, NOW) {
+                i.items.iter().for_each(|it| crate::item::check_item(it).unwrap());
+            }
+        }
+    }
+}
+
+#[test]
+fn onepassword_many_fields() {
+    // One item with many fields of different names: the check for names used twice must not take quadratic time
+    // (T-P19). 40 000 fields took seconds with lists; with sets it is immediate.
+    let fields: Vec<String> = (0..40_000)
+        .map(|n| format!(r#"{{"title":"f{n}","id":"f{n}","value":{{"string":"v"}}}}"#))
+        .collect();
+    let json = format!(
+        r#"{{"accounts":[{{"vaults":[{{"attrs":{{"name":"V"}},"items":[{{"categoryUuid":"003","state":"active",
+        "overview":{{"title":"Many"}},"details":{{"sections":[{{"title":"S","fields":[{}]}}]}}}}]}}]}}]}}"#,
+        fields.join(",")
+    );
+    let started = std::time::Instant::now();
+    let r = parse(json.as_bytes(), NOW);
+    assert_eq!(r.map(|i| i.items.len()).ok(), Some(1));
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(20),
+        "{:?}",
+        started.elapsed()
+    );
+}

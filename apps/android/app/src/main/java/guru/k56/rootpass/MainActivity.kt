@@ -1267,6 +1267,7 @@ private fun TotpLive(uri: String) {
 private val IMPORT_FORMATS = mapOf(
     "bitwarden-json" to "Bitwarden", "bitwarden-csv" to "Bitwarden", "proton-json" to "Proton Pass", "proton-csv" to "Proton Pass",
     "keepassxc-csv" to "KeePassXC", "keepass2-csv" to "KeePass", "chrome-csv" to "Chrome or Edge", "firefox-csv" to "Firefox",
+    "1password-1pux" to "1Password", "1password-csv" to "1Password", "apple-csv" to "Apple Passwords",
 )
 
 /** [BRE-1]–[BRE-3]: the breach check, started here only, with what leaves the phone said next to it. */
@@ -1388,7 +1389,7 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
             } catch (e: Exception) {
                 error = "Import failed: " + when (e.code()) {
                     "bad_import" -> "This is not an export Rootpass can read, or it is encrypted. Export again without a password."
-                    "too_large" -> "The file is too large, or has more items than a store holds."
+                    "too_large" -> "The file is too large, or has more items than a store holds. For a 1Password .1pux file, unzip it and pick the export.data inside."
                     else -> friendly(e)
                 }
             }
@@ -1881,7 +1882,7 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
                         OutlinedButton(onClick = { exportPlan = null }) { Text(if (own.go != null) "Cancel" else "OK") }
                     }
                 } else if (plan == null) {
-                    Text("Bring in logins and more from Bitwarden, Proton Pass, KeePassXC, KeePass, Chrome, Edge or Firefox (their unencrypted export), or restore items from a Rootpass export file.")
+                    Text("Bring in logins and more from Bitwarden, Proton Pass, 1Password, Apple Passwords, KeePassXC, KeePass, Chrome, Edge or Firefox (their unencrypted export), or restore items from a Rootpass export file. Passkeys are not imported.")
                     OutlinedButton(onClick = { pickImport.launch(arrayOf("*/*")) }) { Text("Choose export file") }
                 } else {
                     val name = IMPORT_FORMATS[plan.format] ?: plan.format
