@@ -85,27 +85,25 @@ fn text(v: &Map) -> Option<(String, bool)> {
     None
 }
 
-/// Every text and whole number in a value of a kind this importer does not know, nested ones too, each with the path
-/// of member names (or array positions) that leads to it. The JSON parser bounds the nesting.
-fn leaves(v: &Value, path: &str, out: &mut Vec<(String, String)>) {
+/// Calls `f` for every text and whole number in a value of a kind this importer does not know, nested ones too, with
+/// the path of member names (or array positions) that leads to it, cut at the limit of a name. One at a time, not as a
+/// list: a small file may hold very many (T-P19). The JSON parser bounds the nesting.
+fn leaves(v: &Value, path: &str, f: &mut dyn FnMut(&str, &str)) {
     let join = |k: &str| {
-        if path.is_empty() {
-            k.to_string()
-        } else {
-            format!("{path}.{k}")
-        }
+        let k = cut(k, NAME_MAX);
+        cut(&format!("{path}.{k}"), NAME_MAX).to_string()
     };
     match v {
-        Value::String(x) => out.push((path.to_string(), x.clone())),
-        Value::Int(n) => out.push((path.to_string(), n.to_string())),
+        Value::String(x) => f(path, x),
+        Value::Int(n) => f(path, &n.to_string()),
         Value::Object(m) => {
             for (k, x) in m.iter() {
-                leaves(x, &join(k), out);
+                leaves(x, &join(k), f);
             }
         }
         Value::Array(a) => {
             for (i, x) in a.iter().enumerate() {
-                leaves(x, &join(&i.to_string()), out);
+                leaves(x, &join(&i.to_string()), f);
             }
         }
         _ => {}
@@ -228,9 +226,9 @@ fn item(it: &Map, vault: &str, out: &mut Out) {
         let l = label(f);
         let section = s(sec, "title").trim();
         let name = if twice.contains(&l) && !section.is_empty() {
-            format!("{section}: {l}")
+            joined_name(section, ": ", l, "")
         } else {
-            l.to_string()
+            cut(l, NAME_MAX).to_string()
         };
         field(&mut d, kind, f, v, &name, &mut name_parts);
     }
@@ -288,18 +286,18 @@ fn field(d: &mut Draft, kind: &str, f: &Map, v: &Map, label: &str, name_parts: &
     let Some((x, secret)) = text(v) else {
         // A kind of value this importer does not know (or a known one in an unknown form): every text and number in
         // it is kept, as a secret since nothing says it is not; with several, each is named after its path.
-        let mut found = Vec::new();
+        let mut found = 0usize;
         for (k, x) in v.iter() {
-            leaves(x, k, &mut found);
+            leaves(x, cut(k, NAME_MAX), &mut |_, _| found += 1);
         }
-        let one = found.len() == 1;
-        for (path, x) in found {
-            let name = if one {
-                label.to_string()
-            } else {
-                format!("{label} ({path})")
-            };
-            d.custom(&name, &x, true);
+        for (k, x) in v.iter() {
+            leaves(x, cut(k, NAME_MAX), &mut |path, x| {
+                if found == 1 {
+                    d.custom(label, x, true);
+                } else {
+                    d.custom(&joined_name(label, " (", path, ")"), x, true);
+                }
+            });
         }
         return;
     };

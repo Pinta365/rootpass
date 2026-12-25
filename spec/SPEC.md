@@ -979,7 +979,7 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   1Password), CSV by the names in its header row. Of a ZIP archive only `export.data` is read, stored or deflated; an
   archive without it, encrypted, ZIP64, spanning disks or whose entry does not inflate to its stated size →
   `bad_import`. A file over [LIM-1]'s import limits (an archive as a whole, and the entry it holds by its stated size),
-  or that would give more items than a store holds, → `too_large`; the client then says that `export.data` can be taken
+  or that would give more items than a store holds or more text in custom fields than [LIM-1] allows, → `too_large`; the client then says that `export.data` can be taken
   out of a 1PUX archive and picked on its own. An encrypted or password-protected export, another format or a malformed
   file → `bad_import`. The parser is pure, in the core, and fuzzed. KeePass's own KDBX files are not read:
   opening them needs AES-KDF or Argon2 and ChaCha20 or AES-CBC, which are not rootcard primitives (rootcard [CRY-1]); the
@@ -999,7 +999,11 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   any other is kept as a secret custom field. A value that does not fit its field's form ([FLD-2]: card number, expiry,
   CVC, PIN, birth date) is kept as a custom field, secret if the field is. Fields the type has no place for, the
   source's folder or vault name (`Folder`) and the source's custom fields become custom fields ([FLD-3]), secret where
-  the source marks them hidden. Favorites are not kept ([FLD-8]). `created` and `modified` come from the source when it has
+  the source marks them hidden. A custom field's name, and the folder or vault name, is cut at 256 UTF-16 code units; of
+  a name made of two parts the first is cut at 128 and the second at what is left, before they are joined. An item with
+  more than 64 custom fields keeps the first 63, and the others become the 64th, `More fields`, with one
+  `<name>: <value>` per line, secret if any of them is; once that text alone is over the item limit ([LIM-1]) the item
+  cannot be stored, and no more is added to it. Favorites are not kept ([FLD-8]). `created` and `modified` come from the source when it has
   them and they are not in the future, else the import time, with `created ≤ modified`. Trashed entries, Proton Pass
   aliases, other types and entries with nothing to keep are left out and counted. Import never changes existing items
   and never deduplicates; the client shows the counts before it adds anything and reminds the user to delete the
@@ -1303,7 +1307,7 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   | Stores per identity | 64 |
   | Enrollment code lifetime | 10 min |
   | Server challenge lifetime | 60 s |
-  | Import file | 64 MiB, and 256 fields in one row of a CSV file → `too_large` |
+  | Import file | 64 MiB, 256 fields in one row of a CSV file, and 64 MiB of text (names and values, UTF-8) in the custom fields of its items together → `too_large` |
   | A request to the server ([SRV-11]) | 8 MiB, a head write 64 MiB → `too_large` |
   | A message between two devices ([PER-2]) | 64 MiB → `too_large` |
   | A store at the server, as one head write ([SRV-28]) | 63 MiB to grow → `too_large` |
