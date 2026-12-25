@@ -43,6 +43,8 @@ pub enum Format {
     OnePasswordPux,
     /// 1Password 8, CSV export.
     OnePasswordCsv,
+    /// Apple Passwords or Safari, CSV export.
+    AppleCsv,
 }
 
 impl Format {
@@ -59,6 +61,7 @@ impl Format {
             Format::FirefoxCsv => "firefox-csv",
             Format::OnePasswordPux => "1password-1pux",
             Format::OnePasswordCsv => "1password-csv",
+            Format::AppleCsv => "apple-csv",
         }
     }
 }
@@ -136,7 +139,8 @@ pub fn parse(bytes: &[u8], now: i64) -> Result<Imported> {
                 Format::KeepassXcCsv => keepassxc_csv(&row, &mut out),
                 Format::Keepass2Csv => keepass2_csv(&row, &mut out),
                 Format::ChromeCsv => chrome_csv(&row, &mut out),
-                Format::OnePasswordCsv => onepassword::csv_row(&row, &mut out),
+                // Apple's columns (`Title, URL, Username, Password, Notes, OTPAuth`) are a subset of 1Password's.
+                Format::OnePasswordCsv | Format::AppleCsv => onepassword::csv_row(&row, &mut out),
                 _ => firefox_csv(&row, &mut out),
             }
             out.limit()?;
@@ -562,8 +566,12 @@ impl Table {
                 Format::KeepassXcCsv
             } else if self.has(&["account", "login name", "password", "web site"]) {
                 Format::Keepass2Csv
-            } else if self.has(&["title", "url", "username", "password", "otpauth"]) {
+            } else if self.has(&[
+                "title", "url", "username", "password", "otpauth", "favorite", "archived",
+            ]) {
                 Format::OnePasswordCsv
+            } else if self.has(&["title", "url", "username", "password", "notes", "otpauth"]) {
+                Format::AppleCsv
             } else if self.has(&["url", "username", "password", "httprealm"]) {
                 Format::FirefoxCsv
             } else if self.has(&["name", "url", "username", "password"]) {

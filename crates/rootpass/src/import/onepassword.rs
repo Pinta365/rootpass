@@ -7,22 +7,20 @@
 
 use super::*;
 
-/// 1Password's item categories (`categoryUuid`) that rootpass has a type for.
-fn kind(category: &str) -> Option<&'static str> {
-    Some(match category {
+/// The item type of a 1Password category (`categoryUuid`).
+fn kind(category: &str) -> &'static str {
+    match category {
         "001" | "005" => "login",
         "002" => "card",
-        "003" => "note",
         "004" => "identity",
         "114" => "ssh_key",
-        // 006 Document: the file is an attachment (#33).
-        "006" => return None,
-        // Bank account, database, driver's licence, outdoor licence, membership, passport, rewards, social security
-        // number, wireless router, server, email account, API credential, medical record, software licence (100–113),
-        // and any category 1Password adds later: notes whose fields are all kept as custom fields, so no secret is
-        // left behind.
+        // Secure note (003); document (006), whose file is not imported (attachments, #33) but whose note and fields
+        // are; bank account, database, driver's licence, outdoor licence, membership, passport, rewards, social
+        // security number, wireless router, server, email account, API credential, medical record, software licence
+        // (100–113); and any category 1Password adds later: notes whose fields are all kept as custom fields, so no
+        // secret is left behind.
         _ => "note",
-    })
+    }
 }
 
 /// `YYYY-MM-DD` of a time in seconds (UTC). 1Password keeps a picked date at about noon UTC (its sample stores
@@ -83,7 +81,8 @@ fn text(v: &Map) -> Option<(String, bool)> {
     if let Some(a) = obj(v, "address") {
         return Some((address(a), false));
     }
-    None
+    // A kind of value this importer does not know: its text is kept, as a secret since nothing says it is not.
+    v.iter().find_map(|(_, x)| x.as_str()).map(|x| (x.to_string(), true))
 }
 
 fn address(a: &Map) -> String {
@@ -119,10 +118,7 @@ fn item(it: &Map, vault: &str, out: &mut Out) {
         return;
     }
     let category = s(it, "categoryUuid");
-    let Some(kind) = kind(category) else {
-        out.skipped += 1;
-        return;
-    };
+    let kind = kind(category);
     let empty = Map::new();
     let overview = obj(it, "overview").unwrap_or(&empty);
     let details = obj(it, "details").unwrap_or(&empty);
@@ -139,6 +135,14 @@ fn item(it: &Map, vault: &str, out: &mut Out) {
     }
     let tags: Vec<&str> = arr(overview, "tags").iter().filter_map(Value::as_str).collect();
     d.custom("Tags", &tags.join(", "), false);
+    if category == "006" {
+        let file = obj(details, "documentAttributes").map_or("", |a| s(a, "fileName"));
+        d.custom(
+            "Attachment not imported",
+            if file.is_empty() { "a document" } else { file },
+            false,
+        );
+    }
 
     if kind == "login" {
         let mut any = false;
@@ -157,8 +161,9 @@ fn item(it: &Map, vault: &str, out: &mut Out) {
                 "username" if !d.fields.get("username").is_some() => d.set("username", v),
                 "password" if !d.fields.get("password").is_some() => d.set("password", v),
                 _ => {
-                    // Other fields of the saved form; an unticked checkbox is empty and so dropped.
-                    let secret = s(f, "fieldType") == "P";
+                    // Other fields of the saved form; an unticked checkbox is empty and so dropped. A second password
+                    // stays secret whatever its field type.
+                    let secret = s(f, "fieldType") == "P" || s(f, "designation") == "password";
                     let name = if s(f, "name").is_empty() {
                         s(f, "id")
                     } else {
@@ -170,12 +175,38 @@ fn item(it: &Map, vault: &str, out: &mut Out) {
         }
     }
 
-    let mut name_parts: Vec<String> = Vec::new();
-    for sec in arr(details, "sections").iter().filter_map(Value::as_object) {
-        for f in arr(sec, "fields").iter().filter_map(Value::as_object) {
-            let Some(v) = obj(f, "value") else { continue };
-            field(&mut d, kind, f, v, &mut name_parts);
+    // A field's name is its title, or its id; when two fields of the item share one (a password each for incoming and
+    // outgoing mail), it is put after its section's title.
+    let sections: Vec<&Map> = arr(details, "sections").iter().filter_map(Value::as_object).collect();
+    let fields = || {
+        sections.iter().flat_map(|sec| {
+            arr(sec, "fields")
+                .iter()
+                .filter_map(Value::as_object)
+                .map(move |f| (*sec, f))
+        })
+    };
+    let mut seen: Vec<&str> = Vec::new();
+    let mut twice: Vec<&str> = Vec::new();
+    for (_, f) in fields() {
+        let l = label(f);
+        if seen.contains(&l) {
+            twice.push(l);
+        } else {
+            seen.push(l);
         }
+    }
+    let mut name_parts: Vec<String> = Vec::new();
+    for (sec, f) in fields() {
+        let Some(v) = obj(f, "value") else { continue };
+        let l = label(f);
+        let section = s(sec, "title").trim();
+        let name = if twice.contains(&l) && !section.is_empty() {
+            format!("{section}: {l}")
+        } else {
+            l.to_string()
+        };
+        field(&mut d, kind, f, v, &name, &mut name_parts);
     }
     if kind == "identity" {
         d.set(
@@ -186,10 +217,18 @@ fn item(it: &Map, vault: &str, out: &mut Out) {
     out.push(d);
 }
 
-/// One field of a section.
-fn field(d: &mut Draft, kind: &str, f: &Map, v: &Map, name_parts: &mut Vec<String>) {
+/// A section field's own name: its title, else its id.
+fn label(f: &Map) -> &str {
+    if s(f, "title").is_empty() {
+        s(f, "id")
+    } else {
+        s(f, "title")
+    }
+}
+
+/// One field of a section, named `label` if it becomes a custom field.
+fn field(d: &mut Draft, kind: &str, f: &Map, v: &Map, label: &str, name_parts: &mut Vec<String>) {
     let id = s(f, "id");
-    let label = if s(f, "title").is_empty() { id } else { s(f, "title") };
     if let Some(k) = obj(v, "sshKey") {
         if kind == "ssh_key" && !d.fields.get("private_key").is_some() {
             d.set("private_key", s(k, "privateKey"));

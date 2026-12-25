@@ -30,7 +30,7 @@ End-to-end encrypted password manager unlocked with a master password or your
 - **Emergency kit.** A printed code, together with rootcard, brings everything back if every device is lost. With a
   master password instead of rootcard, the kit and the master password together open everything: keep them apart.
 - **Features.** Logins, notes, cards, identities, SSH keys and PKI keys with certificates, autofill, one-time codes (TOTP), a password generator, password health (weak, reused and old, and a breach check when you start it), import from
-  Bitwarden, Proton Pass, 1Password, KeePassXC, Chrome and Firefox, encrypted export, and unencrypted export to Bitwarden JSON or CSV.
+  Bitwarden, Proton Pass, 1Password, Apple Passwords, KeePassXC, Chrome and Firefox, encrypted export, and unencrypted export to Bitwarden JSON or CSV.
 
 ## Install a build from CI
 

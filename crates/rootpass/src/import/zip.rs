@@ -2,13 +2,13 @@
 //!
 //! Reads the end of central directory record and the central directory, then the one entry's local header and data,
 //! stored or deflated (APPNOTE 4.4.5 methods 0 and 8). Sizes come from the central directory, so an entry written
-//! with a data descriptor is read as well. ZIP64, encryption and multi-disk archives are refused, sizes are checked
-//! against the import limit before anything is inflated, and the inflated size must be the stated one. The CRC is not
-//! checked: the JSON parser and the item checks that follow refuse what a damaged entry gives. The input is untrusted
-//! and fuzzed with the other parsers.
+//! with a data descriptor is read as well. ZIP64, encryption and multi-disk archives are refused, the stated size is
+//! checked against the import limit (`too_large`) before anything is inflated, and the inflated size must be the stated
+//! one. The CRC is not checked: the JSON parser and the item checks that follow refuse what a damaged entry gives. The
+//! input is untrusted and fuzzed with the other parsers.
 
 use super::{IMPORT_LIMIT, bad};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use zeroize::Zeroizing;
 
 const EOCD: u32 = 0x0605_4b50;
@@ -73,8 +73,12 @@ pub(super) fn entry(b: &[u8], name: &str) -> Result<Zeroizing<Vec<u8>>> {
         if n != name.as_bytes() {
             continue;
         }
-        if flags & 1 != 0 || csize == 0xFFFF_FFFF || usize_ > IMPORT_LIMIT || csize > IMPORT_LIMIT {
-            return Err(bad()); // encrypted, ZIP64 or too large
+        if flags & 1 != 0 || csize == 0xFFFF_FFFF || usize_ == 0xFFFF_FFFF {
+            return Err(bad()); // encrypted or ZIP64
+        }
+        if usize_ > IMPORT_LIMIT {
+            // As for the same file unpacked ([LIM-1]).
+            return Err(Error::Rootcard(rootcard::Error::TooLarge));
         }
         if u32_at(b, local)? != LOCAL {
             return Err(bad());
