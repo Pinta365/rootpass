@@ -20,6 +20,16 @@ pub const CSV_FIELDS_MAX: usize = 256;
 /// Longest title, in UTF-16 code units as the extension counts them (docs/ITEMS.md [FLD-2]).
 const TITLE_MAX: usize = 256;
 
+/// Longest name of a custom field, and longest folder or vault name kept, in UTF-16 code units (docs/ITEMS.md [FLD-3]).
+const NAME_MAX: usize = 256;
+
+/// The most custom fields of one item (docs/ITEMS.md [FLD-3]).
+const CUSTOM_MAX: usize = 64;
+
+/// The most text, in bytes, in the custom fields of all items of one import ([LIM-1]). Only custom fields repeat text
+/// of the file (a vault's or section's name), so this bounds what a small file can grow to (T-P19).
+const CUSTOM_TEXT_MAX: usize = IMPORT_LIMIT;
+
 /// A recognised source format ([EXP-4]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
@@ -99,6 +109,7 @@ pub fn parse(bytes: &[u8], now: i64) -> Result<Imported> {
     let mut out = Out {
         items: Vec::new(),
         skipped: 0,
+        custom_text: 0,
         now: now.max(0),
     };
     let format = if text.trim_start().starts_with('{') {
@@ -158,6 +169,8 @@ pub fn parse(bytes: &[u8], now: i64) -> Result<Imported> {
 struct Out {
     items: Vec<Value>,
     skipped: usize,
+    /// Bytes of text in the custom fields of `items`.
+    custom_text: usize,
     now: i64,
 }
 
@@ -169,6 +182,8 @@ impl Out {
             modified: None,
             fields: Map::new(),
             custom: Vec::new(),
+            more: String::new(),
+            more_secret: false,
             urls: Vec::new(),
             title: String::new(),
             now: self.now,
@@ -176,18 +191,29 @@ impl Out {
     }
 
     fn push(&mut self, d: Draft) {
+        let text = d.custom_text();
         match d.finish() {
-            Some(v) => self.items.push(v),
+            Some(v) => {
+                self.custom_text = self.custom_text.saturating_add(text);
+                self.items.push(v);
+            }
             None => self.skipped += 1,
         }
     }
 
     fn limit(&self) -> Result<()> {
-        if self.items.len() > ITEM_LIMIT {
+        if self.items.len() > ITEM_LIMIT || self.custom_text > CUSTOM_TEXT_MAX {
             return Err(Error::Rootcard(rootcard::Error::TooLarge));
         }
         Ok(())
     }
+}
+
+/// A custom field ([FLD-3]).
+struct Custom {
+    name: String,
+    value: String,
+    secret: bool,
 }
 
 /// An item being built ([EXP-5]).
@@ -197,7 +223,10 @@ struct Draft {
     modified: Option<i64>,
     title: String,
     fields: Map,
-    custom: Vec<Value>,
+    custom: Vec<Custom>,
+    /// The fields that do not fit in `custom`, one `<name>: <value>` per line.
+    more: String,
+    more_secret: bool,
     urls: Vec<Value>,
     now: i64,
 }
@@ -219,17 +248,47 @@ impl Draft {
         }
     }
 
-    /// A custom field ([FLD-3]).
+    /// A custom field ([FLD-3]), its name cut at the limit. Those past the 64th, and the 64th itself, are kept
+    /// together as the text of one field.
     fn custom(&mut self, name: &str, v: &str, secret: bool) {
         if v.trim().is_empty() {
             return;
         }
         let name = if name.trim().is_empty() { "Field" } else { name.trim() };
-        let mut m = Map::new().with("name", name).with("value", v);
-        if secret {
-            m = m.with("secret", true);
+        let name = cut(name, NAME_MAX);
+        if self.more.is_empty() && self.custom.len() < CUSTOM_MAX {
+            self.custom.push(Custom {
+                name: name.into(),
+                value: v.into(),
+                secret,
+            });
+            return;
         }
-        self.custom.push(m.into());
+        if self.more.is_empty()
+            && let Some(last) = self.custom.pop()
+        {
+            self.add_more(&last.name, &last.value, last.secret);
+        }
+        self.add_more(name, v, secret);
+    }
+
+    /// Once the text alone is over the item limit the item cannot be stored ([LIM-1]), so no more is added to it.
+    fn add_more(&mut self, name: &str, v: &str, secret: bool) {
+        if self.more.len() > crate::item::ITEM_LIMIT {
+            return;
+        }
+        if !self.more.is_empty() {
+            self.more.push('\n');
+        }
+        self.more.push_str(name);
+        self.more.push_str(": ");
+        self.more.push_str(v);
+        self.more_secret |= secret;
+    }
+
+    fn custom_text(&self) -> usize {
+        let fields: usize = self.custom.iter().map(|c| c.name.len() + c.value.len()).sum();
+        fields + self.more.len()
     }
 
     /// A field that is kept only if it matches `ok`, else as a custom field.
@@ -294,21 +353,27 @@ impl Draft {
                 .unwrap_or("Untitled")
                 .into();
         }
-        let mut title = String::new();
-        let mut n = 0;
-        for c in self.title.chars() {
-            n += c.len_utf16();
-            if n > TITLE_MAX {
-                break;
-            }
-            title.push(c);
-        }
-        let mut fields = self.fields.with("title", title);
+        let mut fields = self.fields.with("title", cut(&self.title, TITLE_MAX));
         if !self.urls.is_empty() {
             fields.insert("urls", self.urls.into());
         }
+        if !self.more.is_empty() {
+            self.custom.push(Custom {
+                name: "More fields".into(),
+                value: self.more,
+                secret: self.more_secret,
+            });
+        }
         if !self.custom.is_empty() {
-            fields.insert("custom", self.custom.into());
+            let custom: Vec<Value> = self
+                .custom
+                .into_iter()
+                .map(|c| {
+                    let m = Map::new().with("name", c.name).with("value", c.value);
+                    if c.secret { m.with("secret", true) } else { m }.into()
+                })
+                .collect();
+            fields.insert("custom", custom.into());
         }
         let clamp = |t: Option<i64>| t.filter(|t| *t >= 0 && *t <= self.now);
         let modified = clamp(self.modified).or(clamp(self.created)).unwrap_or(self.now);
@@ -323,6 +388,27 @@ impl Draft {
         crate::item::check_item(&v).ok()?;
         Some(v)
     }
+}
+
+/// The start of `s`, at most `max` UTF-16 code units long.
+fn cut(s: &str, max: usize) -> &str {
+    let mut n = 0;
+    for (at, c) in s.char_indices() {
+        n += c.len_utf16();
+        if n > max {
+            return &s[..at];
+        }
+    }
+    s
+}
+
+/// `<a><sep><b><end>` as a custom field's name, each part cut before they are joined so that a long one is never
+/// copied: `a` to half the limit, `b` to what is left.
+fn joined_name(a: &str, sep: &str, b: &str, end: &str) -> String {
+    let a = cut(a, NAME_MAX / 2);
+    let used = a.encode_utf16().count() + sep.len() + end.len();
+    let b = cut(b, NAME_MAX.saturating_sub(used));
+    format!("{a}{sep}{b}{end}")
 }
 
 fn normalize_url(s: &str) -> Option<String> {
@@ -603,7 +689,8 @@ impl Row<'_> {
 }
 
 fn folder(d: &mut Draft, name: &str) {
-    d.custom("Folder", name, false);
+    // One name goes into every item of the folder, so it is cut like a field's name (T-P19).
+    d.custom("Folder", cut(name.trim(), NAME_MAX), false);
 }
 
 /// Undo the formula guard of rootpass's own CSV export ([EXP-7]).

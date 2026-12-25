@@ -406,6 +406,7 @@ fn totp_with_multibyte_prefix() {
     let mut d = Out {
         items: Vec::new(),
         skipped: 0,
+        custom_text: 0,
         now: NOW,
     }
     .draft("login");
@@ -878,4 +879,132 @@ fn onepassword_many_fields() {
         "{:?}",
         started.elapsed()
     );
+}
+
+/// A 1PUX `export.data` of `count` secure notes with these sections, in a vault with this name.
+fn pux(vault: &str, sections: &str, count: usize) -> String {
+    let item = format!(
+        r#"{{"categoryUuid":"003","state":"active","overview":{{"title":"T"}},"details":{{"sections":[{sections}]}}}}"#
+    );
+    format!(
+        r#"{{"accounts":[{{"vaults":[{{"attrs":{{"name":"{vault}"}},"items":[{}]}}]}}]}}"#,
+        vec![item; count].join(",")
+    )
+}
+
+fn output(i: &Imported) -> usize {
+    i.items.iter().map(|v| canonical(v).len()).sum()
+}
+
+#[test]
+fn long_folder_names_are_cut() {
+    // T-P19: one name goes into every item (#198).
+    let long = "n".repeat(50_000);
+    let proton = format!(
+        r#"{{"vaults":{{"a":{{"name":"{long}","items":[{}]}}}}}}"#,
+        vec![r#"{"data":{"type":"note","metadata":{"name":"T"}}}"#; 1000].join(",")
+    );
+    let bitwarden = format!(
+        r#"{{"folders":[{{"id":"f","name":"{long}"}}],"items":[{}]}}"#,
+        vec![r#"{"type":2,"name":"T","folderId":"f"}"#; 1000].join(",")
+    );
+    for json in [proton, bitwarden, pux(&long, "", 1000)] {
+        let i = run(&json);
+        assert_eq!(i.items.len(), 1000);
+        assert_eq!(custom(&i.items[0]), [("Folder".into(), "n".repeat(256), false)]);
+        assert!(output(&i) < 1_000_000);
+    }
+}
+
+#[test]
+fn custom_field_names_are_cut() {
+    let long = "😀".repeat(200);
+    let i = run(&format!(
+        r#"{{"items":[{{"type":2,"name":"T","fields":[{{"name":"{long}","value":"v","type":1}},
+        {{"name":"{}","value":"w","type":0}}]}}]}}"#,
+        "e".repeat(256)
+    ));
+    assert_eq!(
+        custom(&i.items[0]),
+        [
+            ("😀".repeat(128), "v".into(), true),
+            ("e".repeat(256), "w".into(), false)
+        ]
+    );
+}
+
+#[test]
+fn joined_names_are_cut() {
+    let long = "n".repeat(50_000);
+    // A section's title goes into every field that shares a name; the field's own name stays readable.
+    let section = format!(
+        r#"{{"title":"{long}","fields":[{}]}}"#,
+        vec![r#"{"title":"pin","value":{"string":"v"}}"#; 40].join(",")
+    );
+    let i = run(&pux("", &section, 1));
+    let c = custom(&i.items[0]);
+    assert_eq!(c.len(), 40);
+    assert!(c.iter().all(|x| x.0 == format!("{}: pin", "n".repeat(128))));
+    // Both parts long.
+    let two = format!(r#"{{"title":"{long}","value":{{"string":"v"}}}}"#);
+    let i = run(&pux("", &format!(r#"{{"title":"{long}","fields":[{two},{two}]}}"#), 1));
+    assert_eq!(custom(&i.items[0])[0].0.len(), 256);
+    // A field's title and the names of unknown members, nested ones too, go into each of its values.
+    let field = format!(r#"{{"title":"{long}","value":{{"new":{{"{long}":[1,"b"]}}}}}}"#);
+    let i = run(&pux("", &format!(r#"{{"fields":[{field}]}}"#), 1));
+    let c = custom(&i.items[0]);
+    assert_eq!((c[0].1.as_str(), c[1].1.as_str()), ("1", "b"));
+    assert!(
+        c.iter()
+            .all(|x| x.0.len() == 256 && x.0.contains(" (new.n") && x.0.ends_with(')'))
+    );
+}
+
+#[test]
+fn custom_fields_past_the_limit_become_one() {
+    let import = |n: usize, secret: usize| {
+        let fields: Vec<String> = (0..n)
+            .map(|k| format!(r#"{{"name":"f{k}","value":"v{k}","type":{}}}"#, u8::from(k == secret)))
+            .collect();
+        let i = run(&format!(
+            r#"{{"items":[{{"type":2,"name":"T","fields":[{}]}}]}}"#,
+            fields.join(",")
+        ));
+        custom(&i.items[0])
+    };
+    let c = import(64, 0);
+    assert_eq!(c.len(), 64);
+    assert_eq!(c[63], ("f63".into(), "v63".into(), false));
+    let c = import(66, 63);
+    assert_eq!(c.len(), 64);
+    assert_eq!(c[62], ("f62".into(), "v62".into(), false));
+    assert_eq!(
+        c[63],
+        ("More fields".into(), "f63: v63\nf64: v64\nf65: v65".into(), true)
+    );
+    assert!(!import(66, 0)[63].2);
+}
+
+#[test]
+fn many_small_values_stay_bounded() {
+    // Two bytes each in the file, a name each in the item. The rest is left out only when the item is already too
+    // large to be stored, so nothing is lost silently.
+    let long = "n".repeat(300);
+    let values = vec!["0"; 100_000].join(",");
+    let section = format!(r#"{{"fields":[{{"title":"{long}","value":{{"{long}":[{values}]}}}}]}}"#);
+    let i = run(&pux("", &section, 1));
+    assert_eq!(custom(&i.items[0]).len(), 64);
+    assert!((crate::item::ITEM_LIMIT + 1..200_000).contains(&output(&i)));
+}
+
+#[test]
+fn custom_text_of_an_import_is_limited() {
+    // Items within the limits of one item each, but far more than the file together.
+    let long = "n".repeat(300);
+    let values = vec!["0"; 200].join(",");
+    let section = format!(r#"{{"fields":[{{"title":"{long}","value":{{"{long}":[{values}]}}}}]}}"#);
+    assert_eq!(run(&pux("", &section, 100)).items.len(), 100);
+    let json = pux("", &section, 5000);
+    assert!(json.len() < IMPORT_LIMIT / 10);
+    assert_eq!(code(&json), "too_large");
 }
