@@ -1882,7 +1882,7 @@ private fun SettingsScreen(activity: MainActivity, close: () -> Unit) {
                         OutlinedButton(onClick = { exportPlan = null }) { Text(if (own.go != null) "Cancel" else "OK") }
                     }
                 } else if (plan == null) {
-                    Text("Bring in logins and more from Bitwarden, Proton Pass, 1Password, Apple Passwords, KeePassXC, KeePass, Chrome, Edge or Firefox (their unencrypted export), or restore items from a Rootpass export file. Passkeys are in none of these exports, 1Password's included.")
+                    Text("Bring in logins and more from Bitwarden, Proton Pass, 1Password, Apple Passwords, KeePassXC, KeePass, Chrome, Edge or Firefox (their unencrypted export), or restore items from a Rootpass export file. Passkeys are not imported.")
                     OutlinedButton(onClick = { pickImport.launch(arrayOf("*/*")) }) { Text("Choose export file") }
                 } else {
                     val name = IMPORT_FORMATS[plan.format] ?: plan.format

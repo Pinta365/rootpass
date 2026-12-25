@@ -989,10 +989,11 @@ each other and the server only introduces them (`direct`). THREAT_MODEL.md T-P24
   identity; a Bitwarden, Proton Pass or 1Password SSH key becomes `ssh_key`). 1Password's categories without a type
   of their own (bank account, passport, server, software licence, document and the like, and any it adds later) become
   notes whose fields are all custom fields; a document's file, and any attached file, is not imported (attachments,
-  #33) and a custom field names it; a field value of a kind the importer does not know is kept as a secret custom
-  field; two fields of one item with the same name are named `<section>: <name>`; an archived item is kept with a
-  custom field that says so; its password history is not kept. The title is trimmed and cut at 256 UTF-16 code units; an empty title
-  becomes the host of the first address, or `Untitled`. Addresses that are `http` or `https` URLs without user info
+  #33) and a custom field names it; of a field value of a kind the importer does not know, every text and whole number,
+  nested ones too, is kept as a secret custom field (named `<name> (<path>)` when there are several); two fields of
+  one item with the same name are named `<section>: <name>`; an archived item is kept with a custom field that says
+  so; its password history is not kept. Passkeys are not imported from any format, and the client says so. The title
+  is trimmed and cut at 256 UTF-16 code units; an empty title becomes the host of the first address, or `Untitled`. Addresses that are `http` or `https` URLs without user info
   become `urls` with `match: "origin"` (scheme and host lowercased; a bare host name such as `example.com` gets
   `https://`); any other address is kept as a custom field. A TOTP value that is an `otpauth://` URI becomes `totp`;
   any other is kept as a secret custom field. A value that does not fit its field's form ([FLD-2]: card number, expiry,

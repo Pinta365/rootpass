@@ -510,7 +510,9 @@ const ONEPASSWORD: &str = r#"{"accounts":[{"attrs":{"accountName":"A","name":"A"
    {"title":"","id":"sso","value":{"ssoLogin":{"provider":"github","item":{"itemUuid":"x","vaultUuid":"y"}}}},
    {"title":"scan","id":"f","value":{"file":{"fileName":"scan.pdf","documentId":"d1","decryptedSize":10}}},
    {"title":"empty date","id":"e","value":{"date":null}},
-   {"title":"pet","id":"pet","value":{"aKindNotKnownYet":"rex"}}]}],
+   {"title":"pet","id":"pet","value":{"aKindNotKnownYet":"rex"}},
+   {"title":"pin code","id":"pc","value":{"pinNumber":1234}},
+   {"title":"wallet","id":"w","value":{"newKind":{"secret":"abc","label":"main","n":[7,true]}}}]}],
   "passwordHistory":[{"value":"old","time":1640000000}]},
  "overview":{"subtitle":"alice","title":"Example","url":"https://example.com",
   "urls":[{"label":"website","url":"https://example.com/login"},{"label":"","url":"login.example.org"}],
@@ -599,6 +601,12 @@ fn onepassword_pux_json() {
     assert!(c.contains(&("pw2".into(), "s3cond".into(), true)));
     // A kind of value this importer does not know is kept, as a secret.
     assert!(c.contains(&("pet".into(), "rex".into(), true)));
+    // Numbers and nested values too, each named after its path when there are several.
+    assert!(c.contains(&("pin code".into(), "1234".into(), true)));
+    assert!(c.contains(&("wallet (newKind.secret)".into(), "abc".into(), true)));
+    assert!(c.contains(&("wallet (newKind.label)".into(), "main".into(), true)));
+    assert!(c.contains(&("wallet (newKind.n.0)".into(), "7".into(), true)));
+    assert!(!c.iter().any(|(n, _, _)| n.starts_with("wallet (newKind.n.1")));
     assert!(!c.iter().any(|(n, _, _)| n == "empty date"));
 
     let card = by_title(&i, "Visa");
@@ -848,4 +856,26 @@ fn onepassword_mutations() {
             }
         }
     }
+}
+
+#[test]
+fn onepassword_many_fields() {
+    // One item with many fields of different names: the check for names used twice must not take quadratic time
+    // (T-P19). 40 000 fields took seconds with lists; with sets it is immediate.
+    let fields: Vec<String> = (0..40_000)
+        .map(|n| format!(r#"{{"title":"f{n}","id":"f{n}","value":{{"string":"v"}}}}"#))
+        .collect();
+    let json = format!(
+        r#"{{"accounts":[{{"vaults":[{{"attrs":{{"name":"V"}},"items":[{{"categoryUuid":"003","state":"active",
+        "overview":{{"title":"Many"}},"details":{{"sections":[{{"title":"S","fields":[{}]}}]}}}}]}}]}}]}}"#,
+        fields.join(",")
+    );
+    let started = std::time::Instant::now();
+    let r = parse(json.as_bytes(), NOW);
+    assert_eq!(r.map(|i| i.items.len()).ok(), Some(1));
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(20),
+        "{:?}",
+        started.elapsed()
+    );
 }

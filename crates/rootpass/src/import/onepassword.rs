@@ -6,6 +6,7 @@
 //! fields otherwise ([EXP-5]).
 
 use super::*;
+use std::collections::BTreeSet;
 
 /// The item type of a 1Password category (`categoryUuid`).
 fn kind(category: &str) -> &'static str {
@@ -81,8 +82,34 @@ fn text(v: &Map) -> Option<(String, bool)> {
     if let Some(a) = obj(v, "address") {
         return Some((address(a), false));
     }
-    // A kind of value this importer does not know: its text is kept, as a secret since nothing says it is not.
-    v.iter().find_map(|(_, x)| x.as_str()).map(|x| (x.to_string(), true))
+    None
+}
+
+/// Every text and whole number in a value of a kind this importer does not know, nested ones too, each with the path
+/// of member names (or array positions) that leads to it. The JSON parser bounds the nesting.
+fn leaves(v: &Value, path: &str, out: &mut Vec<(String, String)>) {
+    let join = |k: &str| {
+        if path.is_empty() {
+            k.to_string()
+        } else {
+            format!("{path}.{k}")
+        }
+    };
+    match v {
+        Value::String(x) => out.push((path.to_string(), x.clone())),
+        Value::Int(n) => out.push((path.to_string(), n.to_string())),
+        Value::Object(m) => {
+            for (k, x) in m.iter() {
+                leaves(x, &join(k), out);
+            }
+        }
+        Value::Array(a) => {
+            for (i, x) in a.iter().enumerate() {
+                leaves(x, &join(&i.to_string()), out);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn address(a: &Map) -> String {
@@ -186,14 +213,13 @@ fn item(it: &Map, vault: &str, out: &mut Out) {
                 .map(move |f| (*sec, f))
         })
     };
-    let mut seen: Vec<&str> = Vec::new();
-    let mut twice: Vec<&str> = Vec::new();
+    // Sets, not lists: a hostile file may give one item many fields (T-P19).
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    let mut twice: BTreeSet<&str> = BTreeSet::new();
     for (_, f) in fields() {
         let l = label(f);
-        if seen.contains(&l) {
-            twice.push(l);
-        } else {
-            seen.push(l);
+        if !seen.insert(l) {
+            twice.insert(l);
         }
     }
     let mut name_parts: Vec<String> = Vec::new();
@@ -259,7 +285,24 @@ fn field(d: &mut Draft, kind: &str, f: &Map, v: &Map, label: &str, name_parts: &
         }
         return;
     }
-    let Some((x, secret)) = text(v) else { return };
+    let Some((x, secret)) = text(v) else {
+        // A kind of value this importer does not know (or a known one in an unknown form): every text and number in
+        // it is kept, as a secret since nothing says it is not; with several, each is named after its path.
+        let mut found = Vec::new();
+        for (k, x) in v.iter() {
+            leaves(x, k, &mut found);
+        }
+        let one = found.len() == 1;
+        for (path, x) in found {
+            let name = if one {
+                label.to_string()
+            } else {
+                format!("{label} ({path})")
+            };
+            d.custom(&name, &x, true);
+        }
+        return;
+    };
     match (kind, id) {
         ("card", "cardholder") => d.set("holder", &x),
         ("card", "ccnum") => d.checked("number", &card_number_clean(&x), card_number, "Card number", true),
