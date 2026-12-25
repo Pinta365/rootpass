@@ -791,6 +791,15 @@ fn onepassword_rejects() {
     let mut big = z.clone();
     big[central + 24..central + 28].copy_from_slice(&((IMPORT_LIMIT + 1) as u32).to_le_bytes());
     assert_eq!(code_of(&big), "too_large");
+    // A stated size beyond what the data can inflate to (deflate, at most 1032 to 1) is refused before it is allocated.
+    let csize = u32::from_le_bytes(z[central + 20..central + 24].try_into().unwrap());
+    let mut bomb = z.clone();
+    bomb[central + 24..central + 28].copy_from_slice(&(csize * 1032 + 1).to_le_bytes());
+    assert_eq!(code_of(&bomb), "bad_import");
+    let mut stored = zip_of(&[("export.data", data)], false, 0);
+    let at = stored.len() - 22 - 46 - "export.data".len();
+    stored[at + 24..at + 28].copy_from_slice(&(data.len() as u32 + 1).to_le_bytes());
+    assert_eq!(code_of(&stored), "bad_import");
     // Offsets and lengths near the top of the range must not overflow (usize is 32 bits in WebAssembly).
     for (field, value) in [(42, u32::MAX - 8), (20, u32::MAX - 1), (42, u32::MAX)] {
         let mut far = z.clone();

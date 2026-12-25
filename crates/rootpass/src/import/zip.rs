@@ -88,7 +88,16 @@ pub(super) fn entry(b: &[u8], name: &str) -> Result<Zeroizing<Vec<u8>>> {
             u16_at(b, add(local, 28)?)?,
         )?;
         let data = b.get(start..add(start, csize)?).ok_or_else(bad)?;
-        if method != 0 && method != 8 {
+        // Deflate expands at most about 1032 to 1, and stored data not at all: a stated size beyond what the data can
+        // give is refused before the buffer for it is made.
+        let most = if method == 0 {
+            csize
+        } else if method == 8 {
+            csize.saturating_mul(1032)
+        } else {
+            return Err(bad());
+        };
+        if usize_ > most {
             return Err(bad());
         }
         // One buffer of the stated size, inflated into in place, so no copy is left behind unerased.
